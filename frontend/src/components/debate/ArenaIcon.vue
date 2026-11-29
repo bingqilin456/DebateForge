@@ -5,7 +5,7 @@ type IconName =
   | 'activity' | 'arrow-down' | 'arrow-right' | 'award' | 'book-open' | 'branch' | 'bug' | 'check'
   | 'chevron-down' | 'compass' | 'cpu' | 'crown' | 'download' | 'eye' | 'file-bar-chart-2' | 'gavel'
   | 'globe' | 'highlighter' | 'history' | 'layout-template' | 'library' | 'lightbulb' | 'menu' | 'mic'
-  | 'microscope' | 'pencil' | 'play' | 'plus' | 'plus-circle' | 'refresh-cw' | 'rotate-ccw' | 'scale'
+  | 'microscope' | 'pause' | 'pencil' | 'play' | 'plus' | 'plus-circle' | 'refresh-cw' | 'rotate-ccw' | 'scale'
   | 'scan-text' | 'send' | 'shuffle' | 'sparkles' | 'swords' | 'terminal' | 'timer' | 'trophy'
   | 'user' | 'user-circle-2' | 'user-plus' | 'users' | 'volume-2' | 'wand-2' | 'wifi' | 'x' | 'zap'
   | 'bot' | 'shield-alert'
@@ -35,6 +35,7 @@ const size = computed(() => `${props.size}px`)
       <circle cx="12" cy="13" r="8" /><polyline points="12 9 12 13 14.5 14.5" />
     </template>
     <template v-else-if="name === 'play'"><polygon points="6 3 20 12 6 21 6 3" /></template>
+    <template v-else-if="name === 'pause'"><line x1="8" y1="5" x2="8" y2="19" /><line x1="16" y1="5" x2="16" y2="19" /></template>
     <template v-else-if="name === 'rotate-ccw'"><path d="M3 12a9 9 0 1 0 3-6.7" /><polyline points="3 3 3 9 9 9" /></template>
     <template v-else-if="name === 'refresh-cw'"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15" /></template>
     <template v-else-if="name === 'shuffle'"><polyline points="16 3 21 3 21 8" /><line x1="4" y1="20" x2="21" y2="3" /><polyline points="21 16 21 21 16 21" /><line x1="15" y1="15" x2="21" y2="21" /><line x1="4" y1="4" x2="9" y2="9" /></template>

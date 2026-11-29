@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -88,7 +89,7 @@ func TestMySQLHistoryProtection(t *testing.T) {
 				if exists != want {
 					t.Fatal("DDL 执行边界错误")
 				}
-				if !reflect.DeepEqual(formal, versionHistory(t, db, "goose_db_version")) || counts != rowCounts(t, db) {
+				if !reflect.DeepEqual(formal, versionHistory(t, db, "goose_db_version")) || !slices.Equal(counts, rowCounts(t, db)) {
 					t.Fatal("测试改写正式历史或业务数据")
 				}
 				// 历史拒绝后锁也必须释放，下一次命令才可安全重试。

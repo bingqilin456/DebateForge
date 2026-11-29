@@ -1,6 +1,6 @@
 # T02 版本化数据库迁移
 
-当前共十五个版本：六张初始表、三份精确枚举 CHECK 修复、一份五条辩题种子、一张总结表、一份轮次与赛制前向扩展、一张策略表、一份自定义辩题可空扩展及一张原文批注表。业务 Repository/Handler 与 T10 总结已实现；服务启动仍不自动迁移或播种。逻辑实体和 API 依据 [ARCHITECTURE](../../docs/architecture/ARCHITECTURE.md#数据实体与关系)、[API](../../docs/api/API.md)；当前累计证据见 [Phase 2 最终验收](../../docs/acceptance/PHASE2_FINAL_ACCEPTANCE.md)，原种子与持久化证据见 [记录](../../docs/acceptance/T02_SEEDS_PERSISTENCE_ACCEPTANCE.md)，初始六表历史见 [迁移验收记录](../../docs/acceptance/T02_MIGRATIONS_ACCEPTANCE.md)。
+RC1 包含 30 个迁移文件（`00001`–`00027`、`00029`–`00031`），共创建 26 张业务表。`00028` 在现有历史中没有对应文件，后续版本应在当前最大编号之后新增。原文批注沿用 `00015` 的 `turn_annotations.content_json`，`00018` 用于创建训练分析表。通过迁移 CLI 显式执行迁移和播种。T02 的验收见 [Phase 2 最终验收](../../docs/acceptance/PHASE2_FINAL_ACCEPTANCE.md) 和 [种子与持久化验收](../../docs/acceptance/T02_SEEDS_PERSISTENCE_ACCEPTANCE.md)。
 
 2026 年 11 月 8 日最终独立技术审查及项目负责人人工验收通过，完整 T02 已结项。00007–00010、测试及重启持久化验证已验收，M01/M02 关闭；M03 受控诊断及已接受的验证/恢复边界继续延期，详见 [风险登记](../../docs/planning/TASKS.md#t02-迁移延期问题登记)。原六份 SQL 保持不变；负责人仅授权本轮提交/推送，不创建 PR、不合并或推进后续开发。
 
@@ -20,7 +20,7 @@ dev/test 迁移账户权限见 [现有隔离环境](../../infra/mysql/README.md)
 
 工具逐版本调用 `ApplyVersion(..., true)`，已执行版本作为空操作跳过。未调用会在加锁前初始化元数据的 `Up/HasPending` 路径。历史只接受完整的前向版本前缀；缺失本地已执行文件、历史间隙、重复记录和非前向记录均拒绝。未知数据库版本不能被低版本工具静默忽略。
 
-`status` 显示版本号、pending/applied、文件名和 UTC 成功时间。**首次 status 也会由 Goose 创建版本表和版本 0**，不是纯只读操作，但不会建业务表。`up` 输出本次实际执行数；初始六表历史首次为 `applied=6`，本轮从该基线升级为 `applied=4`，当前版本重跑为 `applied=0`。CLI 总预算 60 秒，建连 3 秒，单次读写 10 秒，解锁 3 秒；超时不等于 MySQL DDL 一定未发生。
+`status` 显示版本号、pending/applied、文件名和 UTC 成功时间。**首次 status 也会由 Goose 创建版本表和版本 0**，不是纯只读操作，但不会建业务表。`up` 输出本次实际执行数；T02 验收时，初始六表首次为 `applied=6`，从六表基线升级到 `00010` 为 `applied=4`。CLI 总预算 60 秒，建连 3 秒，单次读写 10 秒，解锁 3 秒；超时不等于 MySQL DDL 一定未发生。
 
 ## 使用
 
@@ -79,9 +79,9 @@ Pop-Location
 - **两段式默认值必须有。** 先 `ADD COLUMN mode ... DEFAULT 'quick_3'` 使既有行填充为 `quick_3`（历史三轮语义不变），随后 `ALTER COLUMN mode SET DEFAULT 'standard_4'` 使新插入行使用 4 轮标准赛制。两步都是元数据操作，不改写既有行；若只做一步，要么旧会话语义错，要么新赛制等于没上线。
 - **不含数据回填。** 既有 `completed_rounds` 原值保留，不回填、不补轮、不重算 `status`。历史会话按只读语义处理，新赛制只影响新建会话。
 
-滑轮次上限的同时，[迁移集成测试](../tools/migrate/integration_test.go) 中三条以“第 4 轮/4 轮必被拒”为断言的用例已改为以 7 为越界值，并补充 `mode`/`ai_style` 的合法值与 PAD SPACE 反例。00012 当时 CI 的预期版本计数为 `applied=12`，当前为 `applied=14`（见末节）。
+滑轮次上限的同时，[迁移集成测试](../tools/migrate/integration_test.go) 中三条以“第 4 轮/4 轮必被拒”为断言的用例已改为以 7 为越界值，并补充 `mode`/`ai_style` 的合法值与 PAD SPACE 反例。00012 当时 CI 的预期版本计数为 `applied=12`。
 
-00012 阶段从已有 1–11 的测试库实际新增 `applied=1`，重跑 `applied=0`；当时空库预期 `applied=12`，未新建空库重测；当前空库预期为 14（含 00014），交由 PR CI 实际验证。可在根目录运行 `pwsh -NoProfile -File infra/mysql/verify-t02-persistence.ps1`，仅重启测试 MySQL 并核对版本、六表和五条种子；详见最新验收记录。
+00012 阶段从已有 1–11 的测试库实际新增 `applied=1`，重跑 `applied=0`；当时空库预期 `applied=12`，未新建空库重测；之后 `00014` 阶段的空库预期为 14。可在根目录运行 `pwsh -NoProfile -File infra/mysql/verify-t02-persistence.ps1`，仅重启测试 MySQL 并核对版本、六表和五条种子；详见最新验收记录。
 
 新增集成测试覆盖异常历史在 up/status 下拒绝、合法前缀继续、既有异常枚举阻止 ALTER 和种子冲突回滚。独立探针表保留且每次运行增加，不改正式历史，不清理旧数据。默认仍跳过真实数据库测试。
 
@@ -89,7 +89,7 @@ Pop-Location
 
 MySQL 8.4 InnoDB 支持单条原子 DDL，但 **DDL 与 Goose 的版本 INSERT 不构成一个原子事务**。因此每表一个文件，显式 `NO TRANSACTION`，不宣称六表整体回滚。一个版本失败时停止，之前成功的版本保留；成功记录含版本和时间。未成功的版本不登记，错误只输出失败版本、MySQL 数字错误码及受控提示，不输出原始 SQL/DSN/驱动消息。
 
-迁移没有 Down、DROP、TRUNCATE、`IF NOT EXISTS` 或自动修复入口。已执行文件保持不可变，后续用新版本前向升级；Goose 原生版本表不存 SQL 校验和，审查时仍须核对源文件与实际结构。
+CLI 只提供 `up` 和 `status`，部分历史 SQL 中的 Down 段不会由这两个命令执行。已执行文件保持不可变，后续用新版本前向升级；Goose 原生版本表不存 SQL 校验和，审查时仍须核对源文件与实际结构。
 
 1. 锁冲突：等待当前执行者结束，再查看 status；不会排队或自动重调。
 2. DDL 尚未发生的连接/权限/语法失败：先查状态、实际表结构并修复原因；确认目标正确后重跑，已成功版本跳过。
@@ -97,6 +97,8 @@ MySQL 8.4 InnoDB 支持单条原子 DDL，但 **DDL 与 Goose 的版本 INSERT �
 4. 历史损坏或本地缺少已执行文件：恢复正确的文件/记录来源并独立审查，不能删除版本行、删表或重建卷重来。
 
 ## 测试
+
+CI 用独立的 MySQL 8.4.13 数据卷分别验证空库和只应用到 `00013` 的升级路径。RC1 首次 `up` 分别为 `applied=30` 和 `applied=17`，第二次均为 `applied=0`。测试按当前前向 SQL 推导业务表清单，读取实际表与每条 Goose 版本记录，并确认重跑前后版本记录及业务表行数一致。升级路径使用与部署相同的迁移权限集合。`go test -run '^TestDeployGrants$' .` 可单独核对部署初始化与逐表授权 SQL。
 
 工具是独立 module，**服务目录的 `go test ./...` 不会涵盖它**。在工具目录执行：
 

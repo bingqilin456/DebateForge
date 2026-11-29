@@ -48,6 +48,8 @@ DeepSeek 真实模型在隔离 RC1 环境中通过以下链路：
 
 应用只通过内部 `trial-relay` 访问供应方接口。Docker 默认地址池耗尽时，本次仅为隔离项目指定未占用的显式子网，没有停止、删除或复用其他项目网络。
 
+原始工作区的 `backend/.env` 包含 `DEEPSEEK_API_KEY`，该文件由 `.gitignore` 的 `.env` 规则排除，未进入 Git。RC1 worktree 中没有 `backend/.env`。运行容器只读挂载独立 Secret 到 `/run/secrets/model_key`，再通过 `DEEPSEEK_API_KEY_FILE` 加载。`backend/.env` 本身没有挂载进应用容器。
+
 ## 3. 真实调用与 Token
 
 ### 3.1 调用清单
@@ -170,6 +172,50 @@ DeepSeek 真实模型在隔离 RC1 环境中通过以下链路：
 | 应用账号 DDL 权限 | 无 `CREATE`、`ALTER`、`DROP` 或 `INDEX` 全局授权 |
 | 迁移账号更新题库表 | 已补充最小范围 `UPDATE` 权限 |
 | 数据库重启恢复 | 本报告未重新执行，留待 RC1 最终回归 |
+
+### 7.1 迁移记录与 `00027`
+
+- `goose_db_version` 中有 31 条 `is_applied=1` 记录，其中版本 0 是 Goose 基线记录。
+- 迁移目录有 30 个 SQL 迁移文件，已全部显示为 `applied`。
+- 版本号从 `00027` 直接进入 `00029`。`00028` 在现有发布历史中不存在，没有补造文件或记录。
+- `00027_create_neon_catalog.sql` 的 SHA-256 为 `82fb42692771b62060c1f7db41ba7abb87903daa1794c1ad5c22955050a76827`。
+- `00027` 工作区 Git blob、`HEAD` blob 和 `origin/main` blob 均为 `86015d81309dc1bdfeae0bf52c4c31b951cc25d4`，内容未被修改。
+- 再次执行 `migrate up` 返回 `applied=0`。
+
+### 7.2 数据库账号实际授权
+
+迁移账号 `siyige_demo_migrator` 实际拥有：
+
+- 全局 `USAGE`。
+- `siyige_demo.*` 上的 `SELECT`、`INSERT`、`CREATE`、`REFERENCES`、`INDEX`、`ALTER`。
+- 仅 `siyige_demo.topics` 上的 `UPDATE`，用于现有题库迁移。
+- 未获得全局业务读写或 `DROP` 授权。
+
+应用账号 `siyige_demo_app` 实际拥有：
+
+- 全局 `USAGE`。
+- 26 张业务表上的逐表 DML 授权。
+- `auth_sessions`、`user_model_settings` 和 `neon_judge_models` 的有限 `DELETE` 权限。
+- 无 `CREATE`、`ALTER`、`INDEX`、`REFERENCES` 或 `DROP` 权限。
+- `topics` 只有读取权限。
+
+### 7.3 Docker 网络隔离
+
+| 网络 | Internal | 连接容器 |
+| --- | --- | --- |
+| `rc1-real-20261129-ingress` | 否 | Edge |
+| `rc1-real-20261129_demo` | 是 | Edge、Go App、MySQL |
+| `rc1-real-20261129_trial-relay` | 是 | Go App、Trial Relay |
+| `rc1-real-20261129_trial-egress` | 否 | Trial Relay |
+
+- 仅 Edge 发布宿主机端口，绑定到 `127.0.0.1:18081`。
+- Go App、MySQL 和 Trial Relay 均未发布宿主机端口。
+- MySQL 只位于内部 `demo` 网络。
+- Go App 没有直接公网出口，真实 API 流量必须经过 Trial Relay。
+- `GET /api/health/live` 和 `/api/health/ready` 经 Nginx 返回 200。
+- 未登录访问 `/api/v1/topics` 返回 401，证明 Edge 已将 API 路由到 Go。
+- 使用验收账号经 Edge 读取真实会话、总结和四批批注均返回 200。
+- 此前四次 SSE 均经同一 Edge 入口返回 HTTP 200，真实模型账本产生 9 条成功结果。
 
 相关权限修复已提交为 `0570d64 修复隔离演示数据库迁移与应用账号权限`。
 

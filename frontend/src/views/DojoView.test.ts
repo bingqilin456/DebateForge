@@ -1,48 +1,53 @@
 // @vitest-environment jsdom
-import { createApp, h } from 'vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApiClient } from '../api/client'
+import { createApp, h, nextTick, type App } from 'vue'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 import DojoView from './DojoView.vue'
 
-const question = { id: 'straw-man', quote: '将对方立场推到极端。', options: ['稻草人', '诉诸权威', '循环论证', '滑坡'], source: 'builtin' }
-function reply(data: unknown) {
-  return new Response(JSON.stringify({ data, request_id: 'dojo-request' }), {
-    status: 200, headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'dojo-request' },
-  })
-}
+let app: App | undefined
+let host: HTMLDivElement
 
-afterEach(() => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
 })
 
-describe('思辨道场', () => {
-  it('参考计时结束后仍能作答，重复答对仍提示奖励已领取', async () => {
-    vi.useFakeTimers()
-    const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(reply({ questions: [question], feedback: [] }))
-      .mockResolvedValueOnce(reply({ question_id: question.id, choice: 0, correct: 0, explanation: '歪曲了立场。', rewarded: true, elo_delta: 5 }))
-      .mockResolvedValueOnce(reply({ question_id: question.id, choice: 0, correct: 0, explanation: '歪曲了立场。', rewarded: true, elo_delta: 0 }))
-    vi.stubGlobal('fetch', fetchMock)
-    const award = vi.fn()
-    const host = document.createElement('div')
-    const app = createApp(() => h(DojoView, { client: createApiClient({ getCsrfToken: () => 'test-token' }), onRatingChanged: award }))
-    app.mount(host)
-    try {
-      await vi.advanceTimersByTimeAsync(31_000)
-      expect(host.textContent).toContain('仍可作答')
-      const option = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('A. 稻草人'))
-      expect(option?.disabled).toBe(false)
-      option?.click()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(host.querySelector('.answer')?.textContent).toContain('+5 ELO')
-      expect(award).toHaveBeenCalledTimes(1)
-      option?.click()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(host.textContent).toContain('本题奖励已领取')
-      expect(award).toHaveBeenCalledTimes(1)
-    } finally {
-      app.unmount()
-    }
-  })
+afterEach(() => {
+  app?.unmount()
+  host.remove()
+})
+
+it('展示内置逻辑题并在页面内判定答案与进度', async () => {
+  app = createApp(h(DojoView))
+  app.mount(host)
+
+  expect(host.querySelector('[data-view="dojo"]')).not.toBeNull()
+  expect(host.querySelector('#dojoQuizCard')).not.toBeNull()
+  expect(host.querySelector('#dojoProgress')?.textContent).toBe('1/6')
+  expect(host.textContent).toContain('内置题库')
+
+  const options = [...host.querySelectorAll<HTMLButtonElement>('.option')]
+  expect(options).toHaveLength(4)
+  options[0]!.click()
+  await nextTick()
+
+  expect(host.textContent).toContain('回答正确！+5 本地奖励')
+  expect(host.textContent).toContain('答对 1/6 · 本地奖励 +5')
+  expect(host.querySelector('#dojoStreak')?.textContent).toBe('1')
+  expect(options.every(option => option.disabled)).toBe(true)
+  expect(host.querySelector('.answer-feedback.correct')).not.toBeNull()
+
+  host.querySelector<HTMLButtonElement>('.primary-button')!.click()
+  await nextTick()
+  expect(host.querySelector('#dojoProgress')?.textContent).toBe('2/6')
+})
+
+it('未接入的历史出题和薄弱技法按钮保持禁用', () => {
+  app = createApp(h(DojoView))
+  app.mount(host)
+
+  const unavailable = [...host.querySelectorAll<HTMLButtonElement>('button[disabled]')]
+  expect(unavailable.find(button => button.textContent?.includes('AI 按历史对局出题'))?.textContent).toContain('待接入')
+  const playbook = unavailable.find(button => button.textContent?.includes('AI 总结我的薄弱技法'))
+  expect(playbook?.getAttribute('aria-describedby')).toBe('technique-api-note')
+  expect(host.querySelector('#technique-api-note')?.textContent).toContain('待接入')
 })

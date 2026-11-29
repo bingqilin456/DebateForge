@@ -147,7 +147,11 @@ func TestAnnotationGeneratedAfterCommitAndSaved(t *testing.T) {
 		if batch.AttemptVersion != 1 || len(batch.Items) != 1 {
 			t.Fatalf("应有一条 v1 结果: %+v", batch)
 		}
-		if batch.Items[0].Category != AnnotationStrength || batch.Items[0].Anchor.MessageID == "" {
+		wantCategory := AnnotationStrength
+		if batch.RoundNo == 2 {
+			wantCategory = AnnotationFallacy
+		}
+		if batch.Items[0].Category != wantCategory || batch.Items[0].Anchor.MessageID == "" {
 			t.Fatalf("条目结构不完整: %+v", batch.Items[0])
 		}
 		// 自动定位必须给出坐标，且引用可回读。

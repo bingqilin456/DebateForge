@@ -71,8 +71,8 @@ func TestBuildAnnotationInputStructure(t *testing.T) {
 	req := annotationReq()
 	input := annotationInputFor(t, req)
 	prompt := input.Prompt
-	if prompt.Version != AnnotationPromptVersion || AnnotationPromptVersion != "annotation-v3" {
-		t.Fatalf("版本应为 annotation-v3，实际 %q", prompt.Version)
+	if prompt.Version != AnnotationPromptVersion || AnnotationPromptVersion != "annotation-v4" {
+		t.Fatalf("版本应为 annotation-v4，实际 %q", prompt.Version)
 	}
 	// system + 4 条正式消息 + 1 条触发指令；片段数量不影响消息条数。
 	if len(prompt.Messages) != 6 {
@@ -710,9 +710,8 @@ func TestAdapterAndFakeShareCandidateResolution(t *testing.T) {
 	if !sameAnnotationAnchor(adapterResult.Items[0].Anchor, fragment) {
 		t.Fatalf("适配器必须按目录映射指定片段: %+v", adapterResult.Items[0].Anchor)
 	}
-	if adapterResult.Items[0].Category != fakeResult.Items[0].Category ||
-		adapterResult.Items[0].Label != fakeResult.Items[0].Label {
-		t.Fatalf("同一候选必须映射出相同反馈: %+v vs %+v", adapterResult.Items[0], fakeResult.Items[0])
+	if adapterResult.Items[0].Category != AnnotationStrength || fakeResult.Items[0].Category != AnnotationFallacy {
+		t.Fatalf("解析器与 Fake 应分别生成声明的类别: %+v vs %+v", adapterResult.Items[0], fakeResult.Items[0])
 	}
 }
 
@@ -741,8 +740,8 @@ func TestFakeGenerateAnnotationsRecordsAndResolves(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fake 应成功: %v", err)
 	}
-	if len(result.Items) != 1 || result.Items[0].Category != AnnotationStrength {
-		t.Fatalf("Fake 样例应给出一条优点: %+v", result.Items)
+	if len(result.Items) != 1 || result.Items[0].Category != AnnotationFallacy {
+		t.Fatalf("Fake 第二轮样例应给出一条我方漏洞: %+v", result.Items)
 	}
 	anchor := result.Items[0].Anchor
 	if anchor.MessageID != "21" {
@@ -775,6 +774,44 @@ func TestFakeGenerateAnnotationsRecordsAndResolves(t *testing.T) {
 	}
 	if _, ok := decoded["items"]; !ok {
 		t.Fatal("必须输出 items 键")
+	}
+}
+
+func TestFakeGenerateAnnotationsCoversNeonFiveCategories(t *testing.T) {
+	fake := NewFake()
+	got := make(map[string]bool)
+	for round := 1; round <= 4; round++ {
+		req := annotationReq()
+		req.TriggerRoundNo = round
+		req.Messages = nil
+		if round > 1 {
+			req.Messages = append(req.Messages,
+				AnnotationMessage{MessageID: strconv.Itoa(round*10 + 1), TurnNo: round - 1, Role: RoleUser, Content: "上一轮用户发言需要保留上下文。"},
+				AnnotationMessage{MessageID: strconv.Itoa(round*10 + 2), TurnNo: round - 1, Role: RoleAssistant, Content: "上一轮陪练回复需要保留上下文。"},
+			)
+		}
+		req.Messages = append(req.Messages,
+			AnnotationMessage{MessageID: strconv.Itoa(round*10 + 3), TurnNo: round, Role: RoleUser, Content: "本轮用户先说明判断标准，再给出可以检验的论证依据。", Trigger: true},
+			AnnotationMessage{MessageID: strconv.Itoa(round*10 + 4), TurnNo: round, Role: RoleAssistant, Content: "本轮陪练要求补充一个反例，并说明标准适用的边界。", Trigger: true},
+		)
+		result, err := fake.GenerateAnnotations(context.Background(), req)
+		if err != nil {
+			t.Fatalf("第 %d 轮 Fake 生成失败: %v", round, err)
+		}
+		for _, item := range result.Items {
+			got[item.Category] = true
+		}
+	}
+	for _, category := range []string{
+		AnnotationStrength,
+		AnnotationFallacy,
+		AnnotationEvidence,
+		AnnotationAIWeakness,
+		AnnotationAIThreat,
+	} {
+		if !got[category] {
+			t.Fatalf("四轮 Fake 未覆盖 Neon 类别 %q，实际 %v", category, got)
+		}
 	}
 }
 

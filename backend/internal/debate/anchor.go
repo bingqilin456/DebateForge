@@ -21,9 +21,13 @@ const (
 	MaxAnnotationQuoteCodepoints = 300
 )
 
-// 批注类别固定四种；颜色与线型只是展示层派生，不是第二事实源。
+// Neon 五类是新的生成与展示契约。历史类别继续可读，避免既有批注失效。
 const (
 	AnnotationStrength            = "strength"
+	AnnotationFallacy             = "fallacy"
+	AnnotationEvidence            = "evidence"
+	AnnotationAIWeakness          = "ai_weakness"
+	AnnotationAIThreat            = "ai_threat"
 	AnnotationPossibleLogicGap    = "possible_logic_gap"
 	AnnotationInsufficientSupport = "insufficient_support"
 	AnnotationUnclearScope        = "unclear_scope"
@@ -213,6 +217,10 @@ type AnnotationItem struct {
 // annotationCategories 是固定类别集合。
 var annotationCategories = map[string]bool{
 	AnnotationStrength:            true,
+	AnnotationFallacy:             true,
+	AnnotationEvidence:            true,
+	AnnotationAIWeakness:          true,
+	AnnotationAIThreat:            true,
 	AnnotationPossibleLogicGap:    true,
 	AnnotationInsufficientSupport: true,
 	AnnotationUnclearScope:        true,

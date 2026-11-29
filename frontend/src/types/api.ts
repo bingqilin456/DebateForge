@@ -289,8 +289,17 @@ export type TurnStreamResult = { kind: 'done'; data: StreamDone } | { kind: 'pen
 // V2-04 原文批注：与轮次、总结、策略各自独立的状态与版本，不能复用它们的 DTO。
 
 /** 五类双边批注，兼容历史的 unclear_scope。颜色与线型由界面派生。 */
-export type AnnotationCategory = 'strength' | 'possible_logic_gap' | 'insufficient_support' | 'unclear_scope'
-  | 'opponent_weakness' | 'opponent_strength'
+export type AnnotationCategory =
+  | 'strength'
+  | 'fallacy'
+  | 'evidence'
+  | 'ai_weakness'
+  | 'ai_threat'
+  | 'possible_logic_gap'
+  | 'insufficient_support'
+  | 'unclear_scope'
+  | 'opponent_weakness'
+  | 'opponent_strength'
 
 /**
  * 批注锚点：message_id 为服务端正式消息 ID；坐标是从 0 开始的 Unicode 码点半开区间。

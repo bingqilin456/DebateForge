@@ -475,10 +475,14 @@ func TestParseAnnotationCandidatesAcceptsAndRejectsPerItem(t *testing.T) {
 	if len(ids) < 2 {
 		t.Fatalf("示例应有多个可选片段: %+v", ids)
 	}
-	valid := func(id string) string {
-		return `{"fragment_id":"` + id + `","category":"strength","label":"论证有效","reason":"理由充分。","improvement":"继续加强。"}`
+	valid := func(fragment AnnotationFragment) string {
+		category := AnnotationStrength
+		if fragment.Role == RoleAssistant {
+			category = AnnotationAIThreat
+		}
+		return `{"fragment_id":"` + fragment.ID + `","category":"` + category + `","label":"论证有效","reason":"理由充分。","improvement":"继续加强。"}`
 	}
-	raw := `{"items":[` + valid(ids[0].ID) + `,` + valid(ids[1].ID) + `,` + valid(ids[0].ID) + `]}`
+	raw := `{"items":[` + valid(ids[0]) + `,` + valid(ids[1]) + `,` + valid(ids[0]) + `]}`
 	parse, err := ParseAnnotationCandidates(raw, input.Catalog)
 	if err != nil {
 		t.Fatalf("根级结构合法时应成功: %v", err)
@@ -499,7 +503,7 @@ func TestParseAnnotationCandidatesAcceptsAndRejectsPerItem(t *testing.T) {
 		accepted int
 	}{
 		{
-			raw: `{"items":[` + valid(ids[1].ID) +
+			raw: `{"items":[` + valid(ids[1]) +
 				`,` + `{"fragment_id":"f99","category":"strength","label":"x","reason":"y","improvement":"z"}` +
 				`,` + `{"fragment_id":"` + ids[0].ID + `","category":"fact_error","label":"x","reason":"y","improvement":"z"}` + `]}`,
 			unknown:  1,
@@ -507,7 +511,7 @@ func TestParseAnnotationCandidatesAcceptsAndRejectsPerItem(t *testing.T) {
 			accepted: 1,
 		},
 		{
-			raw: `{"items":[` + valid(ids[0].ID) +
+			raw: `{"items":[` + valid(ids[0]) +
 				`,` + `{"fragment_id":"` + ids[1].ID + `","category":"strength","label":"  ","reason":"y","improvement":"z"}` +
 				`,` + `{"fragment_id":"` + ids[1].ID + `","category":"strength","label":"x","reason":"y"}` + `]}`,
 			unknown:  0,
@@ -777,6 +781,35 @@ func TestFakeGenerateAnnotationsRecordsAndResolves(t *testing.T) {
 	}
 }
 
+func TestAnnotationCandidatesRejectWrongRoleAndLegacyCategories(t *testing.T) {
+	input, err := BuildAnnotationInput(annotationReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range input.Catalog.Fragments {
+		if !fragment.Selectable {
+			continue
+		}
+		categories := []string{AnnotationUnclearScope, AnnotationOpponentStrength}
+		if fragment.Role == RoleAssistant {
+			categories = append(categories, AnnotationStrength, AnnotationFallacy, AnnotationEvidence)
+		} else {
+			categories = append(categories, AnnotationAIWeakness, AnnotationAIThreat)
+		}
+		for _, category := range categories {
+			raw, err := json.Marshal(map[string]string{
+				"fragment_id": fragment.ID, "category": category, "label": "标签", "reason": "理由", "improvement": "建议",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parseAnnotationCandidate(raw, map[string]AnnotationFragment{fragment.ID: fragment}); err == nil {
+				t.Errorf("accepted %s on %s fragment", category, fragment.Role)
+			}
+		}
+	}
+}
+
 func TestFakeGenerateAnnotationsCoversNeonFiveCategories(t *testing.T) {
 	fake := NewFake()
 	got := make(map[string]bool)
@@ -799,6 +832,13 @@ func TestFakeGenerateAnnotationsCoversNeonFiveCategories(t *testing.T) {
 			t.Fatalf("第 %d 轮 Fake 生成失败: %v", round, err)
 		}
 		for _, item := range result.Items {
+			wantMessageID := strconv.Itoa(round*10 + 3)
+			if item.Category == AnnotationAIWeakness || item.Category == AnnotationAIThreat {
+				wantMessageID = strconv.Itoa(round*10 + 4)
+			}
+			if item.Anchor.MessageID != wantMessageID {
+				t.Errorf("第 %d 轮类别 %s 的消息 IDs: got %s, want %s", round, item.Category, item.Anchor.MessageID, wantMessageID)
+			}
 			got[item.Category] = true
 		}
 	}

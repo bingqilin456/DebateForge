@@ -59,14 +59,16 @@ const (
 // 它与“模型显式返回空数组”必须可区分：前者整批失败，后者是成功结果。
 var ErrAnnotationAllRejected = errors.New("annotation_candidates_all_rejected")
 
-func annotationCategoryValid(value string) bool {
-	switch value {
-	case AnnotationStrength, AnnotationFallacy, AnnotationEvidence, AnnotationAIWeakness, AnnotationAIThreat,
-		AnnotationPossibleLogicGap, AnnotationInsufficientSupport, AnnotationUnclearScope,
-		AnnotationOpponentWeakness, AnnotationOpponentStrength:
-		return true
+// AnnotationCategoryMatchesRole 校验新生成类别与权威原文的发言角色。
+func AnnotationCategoryMatchesRole(category string, role Role) bool {
+	switch category {
+	case AnnotationStrength, AnnotationFallacy, AnnotationEvidence:
+		return role == RoleUser
+	case AnnotationAIWeakness, AnnotationAIThreat:
+		return role == RoleAssistant
+	default:
+		return false
 	}
-	return false
 }
 
 // AnnotationMessage 是一条允许被引用的正式消息。ID 由服务端给出，
@@ -548,23 +550,8 @@ func parseAnnotationCandidate(raw json.RawMessage, selectable map[string]Annotat
 		return AnnotationCandidate{}, errAnnotationUnknownFragment
 	}
 	category, err := decodeStrictString(fields["category"])
-	if err != nil || !annotationCategoryValid(category) {
+	if err != nil || !AnnotationCategoryMatchesRole(category, fragment.Role) {
 		return AnnotationCandidate{}, errAnnotationInvalidFields
-	}
-	if fragment.Role == RoleAssistant {
-		switch category {
-		case AnnotationStrength:
-			category = AnnotationOpponentStrength
-		case AnnotationPossibleLogicGap, AnnotationInsufficientSupport, AnnotationUnclearScope:
-			category = AnnotationOpponentWeakness
-		}
-	} else {
-		switch category {
-		case AnnotationOpponentWeakness, AnnotationOpponentStrength:
-			return AnnotationCandidate{}, errAnnotationInvalidFields
-		case AnnotationUnclearScope:
-			category = AnnotationPossibleLogicGap
-		}
 	}
 	label, err := decodeStrictString(fields["label"])
 	if err != nil || validateText("批注标签", label, MaxAnnotationLabelCodepoints) != nil {
@@ -709,33 +696,37 @@ var _ AnnotationGenerator = (*Fake)(nil)
 // fakeAnnotationJSON 为四轮练习提供双方可定位的固定样例。
 // 若该轮没有可选片段，退化为空集合，避免 Fake 自身产生非法引用。
 func fakeAnnotationJSON(req AnnotationRequest, catalog AnnotationCatalog) string {
+	role := RoleUser
+	types := []string{AnnotationStrength}
+	switch req.TriggerRoundNo {
+	case 2:
+		types = []string{AnnotationFallacy}
+	case 3:
+		types = []string{AnnotationEvidence}
+	default:
+		if req.TriggerRoundNo >= 4 {
+			role = RoleAssistant
+			types = []string{AnnotationAIWeakness, AnnotationAIThreat}
+		}
+	}
+
 	trigger := make(map[string]bool, len(req.Messages))
 	for _, message := range req.Messages {
-		if message.Trigger && message.Role == RoleUser {
+		if message.Trigger && message.Role == role {
 			trigger[message.MessageID] = true
 		}
 	}
-	fragments := make([]AnnotationFragment, 0, 2)
+	fragments := make([]AnnotationFragment, 0, len(types))
 	for _, fragment := range catalog.Fragments {
-		if !fragment.Selectable || !trigger[fragment.MessageID] {
-			continue
-		}
-		fragments = append(fragments, fragment)
-		if len(fragments) == 2 {
-			break
+		if fragment.Selectable && trigger[fragment.MessageID] {
+			fragments = append(fragments, fragment)
+			if len(fragments) == len(types) {
+				break
+			}
 		}
 	}
 	if len(fragments) == 0 {
 		return `{"items":[]}`
-	}
-
-	types := []string{AnnotationStrength}
-	if req.TriggerRoundNo == 2 {
-		types = []string{AnnotationFallacy}
-	} else if req.TriggerRoundNo == 3 {
-		types = []string{AnnotationEvidence}
-	} else if req.TriggerRoundNo >= 4 {
-		types = []string{AnnotationAIWeakness, AnnotationAIThreat}
 	}
 	labels := map[string]string{
 		AnnotationStrength:   "我方亮点",

@@ -411,7 +411,7 @@ func toAnnotationItems(result ai.AnnotationResult, sources []AnnotationSource) (
 		if !ok {
 			return nil, &annotationRejectError{reason: annotationReasonMessageIDNotAllowed, cause: ErrAnchorNotLocated}
 		}
-		if (item.Category == AnnotationOpponentWeakness || item.Category == AnnotationOpponentStrength) && source.Role != "assistant" {
+		if !ai.AnnotationCategoryMatchesRole(item.Category, ai.Role(source.Role)) {
 			return nil, &annotationRejectError{reason: annotationReasonAnchorNotLocated, cause: ErrInvalidRequest}
 		}
 		start, end := item.Anchor.StartCP, item.Anchor.EndCP

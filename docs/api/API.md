@@ -686,6 +686,8 @@ generating 仅含 status/attempt_version；failed 增加受控 error_code（mode
 
 原文批注是 V2-04 的独立分析能力：在正式轮次提交成功之后，对本次双方新增原文生成 **0–3 条**带原句锚点的训练反馈。它与轮次、总结、策略各自拥有独立的状态、版本与表，**不改变** `debates.completed_rounds`、`debates.status`、轮次状态机、SSE 事件契约或任何既有响应字段。设计与锚点契约见 [V2-04 设计](../planning/V2_04_ANNOTATION_ANCHOR_DESIGN.md)。
 
+新生成批注分五类。用户发言使用 `strength`（我方亮点）、`fallacy`（我方漏洞）或 `evidence`（论据补强），陪练发言使用 `ai_weakness`（敌方破绽）或 `ai_threat`（敌方杀招）。读取接口保留历史记录中的 `possible_logic_gap`、`insufficient_support`、`unclear_scope`、`opponent_weakness` 和 `opponent_strength`。
+
 ### 15.1 锚点契约
 
 - `message_id`：服务端已知、属于当前会话的正式消息 ID，JSON 为字符串。

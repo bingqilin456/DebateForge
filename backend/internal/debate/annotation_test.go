@@ -659,6 +659,14 @@ func TestAnnotationToItemsRejectsForeignMessage(t *testing.T) {
 	if _, err := toAnnotationItems(duplicate, sources); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("完全重复应拒绝: %v", err)
 	}
+	// 生成器绕过解析时，保存前仍拒绝新批注的角色错配和历史类别。
+	for _, category := range []string{AnnotationAIThreat, AnnotationPossibleLogicGap} {
+		item := ok("理由")
+		item.Category = category
+		if _, err := toAnnotationItems(result(item), sources); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("用户发言的新批注应拒绝类别 %s: %v", category, err)
+		}
+	}
 	// 合法条目回填轮次与角色，并给出服务端坐标。
 	valid, err := toAnnotationItems(result(ok("理由")), sources)
 	if err != nil {

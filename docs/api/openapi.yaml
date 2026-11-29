@@ -3191,8 +3191,15 @@ components:
       properties:
         category:
           type: string
+          description: >-
+            新生成批注使用 strength、fallacy、evidence（用户发言）或 ai_weakness、ai_threat（陪练发言）。
+            其余枚举值供读取历史批注。
           enum:
           - strength
+          - fallacy
+          - evidence
+          - ai_weakness
+          - ai_threat
           - possible_logic_gap
           - insufficient_support
           - unclear_scope

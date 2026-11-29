@@ -1,26 +1,25 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button, Modal } from '@arco-design/web-vue'
-import { IconBook, IconCompass, IconDashboard, IconFile, IconMenu, IconMute, IconSound, IconUser } from '@arco-design/web-vue/es/icon'
 import { authState, type AuthState } from './auth/state'
 import LoginForm from './components/auth/LoginForm.vue'
 import RegisterForm from './components/auth/RegisterForm.vue'
 import TrainingPanel from './components/debate/TrainingPanel.vue'
 import FirstTurnPanel from './components/debate/FirstTurnPanel.vue'
-import NeonShowcase from './components/debate/NeonShowcase.vue'
 import ModelSettings from './views/ModelSettings.vue'
 import { arenaSoundEnabled, playArenaSound, toggleArenaSound } from './debate/arenaSound'
 import { getCupStatus, type CupStatus } from './api/cup'
 import { feedback } from './debate/firstTurn'
 import type { Debate } from './types/api'
-import HistoryView from './views/HistoryView.vue'
 import TopicsView from './views/TopicsView.vue'
 import DojoView from './views/DojoView.vue'
-import NeonProfileView from './views/NeonProfileView.vue'
+import ProfileView from './views/ProfileView.vue'
+import ReportPage from './views/ReportPage.vue'
 import PublicProfileView from './views/PublicProfileView.vue'
 import PublicReportView from './components/debate/PublicReportView.vue'
 import ProfileAvatar from './components/ProfileAvatar.vue'
 import { getPublicProfile, type ProfileIdentity } from './api/profile'
+import ArenaIcon from './components/debate/ArenaIcon.vue'
 
 function isDebateRoute(hash: string) {
   return /^#(?:debate|training)=/.test(hash)
@@ -28,17 +27,17 @@ function isDebateRoute(hash: string) {
 
 type View = 'debate' | 'topics' | 'review' | 'dojo' | 'history' | 'public-profile' | 'public-report'
 const navigation = [
-  { view: 'debate', label: '辩论竞技场', icon: IconDashboard },
-  { view: 'topics', label: '辩题与杯赛', icon: IconCompass },
-  { view: 'review', label: '深度复盘', icon: IconFile },
-  { view: 'dojo', label: '思辨道场', icon: IconBook },
-  { view: 'history', label: '个人中心', icon: IconUser },
+  { view: 'debate', label: '竞技场', icon: 'swords' },
+  { view: 'topics', label: '辩题与杯赛', icon: 'compass' },
+  { view: 'review', label: '深度复盘', icon: 'file-bar-chart-2' },
+  { view: 'dojo', label: '思辨道场', icon: 'book-open' },
+  { view: 'history', label: '个人中心', icon: 'user-circle-2' },
 ] as const
 
 function viewFromHash(hash: string): View {
   if (hash === '#topics') return 'topics'
   if (hash === '#history') return 'history'
-  if (hash === '#review') return 'review'
+  if (hash === '#review' || hash.startsWith('#review=')) return 'review'
   if (hash === '#dojo') return 'dojo'
   if (hash.startsWith('#profile=')) return 'public-profile'
   if (hash.startsWith('#report=')) return 'public-report'
@@ -53,6 +52,7 @@ const message = ref('')
 const route = ref(location.hash)
 const currentView = ref<View>(viewFromHash(location.hash))
 const lastDebateRoute = ref(isDebateRoute(location.hash) ? location.hash : '')
+const lastReviewRoute = ref(location.hash === '#review' || location.hash.startsWith('#review=') ? location.hash : '')
 const panelVersion = ref(0)
 const creating = ref(false)
 const creationUncertain = ref(false)
@@ -93,10 +93,20 @@ function routeChanged() {
   }
   const hash = location.hash
   if (isDebateRoute(hash)) lastDebateRoute.value = hash
+  if (hash === '#review' || hash.startsWith('#review=')) lastReviewRoute.value = hash
   route.value = hash
   currentView.value = viewFromHash(hash)
   menuOpen.value = false
   focusReport.value = false
+}
+
+function navigate(hash: string) {
+  const next = `${location.pathname}${location.search}${hash}`
+  if (`${location.pathname}${location.search}${location.hash}` !== next) history.pushState(null, '', next)
+  route.value = hash
+  currentView.value = viewFromHash(hash)
+  if (hash === '#review' || hash.startsWith('#review=')) lastReviewRoute.value = hash
+  if (isDebateRoute(hash)) lastDebateRoute.value = hash
 }
 
 function switchView(view: View, showReport = false) {
@@ -105,10 +115,12 @@ function switchView(view: View, showReport = false) {
   if (isDebateRoute(location.hash)) {
     lastDebateRoute.value = location.hash
   }
-  const nextHash = view === 'debate' ? lastDebateRoute.value || '#arena' : `#${view}`
-  history.replaceState(null, '', `${location.pathname}${location.search}${nextHash}`)
-  route.value = nextHash
-  currentView.value = view
+  const nextHash = view === 'debate'
+    ? lastDebateRoute.value || '#arena'
+    : view === 'review'
+      ? lastReviewRoute.value || '#review'
+      : `#${view}`
+  navigate(nextHash)
   menuOpen.value = false
   focusReport.value = showReport
 }
@@ -118,9 +130,8 @@ function openDebate(debateOrId: string | Debate, training = false, showReport = 
   const trainingRoute = typeof debateOrId === 'string' ? training : debateOrId.mode === 'training_v2'
   const nextHash = `#${trainingRoute ? 'training' : 'debate'}=${debateId}`
   lastDebateRoute.value = nextHash
-  history.replaceState(null, '', `${location.pathname}${location.search}${nextHash}`)
-  route.value = nextHash
-  currentView.value = 'debate'
+  lastReviewRoute.value = `#review=${debateId}`
+  navigate(nextHash)
   focusReport.value = showReport
   panelVersion.value++
 }
@@ -191,7 +202,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           :aria-current="currentView === item.view ? 'page' : undefined"
           :disabled="auth.state.pending || restoring || creating"
           @click="switchView(item.view)"
-        ><component :is="item.icon" aria-hidden="true" />{{ item.label }}</button>
+        ><ArenaIcon :name="item.icon" :size="14" />{{ item.label }}</button>
       </nav>
       <div class="masthead-actions">
         <div v-if="auth.state.status === 'authenticated'" class="account">
@@ -201,8 +212,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           <Button :disabled="auth.state.pending || restoring || creating" @click="logout">退出登录</Button>
         </div>
         <Button class="sound-button" :aria-label="arenaSoundEnabled ? '音效开' : '音效关'" :aria-pressed="arenaSoundEnabled" @click="toggleArenaSound">
-          <IconSound v-if="arenaSoundEnabled" aria-hidden="true" />
-          <IconMute v-else aria-hidden="true" />
+          <ArenaIcon :name="arenaSoundEnabled ? 'volume-2' : 'volume-x'" :size="16" />
         </Button>
         <Button v-if="auth.state.status === 'authenticated'" class="model-button" :disabled="creating" @click="settingsOpen = true">接入模型</Button>
         <Button v-if="currentView !== 'review'" class="showcase-button" :disabled="creating" @click="switchView('review')">看完整复盘示例</Button>
@@ -214,7 +224,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           :aria-expanded="menuOpen"
           :disabled="creating"
           @click="menuOpen = !menuOpen"
-        ><IconMenu aria-hidden="true" /></Button>
+        ><ArenaIcon name="menu" :size="16" /></Button>
       </div>
       </div>
     </header>
@@ -227,12 +237,8 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
         <p>选择一个辩题，从第一轮表达开始练习。</p>
       </div>
       <p v-if="message" class="page-feedback" role="alert">{{ message }}</p>
-      <section v-if="currentView === 'review'" aria-label="示例复盘">
-        <div class="showcase-actions">
-          <Button v-if="auth.state.status === 'authenticated' && lastDebateRoute" @click="switchView('debate', true)">返回本场</Button>
-          <Button v-else @click="switchView('topics')">{{ auth.state.status === 'authenticated' ? '选择辩题' : '返回登录' }}</Button>
-        </div>
-        <NeonShowcase />
+      <section v-if="currentView === 'review'" :aria-label="auth.state.status === 'authenticated' ? '深度复盘' : '示例复盘'">
+        <ReportPage :auth="auth" :route="route" />
       </section>
       <PublicProfileView v-else-if="currentView === 'public-profile'" :key="route" :user-id="route.slice('#profile='.length)" :client="auth.client" />
       <PublicReportView v-else-if="currentView === 'public-report'" :key="route" :share-id="route.slice('#report='.length)" @close="switchView('topics')" />
@@ -262,13 +268,12 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           @open-history="switchView('history')"
           @back-to-debate="switchView(lastDebateRoute ? 'debate' : 'topics')"
         />
-        <NeonProfileView v-if="currentView === 'history'" :key="`profile:${auth.state.user?.id}`" :client="auth.client" @updated="identity = $event" />
-        <HistoryView
+        <ProfileView
           v-if="currentView === 'history'"
-          :key="`history:${auth.state.user?.id}`"
+          :key="`profile:${auth.state.user?.id}`"
           :auth="auth"
-          :page-size="10"
           :disabled="auth.state.pending || restoring || creating"
+          @new-practice="newPractice"
           @select-debate="openDebate"
           @open-topics="switchView('topics')"
           @back-to-debate="switchView(lastDebateRoute ? 'debate' : 'topics')"

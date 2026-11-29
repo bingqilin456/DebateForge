@@ -7,7 +7,7 @@ type IconName =
   | 'globe' | 'highlighter' | 'history' | 'layout-template' | 'library' | 'lightbulb' | 'menu' | 'mic'
   | 'microscope' | 'pause' | 'pencil' | 'play' | 'plus' | 'plus-circle' | 'refresh-cw' | 'rotate-ccw' | 'scale'
   | 'scan-text' | 'send' | 'shuffle' | 'sparkles' | 'swords' | 'terminal' | 'timer' | 'trophy'
-  | 'user' | 'user-circle-2' | 'user-plus' | 'users' | 'volume-2' | 'wand-2' | 'wifi' | 'x' | 'zap'
+  | 'user' | 'user-circle-2' | 'user-plus' | 'users' | 'volume-2' | 'volume-x' | 'wand-2' | 'wifi' | 'x' | 'zap'
   | 'bot' | 'shield-alert'
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number; strokeWidth?: number }>(), {
@@ -76,6 +76,7 @@ const size = computed(() => `${props.size}px`)
     <template v-else-if="name === 'wand-2'"><path d="m15 4 5 5M13 6l5 5M3 21l9-9M4 4v4M2 6h4M19 16v4M17 18h4" /></template>
     <template v-else-if="name === 'eye'"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></template>
     <template v-else-if="name === 'volume-2'"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" /></template>
+    <template v-else-if="name === 'volume-x'"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="16" y1="9" x2="22" y2="15" /><line x1="22" y1="9" x2="16" y2="15" /></template>
     <template v-else-if="name === 'wifi'"><path d="M5 13a10 10 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01M2 9a15 15 0 0 1 20 0" /></template>
     <template v-else-if="name === 'menu'"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></template>
     <template v-else-if="name === 'x'"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></template>

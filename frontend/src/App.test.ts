@@ -372,7 +372,7 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
     const u = String(url)
     if (u.endsWith('/auth/me')) return response({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
     if (u.endsWith('/topics')) return response({ items: [debate.topic] })
-    if (u.startsWith('/api/v1/debates?')) return response({ items: [debate], total: 1, page: 1, page_size: 10 })
+    if (u.startsWith('/api/v1/debates?')) return response({ items: [debate], total: 1, page: 1, page_size: 20 })
     if (u.endsWith('/debates/123')) {
       return response({ debate, turns: [], summary_status: { status: 'not_started', attempt_version: null } })
     }

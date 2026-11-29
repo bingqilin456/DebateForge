@@ -546,7 +546,7 @@ onUnmounted(() => {
             <div class="finish-banner">
               <span><ArenaIcon name="trophy" :size="20" /></span>
               <div><strong>本场交锋已完成</strong><p>查看发言原文、逐句诊断与结构化总结。</p></div>
-              <a :href="`#report=${detail.debate.id}`">查看本场深度复盘 <ArenaIcon name="arrow-right" :size="14" /></a>
+              <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 <ArenaIcon name="arrow-right" :size="14" /></a>
             </div>
             <SummaryPanel
               data-completed-summary

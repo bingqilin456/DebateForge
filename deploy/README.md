@@ -26,7 +26,7 @@ t07=(docker compose --env-file deploy/.env -f deploy/compose.yaml -p siyige-t07-
 
 ## 2. 显式受审迁移
 
-在目标 MySQL 健康后、启动应用前执行。已有环境先停止写入并取得经核对的备份，初次空库登记为空库。核对迁移镜像与发布标识、当前 `backend/migrations/` 中的全部前向 SQL（当前为 `00001`–`00013`，实施前以实际文件为准）、应用授权 SQL、目标项目/卷及数据库账号。首次 `status` 可能创建 Goose 版本表和版本 0，属于数据库写入。Docker 初始化只在新卷创建数据库与账户，表和种子由迁移工具显式写入。迁移成功后，管理员在目标 MySQL 容器内以 socket root 显式执行逐表授权，Go 只持有应用账户的秘密。迁移和授权须覆盖在本次目标库的写入授权中。
+在目标 MySQL 健康后、启动应用前执行。已有环境先停止写入并取得经核对的备份，初次空库登记为空库。核对迁移镜像与发布标识、当前 `backend/migrations/` 中的全部前向 SQL（RC1 为 `00001`–`00027`、`00029`–`00031`，共 30 个，以发布镜像对应提交为准）、应用授权 SQL、目标项目/卷及数据库账号。首次 `status` 可能创建 Goose 版本表和版本 0，属于数据库写入。Docker 初始化只在新卷创建数据库与账户，表和种子由迁移工具显式写入。迁移成功后，管理员在目标 MySQL 容器内以 socket root 显式执行逐表授权，Go 只持有应用账户的秘密。迁移和授权须覆盖在本次目标库的写入授权中。
 
 ```bash
 "${t07[@]}" run --rm --no-deps migrate status
@@ -36,9 +36,15 @@ t07=(docker compose --env-file deploy/.env -f deploy/compose.yaml -p siyige-t07-
 "${t07[@]}" exec -T mysql bash /opt/siyige/mysql-client.sh app --execute='SELECT COUNT(*) FROM topics'
 ```
 
-部署目标固定为内部 `mysql:3306/siyige_deploy` 与 `siyige_deploy_migrator`，本机 `dev/test` 目标仍各自固定。CLI 在同一会话核对实际库名、账户、MySQL 版本并取锁。以 `backend/migrations/` 当前文件核对每条迁移均为 applied，再次执行 `up` 应为 `applied=0`。Neon 预设题库包含 6 道题。再用 app 客户端执行 `UPDATE goose_db_version SET is_applied=is_applied WHERE 1=0`，预期被权限拒绝（1142），即使误获授权也不会更新行。管理员核对 `SHOW GRANTS FOR 'siyige_deploy_app'@'%'` 仅列业务表权限。初始化、迁移或授权失败即暂停发布，保留目标卷和证据。 [迁移与失败处理](../backend/migrations/README.md#失败重跑与恢复)
+部署目标固定为内部 `mysql:3306/siyige_deploy` 与 `siyige_deploy_migrator`，本机 `dev/test` 目标仍各自固定。CLI 在同一会话核对实际库名、账户、MySQL 版本并取锁。以 `backend/migrations/` 当前文件核对每条迁移均为 applied。RC1 空库首次 `up` 应为 `applied=30`，从 `00013` 升级应为 `applied=17`，两种路径的第二次 `up` 均应为 `applied=0`。Neon 预设题库包含 6 道题。再用 app 客户端执行 `UPDATE goose_db_version SET is_applied=is_applied WHERE 1=0`，预期被权限拒绝（1142），即使误获授权也不会更新行。管理员核对 `SHOW GRANTS FOR 'siyige_deploy_app'@'%'` 仅列业务表权限。初始化、迁移或授权失败即暂停发布，保留目标卷和证据。 [迁移与失败处理](../backend/migrations/README.md#失败重跑与恢复)
 
-从版本 `00013` 升级到 Neon 的独立副本时，管理员先临时授予迁移账号对 `siyige_deploy.topics` 的表级 `UPDATE`。版本 `00027` 要回填既有辩题分类。迁移核对完成后撤回这项临时权限，再执行应用的逐表授权。保留旧库与旧应用对应的版本，以便切换前验证回退路径。
+`00027` 会更新 `topics` 中已有辩题的分类。新卷通过 `init-accounts.sh` 为部署迁移账号授予部署库级 `UPDATE`。已有卷的初始化脚本不会重跑。升级前核对迁移账号权限，若缺少库级或 `topics` 表级 `UPDATE`，管理员需在获准的目标库临时补齐表级权限。
+
+```sql
+GRANT UPDATE ON `siyige_deploy`.`topics` TO 'siyige_deploy_migrator'@'%';
+```
+
+迁移核对完成后，撤回本次临时授予的表级 `UPDATE`，随后执行应用的逐表授权。保留旧库与旧应用对应的版本，以便切换前验证回退路径。
 
 Neon 公网演示默认使用 `AI_MODE=fake`。迁移与授权就绪后，应用可通过覆盖配置显式设置 `V2_ANNOTATION_FAKE=1` 和 `V2_REVIEW_FAKE=1`，分别启用演示批注与复盘。
 

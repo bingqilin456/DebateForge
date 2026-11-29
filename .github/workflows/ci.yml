@@ -347,10 +347,43 @@ jobs:
           AI_MODE=disabled \
             go test -v -p 1 -count=1 ./tests/integration/...
 
+      - name: 验证从 00013 升级及部署迁移权限
+        run: |
+          compose=(docker compose -f "$GITHUB_WORKSPACE/infra/mysql/compose.yaml")
+          "${compose[@]}" stop mysql-test
+          upgrade=("${compose[@]}" -p siyige-t02-upgrade)
+          "${upgrade[@]}" up -d --wait --wait-timeout 180 mysql-test
+          "${upgrade[@]}" exec -T mysql-test bash /opt/siyige/mysql-client.sh root <<'SQL'
+          REVOKE ALL PRIVILEGES ON `siyige\_test`.* FROM 'siyige_test_migrator'@'%';
+          GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON `siyige\_test`.* TO 'siyige_test_migrator'@'%';
+          SQL
+
+          baseline_dir="$(mktemp -d)"
+          trap 'rm -f -- "$baseline_dir"/*.sql; rmdir -- "$baseline_dir"' EXIT
+          cd backend/tools/migrate
+          migrator_secret="$GITHUB_WORKSPACE/.cache/t02-mysql/secrets/test-migrator.txt"
+          shopt -s nullglob
+          baseline=(../../migrations/0000[1-9]_*.sql ../../migrations/0001[0-3]_*.sql)
+          migrations=(../../migrations/[0-9][0-9][0-9][0-9][0-9]_*.sql)
+          test "${#baseline[@]}" -eq 13
+          cp -- "${baseline[@]}" "$baseline_dir/"
+          migrate=(go run . -env test -password-file "$migrator_secret")
+          baseline_out="$("${migrate[@]}" -dir "$baseline_dir" up)"
+          test "$baseline_out" = 'applied=13'
+          first_out="$("${migrate[@]}" -dir ../../migrations up)"
+          test "$first_out" = "applied=$((${#migrations[@]} - ${#baseline[@]}))"
+          second_out="$("${migrate[@]}" -dir ../../migrations up)"
+          test "$second_out" = 'applied=0'
+          categories="$("${upgrade[@]}" exec -T mysql-test bash /opt/siyige/mysql-client.sh root --execute="SELECT GROUP_CONCAT(neon_category ORDER BY id) FROM topics WHERE id BETWEEN 1 AND 5")"
+          test "$categories" = 'campus,society,campus,society,philosophy'
+          SIYIGE_MIGRATION_TEST=1 SIYIGE_MIGRATION_PASSWORD_FILE="$migrator_secret" \
+            go test -v -count=1 -run '^TestMySQL(InitialSchemaAndRepeat|TopicSeeds)$' .
+
       - name: 清理隔离 MySQL 容器、数据卷与临时口令
         if: always()
         run: |
           docker compose -f infra/mysql/compose.yaml down -v --remove-orphans || true
+          docker compose -f infra/mysql/compose.yaml -p siyige-t02-upgrade down -v --remove-orphans || true
           rm -rf -- "$GITHUB_WORKSPACE/.cache/t02-mysql"
 
   frontend:

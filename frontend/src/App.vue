@@ -166,7 +166,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
 
 <template>
   <div class="page">
-    <header class="masthead" @keydown.esc="menuOpen = false">
+    <header class="masthead" :class="{ 'is-lobby': currentView === 'topics' && auth.state.status === 'authenticated' }" @keydown.esc="menuOpen = false">
       <div class="masthead-inner">
       <a class="brand" href="#topics" @click.prevent="switchView('topics')">
         <span class="brand-seal" aria-hidden="true">弈</span>
@@ -357,6 +357,16 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visi
   .view-nav { display: none; order: 5; width: 100%; }
   .view-nav.is-open { display: grid; }
   .view-nav button { min-height: 44px; padding-inline: 12px; text-align: left; }
+}
+@media (768px <= width < 1200px) {
+  .masthead.is-lobby .view-nav { display: flex; order: 0; width: auto; }
+  .masthead.is-lobby .menu-toggle { display: none; }
+  .masthead.is-lobby .view-nav button { min-height: 32px; padding-inline: 5px; font-size: 12px; }
+  .masthead.is-lobby .brand-title small, .masthead.is-lobby .brand-edition,
+  .masthead.is-lobby .account-identity > span:last-child, .masthead.is-lobby .account-name { display: none; }
+}
+@media (768px <= width < 1000px) {
+  .masthead.is-lobby .view-nav { order: 5; margin-inline: auto; }
 }
 @media (max-width: 600px) {
   .masthead-inner { width: calc(100% - 24px); }

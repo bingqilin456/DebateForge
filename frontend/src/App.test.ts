@@ -388,7 +388,7 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
   expect(location.hash).toBe('#topics')
   expect(host.querySelector('[data-view="topics"]')).not.toBeNull()
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"]')).not.toBeNull())
-  expect(host.textContent).toContain('辩题列表与立场选择')
+  expect(host.textContent).toContain('辩题大厅')
 
   // 从 TopicsView 内部按钮切换到 HistoryView
   host.querySelector<HTMLButtonElement>('[data-nav-history]')!.click()

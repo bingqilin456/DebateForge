@@ -101,6 +101,18 @@ describe('T08 辩题列表与立场选择', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   })
 
+  it('以公共辩题创建完整训练赛，经共享 client 携带 CSRF', async () => {
+    const result = { ...debate('con'), mode: 'training_v2', training: { stage: 'opening', free_debate_max_rounds: 10 } }
+    const { host, created } = await mount(async (_url, init) => init?.method === 'POST' ? json(result, 201) : json({ items: topics }))
+    await loaded(host); await choose(host, 'training_v2'); await choose(host, '2'); await choose(host, 'con')
+    submit(host)
+    await vi.waitFor(() => expect(created).toHaveBeenCalledWith(result))
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+    expect(post[0]).toBe('/api/v1/training-debates')
+    expect(JSON.parse(String(post[1]?.body))).toEqual({ topic_id: '2', user_stance: 'con', ai_style: 'logical' })
+    expect(new Headers(post[1]?.headers).get('X-CSRF-Token')).toBe('csrf-test')
+  })
+
   it('同步防重复创建，并在等待期间禁用选题、立场和导航', async () => {
     const pending = deferred()
     const { host, created, openHistory } = await mount(async (_url, init) => init?.method === 'POST' ? pending.promise : json({ items: topics }))

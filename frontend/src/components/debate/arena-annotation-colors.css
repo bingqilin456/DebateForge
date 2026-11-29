@@ -1,0 +1,53 @@
+/* Neon 原型 ANNOTATION_META 的五种颜色，供索引、提示和消息标签共用。 */
+.tone-strength {
+  --tone-dot: var(--df-jade);
+  --tone-ink: var(--df-jade);
+  --tone-bg: var(--df-jade-light);
+  --tone-border: var(--df-teal-200);
+  --tone-action: var(--df-jade);
+}
+
+.tone-fallacy {
+  --tone-dot: var(--df-pro);
+  --tone-ink: var(--df-pro);
+  --tone-bg: var(--df-pro-light);
+  --tone-border: var(--df-red-200);
+  --tone-action: var(--df-red-900);
+}
+
+.tone-evidence {
+  --tone-dot: var(--df-gold);
+  --tone-ink: var(--df-amber-800);
+  --tone-bg: var(--df-gold-light);
+  --tone-border: var(--df-amber-200);
+  --tone-action: var(--df-amber-900);
+  --tone-action-alpha: 75%;
+}
+
+.tone-ai-weakness {
+  --tone-dot: var(--df-violet-600);
+  --tone-ink: var(--df-violet-700);
+  --tone-bg: var(--df-violet-50);
+  --tone-border: var(--df-violet-200);
+  --tone-action: var(--df-violet-900);
+  --tone-action-alpha: 80%;
+}
+
+.tone-ai-threat {
+  --tone-dot: var(--df-con);
+  --tone-ink: var(--df-con);
+  --tone-bg: var(--df-con-light);
+  --tone-border: var(--df-blue-200);
+  --tone-action: var(--df-blue-900);
+  --tone-action-alpha: 80%;
+}
+
+.annotation-badge {
+  padding: 2px 8px;
+  border: 1px solid var(--tone-border);
+  border-radius: 6px;
+  color: var(--tone-ink);
+  background: var(--tone-bg);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

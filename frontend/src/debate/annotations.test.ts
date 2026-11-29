@@ -184,11 +184,16 @@ describe('批注投影', () => {
   })
 })
 
-describe('四类批注的展示派生', () => {
-  it('线型与文字标签固定且互不相同', () => {
-    const styles = Object.values(ANNOTATION_STYLES).filter(style => !style.category.startsWith('opponent_'))
-    expect(styles).toHaveLength(4)
-    expect(styles.map(style => style.decoration).sort()).toEqual(['dashed', 'solid', 'underline', 'wavy'])
+describe('批注展示派生', () => {
+  it('Neon 五类全部有独立视觉映射', () => {
+    const neonCategories = ['strength', 'fallacy', 'evidence', 'ai_weakness', 'ai_threat'] as const
+    expect(neonCategories.map(category => ANNOTATION_STYLES[category].className)).toEqual([
+      'strength',
+      'fallacy',
+      'evidence',
+      'ai-weakness',
+      'ai-threat',
+    ])
   })
 
   it('每个类别都有非空的文字标签，颜色不单独承载语义', () => {
@@ -196,13 +201,24 @@ describe('四类批注的展示派生', () => {
       expect(style.label.trim().length).toBeGreaterThan(0)
       expect(categoryLabel(style.category).length).toBeGreaterThan(0)
     }
-    expect(categoryLabel('strength')).toBe('论证有效')
+    expect(categoryLabel('strength')).toBe('我方亮点')
     expect(categoryLabel('insufficient_support')).toBe('缺少支持')
     expect(categoryLabel('unclear_scope')).toBe('定义待明确')
   })
 
-  it('类别判定只接受固定四种', () => {
-    for (const category of ['strength', 'possible_logic_gap', 'insufficient_support', 'unclear_scope']) {
+  it('类别判定接受 Neon 五类、历史类别与双边旧类别', () => {
+    for (const category of [
+      'strength',
+      'fallacy',
+      'evidence',
+      'ai_weakness',
+      'ai_threat',
+      'possible_logic_gap',
+      'insufficient_support',
+      'unclear_scope',
+      'opponent_weakness',
+      'opponent_strength',
+    ]) {
       expect(isAnnotationCategory(category)).toBe(true)
     }
     for (const category of ['', 'fact_error', 'STRENGTH', null, 1]) {

@@ -87,6 +87,20 @@ function select(segment: AnnotatedSegment, event: Event) {
 .marker:focus { outline: 3px solid var(--app-accent); outline-offset: 2px; }
 /* 用文字装饰逐行标注，引用换行时线条仍跟随文字。 */
 .marker-strength { background: #eef8ee; text-decoration-color: #4a8f4a; }
+.marker-fallacy { text-decoration-style: wavy; text-decoration-color: var(--df-pro, #c93b2b); }
+.marker-evidence {
+  background: var(--df-gold-light, #fef9ec);
+  text-decoration-style: dotted;
+  text-decoration-color: var(--df-gold, #b48a3e);
+}
+.marker-ai-weakness {
+  text-decoration-style: dashed;
+  text-decoration-color: var(--df-violet-600, #7c3aed);
+}
+.marker-ai-threat {
+  text-decoration-style: solid;
+  text-decoration-color: var(--df-con, #1d4ed8);
+}
 .marker-logic-gap { text-decoration-style: wavy; text-decoration-color: #aa5415; }
 .marker-support { background: #edf4fb; text-decoration-style: dashed; text-decoration-color: #4a76a8; }
 .marker-scope { text-decoration-style: solid; text-decoration-color: #6f4a9c; }

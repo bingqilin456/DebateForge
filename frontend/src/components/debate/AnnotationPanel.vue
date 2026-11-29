@@ -323,8 +323,12 @@ defineExpose({ load, messageItems, focusFromMarker })
 .pending { color: var(--app-warning-text, #a86b00); }
 .pending-block { margin-top: 12px; padding: 12px; border: 1px solid var(--app-border); border-radius: var(--app-radius-control); background: var(--app-background); }
 .pending-block p { margin: 0 0 10px; font-size: 13px; }
-/* 四类解释入口同样保留颜色 + 线型，文字标签始终存在。 */
+/* 五类 Neon 解释入口与历史类别都保留颜色 + 线型，文字标签始终存在。 */
 .marker-strength { background: #eef8ee; border-left: 4px solid #4a8f4a; }
+.marker-fallacy { border-left: 4px solid var(--df-pro, #c93b2b); }
+.marker-evidence { background: var(--df-gold-light, #fef9ec); border-left: 4px dashed var(--df-gold, #b48a3e); }
+.marker-ai-weakness { border-left: 4px dashed var(--df-violet-600, #7c3aed); }
+.marker-ai-threat { border-left: 4px solid var(--df-con, #1d4ed8); }
 .marker-logic-gap { border-bottom: 2px wavy #d97a1f; }
 .marker-support { background: #edf4fb; border-left: 4px dashed #4a76a8; }
 .marker-scope { border-bottom: 2px solid #6f4a9c; }

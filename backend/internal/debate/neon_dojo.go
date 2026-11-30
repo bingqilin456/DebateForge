@@ -206,7 +206,7 @@ func (s *Service) collectDojoEvidence(ctx context.Context, uid uint64) ([]dojoEv
 					continue
 				}
 				switch item.Category {
-				case ai.AnnotationPossibleLogicGap, ai.AnnotationInsufficientSupport, ai.AnnotationUnclearScope:
+				case ai.AnnotationFallacy, ai.AnnotationEvidence, ai.AnnotationPossibleLogicGap, ai.AnnotationInsufficientSupport, ai.AnnotationUnclearScope:
 					out = append(out, dojoEvidence{quote, item.Category, item.Reason, item.Improvement})
 					seen[quote] = true
 					if len(out) == cap(out) {
@@ -225,7 +225,7 @@ func dojoHistoryKey(evidence dojoEvidence) dojoKey {
 	digest := sha256.Sum256([]byte(strings.Join(strings.Fields(evidence.Quote), " ")))
 	correct := 0
 	switch evidence.Category {
-	case ai.AnnotationInsufficientSupport:
+	case ai.AnnotationEvidence, ai.AnnotationInsufficientSupport:
 		correct = 1
 	case ai.AnnotationUnclearScope:
 		correct = 2
@@ -387,7 +387,7 @@ func (s *Service) dojoTechniques(ctx context.Context, uid uint64) (dojoTechnique
 	}
 	result := dojoTechnique{Title: dojoHistoryOptions[0], Guide: item.Improvement, Quote: item.Quote, Reason: item.Reason, Source: "history"}
 	switch item.Category {
-	case ai.AnnotationInsufficientSupport:
+	case ai.AnnotationEvidence, ai.AnnotationInsufficientSupport:
 		result.Title = dojoHistoryOptions[1]
 	case ai.AnnotationUnclearScope:
 		result.Title = dojoHistoryOptions[2]

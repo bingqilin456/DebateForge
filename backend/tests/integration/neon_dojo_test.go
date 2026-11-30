@@ -72,15 +72,6 @@ func TestNeonDojoAwardsOnlyFirstCorrectAnswer(t *testing.T) {
 			t.Fatalf("prepare history source %d: %d %s", round, response.status, response.errorCode())
 		}
 	}
-	// Fake 的前两轮默认产生亮点。保留其真实原文锚点，换成道场可用的合成漏洞标签。
-	seed := f.db.ORM.Exec(`UPDATE turn_annotations AS a JOIN debate_turns AS t ON t.id = a.turn_id
-SET a.content_json = JSON_SET(a.content_json, '$.items[0].category', 'possible_logic_gap',
-    '$.items[0].label', '诉诸多数', '$.items[0].reason', '相信人数不能证明结论成立',
-    '$.items[0].improvement', '给出独立的可检验证据')
-WHERE a.debate_id = ? AND t.round_no = 1 AND JSON_UNQUOTE(JSON_EXTRACT(a.content_json, '$.items[0].role')) = 'user'`, id)
-	if seed.Error != nil || seed.RowsAffected != 1 {
-		t.Fatalf("history annotation fixture: changed=%d, %v", seed.RowsAffected, seed.Error)
-	}
 	quiz := f.request(t, "POST", "/api/v1/dojo/history-quiz", map[string]any{})
 	var question struct{ ID, Quote, Source string }
 	if quiz.status != 200 || json.Unmarshal(quiz.data()["question"], &question) != nil || question.ID == "" ||

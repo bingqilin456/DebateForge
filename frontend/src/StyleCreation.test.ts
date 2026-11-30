@@ -19,7 +19,9 @@ async function mount(returnedStyle?: AIStyle) {
     if (url.endsWith('/auth/me')) return reply({ user: { id: '42', username: 'alice' }, csrf_token: 'memory-csrf' })
     if (url.endsWith('/topics')) return reply({ items: [topic] })
     if (url.endsWith('/strategy')) return reply({ status: 'not_started', attempt_version: null })
-    if (url.startsWith('/api/v1/debates?')) return reply({ items: [current], total: 1, page: 1, page_size: 10 })
+    if (url === `/api/v1/debates?page=1&page_size=10`) {
+      return reply({ items: [current], total: 1, page: 1, page_size: 10 })
+    }
     if (url.endsWith('/debates/123')) return reply({ debate: current, turns: [], summary_status: { status: 'not_started', attempt_version: null } })
     if (url === '/api/v1/debates' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as CreateDebateRequest
@@ -57,8 +59,12 @@ describe('T14 统一创建入口与保存值展示', () => {
     button('创建会话').click()
     await vi.waitFor(() => expect(host.querySelector('[data-ai-style="data"]')).not.toBeNull())
     host.querySelector<HTMLButtonElement>('[data-view-tab="history"]')!.click()
-    await vi.waitFor(() => expect(host.querySelector('[data-history-id="123"] [data-ai-style="data"]')).not.toBeNull())
-    host.querySelector<HTMLButtonElement>('[data-debate-id="123"]')!.click()
-    await vi.waitFor(() => expect(host.querySelector('[aria-label="首轮辩论面板"] [data-ai-style="data"]')).not.toBeNull())
+    await vi.waitFor(() => expect(host.querySelector('[data-profile-history-id="123"]')?.textContent ?? '').toContain('数据型'))
+    host.querySelector<HTMLButtonElement>('[data-profile-open="123"]')!.click()
+    await vi.waitFor(() => {
+      expect(location.hash).toBe('#debate=123')
+      expect(host.querySelector('[aria-label="首轮辩论面板"]')).not.toBeNull()
+      expect(host.querySelector('[data-ai-style="data"]')?.textContent ?? '').toContain('数据型')
+    })
   })
 })

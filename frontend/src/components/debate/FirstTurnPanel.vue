@@ -364,7 +364,7 @@ onUnmounted(() => {
               <span title="实时说服力博弈">{{ momentum ? '实时说服力博弈' : '暂用中立显示，等待气势数据' }}</span>
               <span>{{ 100 - (momentum?.pro_percent ?? 50) }}% 反方气势</span>
             </div>
-            <div class="momentum-empty" :aria-label="momentum ? '双方实时气势' : '气势数据待接入，当前显示中立比例'">
+            <div class="momentum-empty" :aria-label="momentum ? '双方实时气势' : '暂无气势数据，当前显示中立比例'">
               <span :style="{ flex: momentum?.pro_percent ?? 50 }"></span>
               <span :style="{ flex: 100 - (momentum?.pro_percent ?? 50) }"></span>
             </div>
@@ -578,13 +578,13 @@ onUnmounted(() => {
             </AnnotationPanel>
             <div v-else-if="detail" class="coach-annotation-placeholder">
               <div><strong><ArenaIcon name="highlighter" :size="14" />行内精准批注</strong></div>
-              <p>训练赛批注待接入。</p>
+              <p>暂无本轮批注。</p>
             </div>
           </div>
           <div v-if="railTab === 'clash'" id="rail-clash" class="rail-content" role="tabpanel">
             <p class="clash-intro">实时提取双方核心交锋点（Clash Points），追踪每个争议战场的主导权变化。</p>
             <div v-if="!arena.rounds.length" class="clash-empty">
-              <div><strong>交锋焦点</strong><span>待接入</span></div>
+              <div><strong>交锋焦点</strong><span>等待本轮双方发言后更新</span></div>
               <p class="pro"><strong>正</strong>暂无正方交锋数据</p>
               <p class="con"><strong>反</strong>暂无反方交锋数据</p>
             </div>

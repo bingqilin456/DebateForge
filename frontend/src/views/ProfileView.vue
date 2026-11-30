@@ -369,12 +369,13 @@ onUnmounted(() => { disposed = true; version++ })
           <label><input type="radio" name="avatar-kind" :checked="draft.avatar_kind === 'seal'" @change="selectKind('seal')" /> 印章</label>
           <label><input type="radio" name="avatar-kind" :checked="draft.avatar_kind === 'image'" @change="selectKind('image')" /> 图片</label>
         </fieldset>
-        <label v-if="draft.avatar_kind === 'seal'">印章文字 <input v-model.trim="draft.avatar_seal" required maxlength="2" :disabled="saving" /></label>
+        <label v-if="draft.avatar_kind === 'seal'">印章文字 <input v-model.trim="draft.avatar_seal" required maxlength="2" :disabled="saving" aria-describedby="profile-seal-help" /></label>
         <label v-else>头像图片 <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="saving" @change="chooseImage" /></label>
+        <small v-if="draft.avatar_kind === 'seal'" id="profile-seal-help">印章限 1 个字。</small>
         <ProfileAvatar v-if="draft.avatar_kind === 'seal' || draft.avatar_image" :profile="draft" />
         <p v-if="editError" role="alert">{{ editError }}</p>
         <div class="profile-controls">
-          <button class="profile-button start-button" type="submit" :disabled="saving || readingImage">保存资料</button>
+          <button class="profile-button start-button" type="submit" :disabled="saving || readingImage || (draft.avatar_kind === 'seal' && [...draft.avatar_seal.trim()].length !== 1)">保存资料</button>
           <button class="profile-button" type="button" :disabled="saving" @click="cancelEdit">取消</button>
         </div>
       </form>

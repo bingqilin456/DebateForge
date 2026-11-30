@@ -13,20 +13,26 @@ import (
 const neonStartingElo = 1420
 
 type neonCupStage struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Difficulty  string `json:"difficulty"`
-	AIStyle     string `json:"ai_style"`
-	MinElo      int    `json:"min_elo"`
-	WinReward   int    `json:"win_reward"`
-	Explanation string `json:"explanation"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Difficulty     string `json:"difficulty"`
+	IntensityLabel string `json:"intensity_label,omitempty"`
+	WordRange      string `json:"word_range,omitempty"`
+	AIStyle        string `json:"ai_style"`
+	MinElo         int    `json:"min_elo"`
+	WinReward      int    `json:"win_reward"`
+	Explanation    string `json:"explanation"`
 }
 
 var neonCupStages = [...]neonCupStage{
-	{"prelim", "初赛", "beginner", "logical", 1000, 15, "从界定概念和搭建立论开始。"},
-	{"quarter", "复赛", "varsity", "logical", 1400, 20, "重点练习找出论证前提和回应反例。"},
-	{"semi", "半决赛", "national", "data", 1500, 25, "与重视证据和数据的对手交锋。"},
-	{"final", "决赛", "national", "aggressive", 1600, 32, "适合练习高强度反击和结辩收束。"},
+	{ID: "prelim", Name: "初赛", Difficulty: "beginner", IntensityLabel: "入门启蒙", WordRange: "500–800 字",
+		AIStyle: "logical", MinElo: 1000, WinReward: 15, Explanation: "从界定概念和搭建立论开始。"},
+	{ID: "quarter", Name: "复赛", Difficulty: "varsity", IntensityLabel: "校队攻防", WordRange: "800–1100 字",
+		AIStyle: "logical", MinElo: 1400, WinReward: 20, Explanation: "重点练习找出论证前提和回应反例。"},
+	{ID: "semi", Name: "半决赛", Difficulty: "national", IntensityLabel: "国赛强攻", WordRange: "1000–1300 字",
+		AIStyle: "data", MinElo: 1500, WinReward: 25, Explanation: "与重视证据和举证责任的对手交锋。"},
+	{ID: "final", Name: "决赛", Difficulty: "national", IntensityLabel: "巅峰决赛", WordRange: "1200–1500 字",
+		AIStyle: "aggressive", MinElo: 1600, WinReward: 32, Explanation: "适合练习满压反击、连环归谬与高密度价值收束。"},
 }
 
 func neonStageIndex(id string) int {

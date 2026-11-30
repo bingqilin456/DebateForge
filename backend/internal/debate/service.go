@@ -532,6 +532,7 @@ func (s *Service) runTurnGeneration(ctx context.Context, uid uint64, d Detail, s
 		Mode:            ai.Mode(d.Debate.Mode),
 		AIStyle:         ai.AIStyle(d.Debate.AIStyle),
 		Difficulty:      d.Debate.Difficulty,
+		CupStage:        d.Debate.CupStage,
 		Topic:           ai.Topic{Title: d.Debate.TopicTitleSnapshot, Description: d.Debate.TopicDescriptionSnapshot},
 		UserStance:      ai.Stance(d.Debate.UserStance),
 		RoundNo:         turn.RoundNo,

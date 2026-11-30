@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -67,32 +68,87 @@ type dojoFeedback struct {
 	Explanation string `json:"explanation"`
 	Rewarded    bool   `json:"rewarded"`
 	EloDelta    int    `json:"elo_delta"`
+	// FirstAttempt 表示本次提交是否为该题第一次作答。
+	// 只有首次作答才可能计分，复习模式固定为 false。
+	FirstAttempt bool `json:"first_attempt"`
 }
 
-func (key dojoKey) feedback(row dojoAttempt, delta int) dojoFeedback {
-	return dojoFeedback{key.ID, *row.LastChoice, key.Correct, key.Explanation, row.RewardedAt != nil, delta}
+type dojoRecord struct {
+	Question    dojoQuestion `json:"question"`
+	Feedback    dojoFeedback `json:"feedback"`
+	Rewarded    bool         `json:"rewarded"`
+	CorrectOnce bool         `json:"correct_once"`
+	AnsweredAt  *time.Time   `json:"answered_at,omitempty"`
+	EloAfter    *int         `json:"elo_after,omitempty"`
+}
+
+func (key dojoKey) feedback(row dojoAttempt, delta int, firstAttempt bool) dojoFeedback {
+	return dojoFeedback{key.ID, *row.LastChoice, key.Correct, key.Explanation, row.RewardedAt != nil, delta, firstAttempt}
+}
+
+// dojoRewardEligible 只允许“第一次作答就答对”获得奖励。
+// 只要已经作答过（LastChoice 非空），无论此前对错，后续重答都不再计分。
+func dojoRewardEligible(row dojoAttempt, key dojoKey, choice int) bool {
+	return row.LastChoice == nil && row.RewardedAt == nil && choice == key.Correct
+}
+
+func dojoRecordFor(key dojoKey, row dojoAttempt) dojoRecord {
+	correct := row.RewardedAt != nil || (row.LastChoice != nil && *row.LastChoice == key.Correct)
+	return dojoRecord{
+		Question:    key.dojoQuestion,
+		Feedback:    key.feedback(row, 0, false),
+		Rewarded:    row.RewardedAt != nil,
+		CorrectOnce: correct,
+		AnsweredAt:  row.RewardedAt,
+		EloAfter:    row.EloAfter,
+	}
 }
 
 type dojoState struct {
 	Questions []dojoQuestion `json:"questions"`
 	Feedback  []dojoFeedback `json:"feedback"`
+	// Records 包含用户所有已作答过的内置题与 AI 历史题，按奖励/作答时间倒序。
+	// 未作答的题只出现在 Questions，绝不会出现在 Records。
+	Records []dojoRecord `json:"records,omitempty"`
 }
 
 func (r *Repository) dojoState(ctx context.Context, uid uint64) (dojoState, error) {
-	out := dojoState{Questions: []dojoQuestion{}, Feedback: []dojoFeedback{}}
+	out := dojoState{Questions: []dojoQuestion{}, Feedback: []dojoFeedback{}, Records: []dojoRecord{}}
 	err := r.transaction(ctx, true, func(tx *gorm.DB) error {
 		var rows []dojoAttempt
-		if err := tx.Where("user_id = ? AND last_choice IS NOT NULL AND question_json IS NULL", uid).Find(&rows).Error; err != nil {
+		if err := tx.Where("user_id = ? AND last_choice IS NOT NULL", uid).Order("question_id ASC").Find(&rows).Error; err != nil {
 			return err
+		}
+		answered := make(map[string]dojoAttempt, len(rows))
+		for _, row := range rows {
+			answered[row.QuestionID] = row
 		}
 		for _, key := range builtinDojoQuestions {
 			out.Questions = append(out.Questions, key.dojoQuestion)
-			for _, row := range rows {
-				if row.QuestionID == key.ID {
-					out.Feedback = append(out.Feedback, key.feedback(row, 0))
-				}
+			if row, ok := answered[key.ID]; ok && row.QuestionJSON == nil {
+				out.Feedback = append(out.Feedback, key.feedback(row, 0, false))
 			}
 		}
+		for _, row := range rows {
+			key, err := dojoLookupKey(row)
+			if err != nil {
+				continue
+			}
+			out.Records = append(out.Records, dojoRecordFor(key, row))
+		}
+		sort.SliceStable(out.Records, func(i, j int) bool {
+			left, right := out.Records[i].AnsweredAt, out.Records[j].AnsweredAt
+			if left == nil && right == nil {
+				return out.Records[i].Question.ID > out.Records[j].Question.ID
+			}
+			if left == nil {
+				return false
+			}
+			if right == nil {
+				return true
+			}
+			return left.After(*right)
+		})
 		return nil
 	})
 	return out, err
@@ -132,9 +188,11 @@ func (r *Repository) answerDojo(ctx context.Context, uid uint64, id string, choi
 		if err != nil {
 			return err
 		}
+		firstAttempt := row.LastChoice == nil
+		reward := dojoRewardEligible(row, key, choice)
 		row.LastChoice = &choice
 		delta := 0
-		if choice == key.Correct && row.RewardedAt == nil {
+		if reward {
 			// 与杯赛持有同一积分行锁，避免同时结算覆盖积分。
 			player := neonCupPlayer{UserID: uid, Elo: neonStartingElo}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&player).Error; err != nil {
@@ -154,7 +212,7 @@ func (r *Repository) answerDojo(ctx context.Context, uid uint64, id string, choi
 		if err := tx.Save(&row).Error; err != nil {
 			return err
 		}
-		feedback = key.feedback(row, delta)
+		feedback = key.feedback(row, delta, firstAttempt)
 		return nil
 	})
 	return feedback, err
@@ -407,6 +465,41 @@ func (r *Repository) existingDojoQuestion(ctx context.Context, uid uint64, id st
 	return row, err
 }
 
+// dojoUsesLegacyOptions 判断历史题是否仍在使用旧版四个通用选项。
+// 旧题选项是 dojoHistoryOptions 的整体轮转，因此按集合比较，不看顺序。
+func dojoUsesLegacyOptions(key dojoKey) bool {
+	expected := make(map[string]int, len(dojoHistoryOptions))
+	for _, option := range dojoHistoryOptions {
+		expected[option]++
+	}
+	for _, option := range key.Options {
+		expected[option]--
+		if expected[option] < 0 {
+			return false
+		}
+	}
+	for _, count := range expected {
+		if count != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// updateUnansweredDojoQuestion 只允许覆盖仍未作答的历史题，避免并发答题后
+// 题目被后台刷新改掉。
+func (r *Repository) updateUnansweredDojoQuestion(ctx context.Context, uid uint64, id, questionJSON string) (bool, error) {
+	updated := false
+	err := r.transaction(ctx, false, func(tx *gorm.DB) error {
+		result := tx.Model(&dojoAttempt{}).
+			Where("user_id = ? AND question_id = ? AND last_choice IS NULL", uid, id).
+			Update("question_json", questionJSON)
+		updated = result.RowsAffected > 0
+		return result.Error
+	})
+	return updated, err
+}
+
 func dojoHistoryCandidates(evidence []dojoEvidence, exclude []string) ([]dojoEvidence, bool) {
 	if len(exclude) == 0 {
 		return evidence, false
@@ -468,6 +561,20 @@ func (s *Service) dojoHistoryQuiz(ctx context.Context, repo *Repository, uid uin
 		if err != nil {
 			return dojoHistoryResult{}, err
 		}
+		if row.LastChoice == nil && saved.Source == "history" && dojoUsesLegacyOptions(saved) {
+			if generated, ok := s.assistDojoQuiz(ctx, uid, item); ok {
+				updated := saved
+				updated.Prompt, updated.Correct, updated.Explanation = generated.Prompt, generated.CorrectIndex, generated.Explanation
+				updated.Source = "ai"
+				copy(updated.Options[:], generated.Options)
+				data, _ := json.Marshal(updated)
+				serialized := string(data)
+				if changed, err := repo.updateUnansweredDojoQuestion(ctx, uid, row.QuestionID, serialized); err == nil && changed {
+					saved = updated
+					row.QuestionJSON = &serialized
+				}
+			}
+		}
 		if saved.TopicTitle == "" {
 			saved.TopicTitle = item.TopicTitle
 		}
@@ -482,7 +589,7 @@ func (s *Service) dojoHistoryQuiz(ctx context.Context, repo *Repository, uid uin
 			value.Notice = "你已看完本轮全部历史题，下面从第一道开始循环复习。"
 		}
 		if row.LastChoice != nil {
-			feedback := saved.feedback(row, 0)
+			feedback := saved.feedback(row, 0, false)
 			value.Feedback = &feedback
 		}
 		if result.Question == nil {

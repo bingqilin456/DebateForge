@@ -3,6 +3,7 @@ package debate
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 )
@@ -76,5 +77,56 @@ func TestNeonDojoHistoryExcludeCyclesOnlyWhenAllSeen(t *testing.T) {
 	candidates, cycled = dojoHistoryCandidates(evidence, []string{dojoHistoryKey(first).ID, dojoHistoryKey(second).ID})
 	if !cycled || len(candidates) != len(evidence) {
 		t.Fatalf("全部看过时未允许循环: %+v cycled=%v", candidates, cycled)
+	}
+}
+
+func TestDojoFirstAttemptOnlyRewardsOnce(t *testing.T) {
+	key := builtinDojoQuestions[0]
+	correct, wrong := key.Correct, (key.Correct+1)%4
+	row := dojoAttempt{}
+	if !dojoRewardEligible(row, key, correct) {
+		t.Fatal("首次答对应可奖励")
+	}
+	row.LastChoice = &wrong
+	if dojoRewardEligible(row, key, correct) {
+		t.Fatal("首答错后重答对不得奖励")
+	}
+	row.LastChoice = nil
+	row.RewardedAt = new(time.Time)
+	if dojoRewardEligible(row, key, correct) {
+		t.Fatal("已奖励题目不得重复奖励")
+	}
+}
+
+func TestDojoRecordsExcludeUnansweredAndKeepAnsweredState(t *testing.T) {
+	key := builtinDojoQuestions[0]
+	wrong := (key.Correct + 1) % 4
+	row := dojoAttempt{QuestionID: key.ID, LastChoice: &wrong}
+	record := dojoRecordFor(key, row)
+	if record.Rewarded || record.CorrectOnce || record.Feedback.FirstAttempt || record.Question.ID != key.ID {
+		t.Fatalf("错答记录状态不符: %+v", record)
+	}
+	now := time.Now()
+	row.LastChoice = &key.Correct
+	row.RewardedAt = &now
+	record = dojoRecordFor(key, row)
+	if !record.Rewarded || !record.CorrectOnce || record.AnsweredAt == nil {
+		t.Fatalf("首答对记录状态不符: %+v", record)
+	}
+}
+
+func TestDojoLegacyOptionsDetection(t *testing.T) {
+	legacy := dojoHistoryKey(dojoEvidence{Quote: "旧题", Category: ai.AnnotationFallacy, Reason: "理由", Improvement: "改进"})
+	if !dojoUsesLegacyOptions(legacy) {
+		t.Fatal("旧版通用选项应被识别")
+	}
+	legacy.Options[0], legacy.Options[1] = legacy.Options[1], legacy.Options[0]
+	if !dojoUsesLegacyOptions(legacy) {
+		t.Fatal("旧版选项轮转后仍应被识别")
+	}
+	specific := legacy
+	specific.Options = [4]string{"稻草人谬误", "循环论证", "诉诸权威", "幸存者偏差"}
+	if dojoUsesLegacyOptions(specific) {
+		t.Fatal("具体逻辑谬误选项不应被误判为旧版")
 	}
 }

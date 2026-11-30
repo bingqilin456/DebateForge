@@ -443,7 +443,7 @@ func ValidateCreateInput(in CreateInput) (CreateInput, error) {
 		}
 	}
 	if count != 1 || (in.NeonTopicID != nil && *in.NeonTopicID == 0) ||
-		(in.NeonOpponentID != nil && (*in.NeonOpponentID == 0 || in.CupStage != "")) {
+		(in.NeonOpponentID != nil && *in.NeonOpponentID == 0) {
 		return in, ErrInvalidRequest
 	}
 	if in.UserStance != "pro" && in.UserStance != "con" {

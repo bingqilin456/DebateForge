@@ -36,9 +36,103 @@ type neonShareStatus struct {
 }
 
 type neonPublicReportSummary struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	PublishedAt time.Time `json:"published_at"`
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	PublishedAt    time.Time `json:"published_at"`
+	AuthorID       string    `json:"author_id,omitempty"`
+	AuthorName     string    `json:"author_name,omitempty"`
+	AuthorSeal     string    `json:"author_seal,omitempty"`
+	Difficulty     string    `json:"difficulty,omitempty"`
+	UserStance     string    `json:"user_stance,omitempty"`
+	OpponentName   string    `json:"opponent_name,omitempty"`
+	Outcome        string    `json:"outcome,omitempty"`
+	UserTotal      *float64  `json:"user_total,omitempty"`
+	AssistantTotal *float64  `json:"assistant_total,omitempty"`
+}
+
+// neonPublicReportMetaRow 只联表读取公开列表需要的元数据与快照分数。
+// 不读取邮箱、模型凭据或私有资料；作者展示名只来自公开主页昵称。
+type neonPublicReportMetaRow struct {
+	ShareID          string
+	Title            string
+	PublishedAt      time.Time
+	OwnerID          uint64
+	Difficulty       *string
+	UserStance       *string
+	AIStyle          *string
+	OpponentSnapshot *string
+	OpponentCatalog  *string
+	Nickname         *string
+	AvatarSeal       *string
+	Report           *string
+}
+
+func neonReportOpponentName(snapshot, catalog, style string) string {
+	if value := strings.TrimSpace(snapshot); value != "" {
+		return snapshot
+	}
+	if value := strings.TrimSpace(catalog); value != "" {
+		return catalog
+	}
+	switch ai.AIStyle(style) {
+	case ai.StyleEmpathic:
+		return "共情型"
+	case ai.StyleAggressive:
+		return "凌厉国辩·压迫型"
+	case ai.StyleData:
+		return "数据狂魔·实证型"
+	default:
+		return "苏格拉底·诘问型"
+	}
+}
+
+func (row neonPublicReportMetaRow) summary() neonPublicReportSummary {
+	out := neonPublicReportSummary{
+		ID: row.ShareID, Title: row.Title, PublishedAt: row.PublishedAt.UTC(),
+		AuthorID: formatID(row.OwnerID),
+	}
+	if row.Nickname != nil {
+		if *row.Nickname != "" {
+			out.AuthorName = *row.Nickname
+		}
+		if row.AvatarSeal != nil {
+			out.AuthorSeal = *row.AvatarSeal
+		}
+	}
+	if out.AuthorName == "" {
+		out.AuthorName = "思弈阁辩手"
+	}
+	if out.AuthorSeal == "" {
+		out.AuthorSeal = "辩"
+	}
+	if row.Difficulty != nil && *row.Difficulty != "" {
+		out.Difficulty = ai.NormalizeDifficulty(*row.Difficulty)
+	}
+	if row.UserStance != nil {
+		out.UserStance = *row.UserStance
+	}
+	snapshot, catalog, style := "", "", ""
+	if row.OpponentSnapshot != nil {
+		snapshot = *row.OpponentSnapshot
+	}
+	if row.OpponentCatalog != nil {
+		catalog = *row.OpponentCatalog
+	}
+	if row.AIStyle != nil {
+		style = *row.AIStyle
+	}
+	out.OpponentName = neonReportOpponentName(snapshot, catalog, style)
+	if row.Report != nil {
+		var report struct {
+			Score *neonVerdictScore `json:"score"`
+		}
+		if json.Unmarshal([]byte(*row.Report), &report) == nil && report.Score != nil {
+			out.Outcome = report.Score.Outcome
+			userTotal, assistantTotal := report.Score.UserTotal, report.Score.AssistantTotal
+			out.UserTotal, out.AssistantTotal = &userTotal, &assistantTotal
+		}
+	}
+	return out
 }
 
 type neonReportSpeech struct {
@@ -380,23 +474,32 @@ func (r *Repository) listNeonPublicReports(ctx context.Context, owner uint64, to
 	items := []neonPublicReportSummary{}
 	var total int64
 	err := r.transaction(ctx, true, func(tx *gorm.DB) error {
-		query := tx.Model(&neonShareRow{}).Where("published_at IS NOT NULL")
+		query := tx.Table("neon_public_reports AS r").
+			Joins("JOIN debates AS d ON d.id = r.debate_id").
+			Joins("LEFT JOIN neon_profiles AS p ON p.user_id = r.owner_id").
+			Joins("LEFT JOIN neon_opponents AS o ON o.id = d.neon_opponent_id").
+			Where("r.published_at IS NOT NULL")
 		if owner != 0 {
-			query = query.Where("owner_id = ?", owner)
+			query = query.Where("r.owner_id = ?", owner)
 		}
 		if topic != "" {
-			query = query.Where("topic_key = ?", topic)
+			query = query.Where("r.topic_key = ?", topic)
 		}
 		if err := query.Count(&total).Error; err != nil {
 			return dependency(err, false)
 		}
-		var rows []neonShareRow
-		if err := query.Select("share_id", "title", "published_at").Order("published_at DESC, debate_id DESC").
+		var rows []neonPublicReportMetaRow
+		if err := query.Select(
+			"r.share_id AS share_id, r.title AS title, r.published_at AS published_at, r.owner_id AS owner_id, " +
+				"r.report AS report, d.difficulty AS difficulty, d.user_stance AS user_stance, d.ai_style AS ai_style, " +
+				"d.opponent_name_snapshot AS opponent_snapshot, o.name AS opponent_catalog, " +
+				"p.nickname AS nickname, p.avatar_seal AS avatar_seal",
+		).Order("r.published_at DESC, r.debate_id DESC").
 			Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 			return dependency(err, false)
 		}
 		for _, row := range rows {
-			items = append(items, neonPublicReportSummary{*row.ShareID, row.Title, row.PublishedAt.UTC()})
+			items = append(items, row.summary())
 		}
 		return nil
 	})

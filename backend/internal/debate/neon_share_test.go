@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 )
@@ -108,5 +109,32 @@ func TestNeonSharedReportLegacyBackfillOnlyAddsNewFields(t *testing.T) {
 	}
 	if old.SummaryGroups == nil || len(old.JudgeSeats) != 1 {
 		t.Fatalf("structured fields not backfilled: %+v", old)
+	}
+}
+
+func TestNeonSharePublicSummaryMetadataAndOpponentFallback(t *testing.T) {
+	nickname, difficulty, stance, style := "辩手甲", "national", "con", "aggressive"
+	seal, snapshot, report := "甲", "", `{"score":{"user":[],"assistant":[],"user_total":82.5,"assistant_total":79,"outcome":"win","source":"ai"}}`
+	row := neonPublicReportMetaRow{
+		ShareID: "share-1", Title: "校园议题", PublishedAt: time.Date(2026, 11, 30, 12, 0, 0, 0, time.FixedZone("CST", 8*3600)),
+		OwnerID: 42, Difficulty: &difficulty, UserStance: &stance, AIStyle: &style,
+		OpponentSnapshot: &snapshot, Nickname: &nickname, AvatarSeal: &seal, Report: &report,
+	}
+	got := row.summary()
+	if got.AuthorID != "42" || got.AuthorName != "辩手甲" || got.AuthorSeal != "甲" ||
+		got.Difficulty != "national" || got.UserStance != "con" ||
+		got.OpponentName != "凌厉国辩·压迫型" || got.Outcome != "win" ||
+		got.UserTotal == nil || *got.UserTotal != 82.5 || got.AssistantTotal == nil || *got.AssistantTotal != 79 {
+		t.Fatalf("公开列表元数据缺失: %+v", got)
+	}
+	for style, want := range map[string]string{
+		"logical": "苏格拉底·诘问型", "data": "数据狂魔·实证型", "empathic": "共情型", "aggressive": "凌厉国辩·压迫型",
+	} {
+		if got := neonReportOpponentName("", "", style); got != want {
+			t.Errorf("ai_style %s 映射为 %q，期望 %q", style, got, want)
+		}
+	}
+	if got := neonReportOpponentName("自定义辩手", "目录辩手", "data"); got != "自定义辩手" {
+		t.Fatalf("应优先使用自定义辩手快照: %q", got)
 	}
 }

@@ -183,3 +183,13 @@ body {
   outline-offset: 3px;
   border-radius: var(--app-radius-control);
 }
+
+/* 全站链接统一为墨黑文字、hover 印章红，彻底清掉浏览器默认蓝/紫。
+ * 按钮态与深色横幅上的链接由各自更具体的选择器覆盖。 */
+:where(a:link, a:visited) {
+  color: var(--df-ink);
+}
+
+:where(a:hover, a:focus-visible) {
+  color: var(--df-pro);
+}

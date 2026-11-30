@@ -24,8 +24,9 @@ import (
 
 const (
 	// AnnotationPromptVersion 是批注 Prompt 的版本标识，供 prompt_version 追溯。
-	// v4 把模型输出收敛为 Neon 五类，同时继续读取历史类别。
-	AnnotationPromptVersion = "annotation-v4"
+	// v4 把模型输出收敛为 Neon 五类，同时继续读取历史类别；
+	// v5 补充“双方均有值得点评的内容时尽量都覆盖”，确保交锋图谱能取到双方原句。
+	AnnotationPromptVersion = "annotation-v5"
 	// MaxAnnotationItems 与 PRD §5.5 一致：每次合计 0–3 条，允许空集合。
 	MaxAnnotationItems = 3
 	// MaxAnnotationLabelCodepoints 是类别文字标签上限。
@@ -441,7 +442,8 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"4. 每条改进方向都要告诉用户下一步做什么；适合时给一句用户可直接使用的追问或反击示例" +
 		"（用引号标出，只给一句，不代写整段），不得编造事实、数据或来源。\n" +
 		"5. 不按双方分配名额，不凑数量：不要求正反方各几条、不要求覆盖所有类别，也不为凑满 3 条降低标准；" +
-		"只有确有训练价值才生成。\n\n" +
+		"只有确有训练价值才生成。若本轮双方都有新增正式发言，且双方都确有值得点评的内容，请尽量各覆盖至少一条，" +
+		"以便交锋图谱引用双方真实原句；某一方确实没有值得点评处时不得硬凑。\n\n" +
 		"【评估与输出规则】\n" +
 		"1. 只评价第 " + strconv.Itoa(req.TriggerRoundNo) + " 轮本次新增的双方发言；更早原文只作关联背景，可以引用，" +
 		"但每条批注都必须以本轮新增内容为依据，不得重复评价旧文凑数。\n" +
@@ -486,7 +488,14 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 	}
 	top, err := decodeStrictJSONObject([]byte(raw), []string{"items"})
 	if err != nil {
-		return bad(err.Error())
+		// 真实供应商常把 JSON 包进 ```json 围栏或前后加一句说明；
+		// 只容忍包装，字段、编号与条数仍走同一套严格校验。
+		if object, ok := ExtractJSONObject(raw); ok && object != raw {
+			top, err = decodeStrictJSONObject([]byte(object), []string{"items"})
+		}
+		if err != nil {
+			return bad(err.Error())
+		}
 	}
 	elements, err := decodeStrictJSONArray("items", top["items"])
 	if err != nil {

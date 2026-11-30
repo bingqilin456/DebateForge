@@ -61,12 +61,22 @@ func NewService(store Store, generator ai.Generator, gate *Gate, opts ...Service
 }
 
 // logAnnotation 只记录固定原因码、固定计数与服务端自有标识，不写入原文、模型输出、
-// 模型给出的编号或理由、供应商字段或用户可控内容；未装配 logger 时静默。
+// 模型给出的编号或理由、供应商字段或用户可控内容；未装配 logger 时退回进程默认日志。
 func (s *Service) logAnnotation(ctx context.Context, reason, code string, turnID uint64, latency time.Duration, fields annotationLogFields) {
-	if s == nil || s.logger == nil {
+	if s == nil {
 		return
 	}
-	s.logger.LogAttrs(ctx, slog.LevelInfo, "模型批注调用",
+	logger := s.logger
+	if logger == nil {
+		// 未装配 logger 时退回进程默认日志，避免真实批注失败完全无迹可查。
+		logger = slog.Default()
+	}
+	// 失败以 Warn 输出，保证常见的 Info 过滤器下仍能看到真实批注为何退化。
+	level := slog.LevelInfo
+	if code != "ok" {
+		level = slog.LevelWarn
+	}
+	logger.LogAttrs(ctx, level, "模型批注调用",
 		slog.String("reason_code", reason),
 		slog.String("error_code", code),
 		slog.String("prompt_version", fields.promptVersion),

@@ -370,6 +370,20 @@ func ParseReviewDraft(raw string) (ReviewDraft, error) {
 	return parseReviewDraft(raw)
 }
 
+// ParseReviewReply 面向真实供应商回复：先严格解析；失败时剥离 Markdown 围栏与
+// 前后说明，再对提取出的 JSON 对象执行同一套严格校验。
+func ParseReviewReply(raw string) (ReviewDraft, error) {
+	draft, err := parseReviewDraft(raw)
+	if err == nil {
+		return draft, nil
+	}
+	object, ok := ExtractJSONObject(raw)
+	if !ok {
+		return ReviewDraft{}, err
+	}
+	return parseReviewDraft(object)
+}
+
 func parseReviewDraft(raw string) (ReviewDraft, error) {
 	if !utf8.ValidString(raw) {
 		return ReviewDraft{}, reviewError("复盘 JSON 不是合法 UTF-8")
@@ -920,7 +934,7 @@ func (a *OpenAIAdapter) GenerateReview(ctx context.Context, req ReviewRequest) (
 
 // buildReviewResult 是适配器与 Fake 共用的收尾：草稿解析 → 规范化 JSON。
 func buildReviewResult(raw, promptVersion string) (ReviewResult, error) {
-	draft, err := ParseReviewDraft(raw)
+	draft, err := ParseReviewReply(raw)
 	if err != nil {
 		return ReviewResult{}, err
 	}

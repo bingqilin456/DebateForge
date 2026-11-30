@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -255,10 +254,16 @@ func parseDojoModelOutput(raw string) (dojoModelOutput, bool) {
 	if !ok {
 		return dojoModelOutput{}, false
 	}
+	// 容许真实供应商附带额外说明字段；title 与 guide 仍必须存在且不超长。
+	var fields map[string]json.RawMessage
 	var result dojoModelOutput
-	d := json.NewDecoder(strings.NewReader(object))
-	d.DisallowUnknownFields()
-	if d.Decode(&result) != nil || d.Decode(new(any)) != io.EOF {
+	if json.Unmarshal([]byte(object), &fields) != nil ||
+		json.Unmarshal(fields["title"], &result.Title) != nil ||
+		json.Unmarshal(fields["guide"], &result.Guide) != nil {
+		return dojoModelOutput{}, false
+	}
+	// 原句只能来自服务端已有批注，模型若试图自带 quote 就是在编造经历，直接拒绝。
+	if _, fabricated := fields["quote"]; fabricated {
 		return dojoModelOutput{}, false
 	}
 	for _, value := range []string{result.Title, result.Guide} {

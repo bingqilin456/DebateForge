@@ -69,6 +69,10 @@ const questionSeconds = 30
 const timeLeft = ref(questionSeconds)
 const timerRunning = ref(false)
 const sparklesId = useId()
+const eloBurstVisible = ref(false)
+const eloBurstDelta = ref(0)
+const eloBurstKey = ref(0)
+let eloBurstTimer: ReturnType<typeof setTimeout> | undefined
 let timerId: ReturnType<typeof setInterval>
 let active = true
 
@@ -121,7 +125,14 @@ async function selectOption(choice: number) {
     if (!active) return
     if (historyQuestion.value) historyFeedback.value = result
     else saved.value[question.id] = result
-    if (result.elo_delta > 0) emit('rating-changed')
+    if (result.elo_delta > 0) {
+      emit('rating-changed')
+      eloBurstDelta.value = result.elo_delta
+      eloBurstKey.value += 1
+      eloBurstVisible.value = true
+      if (eloBurstTimer) clearTimeout(eloBurstTimer)
+      eloBurstTimer = setTimeout(() => { eloBurstVisible.value = false }, 1200)
+    }
   } catch {
     quizNotice.value = '答案提交失败，请重试。'
   } finally {
@@ -257,6 +268,7 @@ onMounted(() => {
 onUnmounted(() => {
   active = false
   clearInterval(timerId)
+  if (eloBurstTimer) clearTimeout(eloBurstTimer)
 })
 
 </script>
@@ -293,6 +305,7 @@ onUnmounted(() => {
               {{ loadingHistory ? '正在出题…' : 'AI 按历史对局出题' }}
             </button>
             <div class="quiz-stats">
+              <span v-if="eloBurstVisible" :key="eloBurstKey" class="elo-burst" aria-hidden="true">+{{ eloBurstDelta }} ELO</span>
               <span class="progress-pill">进度 <span id="dojoProgress">{{ questions.length ? questionIndex + 1 : 0 }}/{{ questions.length }}</span></span>
               <span class="streak-pill">连胜 <span id="dojoStreak">{{ streak }}</span></span>
               <span class="timer" :class="{ urgent: timeLeft <= 5 }" role="timer" :aria-label="`剩余 ${timeLeft} 秒`">
@@ -458,6 +471,25 @@ h1, h2, h4, p, blockquote { margin: 0; }
 }
 .quiz-card, .quiz-body { gap: 16px; }
 .quiz-head, .quiz-heading, .quiz-controls, .quiz-stats, .techniques-head { display: flex; align-items: center; gap: 8px; }
+.quiz-stats { position: relative; }
+.elo-burst {
+  position: absolute;
+  left: 2px;
+  top: -18px;
+  z-index: 2;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--df-jade);
+  background: var(--df-jade-light);
+  font: 700 11px/16px var(--df-font-mono);
+  pointer-events: none;
+  animation: elo-float 1.2s cubic-bezier(.2, .7, .3, 1) forwards;
+}
+@keyframes elo-float {
+  0% { opacity: 0; transform: translateY(8px) scale(.88); }
+  22% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-26px) scale(1.04); }
+}
 .quiz-head { justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
 .quiz-icon {
   display: grid;
@@ -508,8 +540,10 @@ h1, h2, h4, p, blockquote { margin: 0; }
 .timer > * { grid-area: 1 / 1; }
 .timer circle { fill: none; stroke-width: 2; }
 .timer-track { stroke: var(--df-red-200); }
-.timer-arc { stroke: currentColor; }
+.timer-arc { stroke: currentColor; transition: stroke-dashoffset .35s linear, stroke .3s ease; }
 .timer.urgent { background: var(--df-pro-light); border-radius: 50%; }
+.timer.urgent .timer-arc { stroke: var(--df-pro); animation: timer-pulse .9s ease-in-out infinite; }
+@keyframes timer-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .timer-toggle {
   padding: 4px 10px;
   border: 1px solid var(--df-stone-200);
@@ -755,5 +789,9 @@ h1, h2, h4, p, blockquote { margin: 0; }
 @media (max-width: 374px) {
   .quiz-head { align-items: flex-start; flex-direction: column; }
   .quiz-controls { display: flex; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .elo-burst, .timer.urgent .timer-arc { animation: none; }
+  .timer-arc { transition: none; }
 }
 </style>

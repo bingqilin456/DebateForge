@@ -523,6 +523,12 @@ func (s *Service) annotationTimeout() time.Duration {
 	if s.demoAnnotationsEnabled() {
 		return ai.DefaultModelTimeout
 	}
+	// 个人真实模型的批注是完整的一次结构化生成；DeepSeek 等供应商在长篇
+	// 历史下常需 15–40 秒，10 秒窗口只适用于 Fake，会把真实批注误判为超时并
+	// 直接退化成失败批次。这里与复盘/总结统一使用单次模型调用上限。
+	if _, ok := s.generator.(*PersonalModel); ok {
+		return ai.DefaultModelTimeout
+	}
 	return AnnotationAnalysisTimeout
 }
 

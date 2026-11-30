@@ -40,7 +40,7 @@ onMounted(async () => {
     <template v-if="profile">
       <header class="profile-hero neon-card">
         <div class="hero-identity">
-          <ProfileAvatar :profile="profile" size="large" class="hero-avatar" />
+          <ProfileAvatar :profile="profile" size="large" class="hero-avatar" :seed="userId" />
           <div>
             <span class="public-badge"><ArenaIcon name="user-circle-2" :size="13" />公开主页</span>
             <h1>{{ profile.nickname }}</h1>

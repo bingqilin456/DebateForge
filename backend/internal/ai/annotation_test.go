@@ -71,8 +71,8 @@ func TestBuildAnnotationInputStructure(t *testing.T) {
 	req := annotationReq()
 	input := annotationInputFor(t, req)
 	prompt := input.Prompt
-	if prompt.Version != AnnotationPromptVersion || AnnotationPromptVersion != "annotation-v4" {
-		t.Fatalf("版本应为 annotation-v4，实际 %q", prompt.Version)
+	if prompt.Version != AnnotationPromptVersion || AnnotationPromptVersion != "annotation-v5" {
+		t.Fatalf("版本应为 annotation-v5，实际 %q", prompt.Version)
 	}
 	// system + 4 条正式消息 + 1 条触发指令；片段数量不影响消息条数。
 	if len(prompt.Messages) != 6 {
@@ -466,6 +466,36 @@ func TestAnnotationCatalogMergesShortSentences(t *testing.T) {
 		if size > AnnotationFragmentTargetCodepoints {
 			t.Fatalf("短句应合并到目标粒度以内，实际 %d", size)
 		}
+	}
+}
+
+// 真实供应商会把批注 JSON 包进 ```json 围栏或加一句说明，只允许剥离包装。
+func TestParseAnnotationCandidatesStripsRealProviderWrappers(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	ids := selectableFragments(input.Catalog)
+	if len(ids) == 0 {
+		t.Fatal("示例缺少可选片段")
+	}
+	category := AnnotationStrength
+	if ids[0].Role == RoleAssistant {
+		category = AnnotationAIThreat
+	}
+	item := `{"fragment_id":"` + ids[0].ID + `","category":"` + category + `","label":"论证有效","reason":"理由充分。","improvement":"继续加强。"}`
+	body := `{"items":[` + item + `]}`
+	for _, raw := range []string{
+		"```json\n" + body + "\n```",
+		"以下是批注结果：\n```json\n" + body + "\n```\n请查收。",
+	} {
+		parse, err := ParseAnnotationCandidates(raw, input.Catalog)
+		if err != nil {
+			t.Fatalf("带包装的批注被拒绝: %v (%q)", err, raw)
+		}
+		if len(parse.Candidates) != 1 {
+			t.Fatalf("包装剥离后条目数错误: %+v", parse)
+		}
+	}
+	if _, err := ParseAnnotationCandidates("没有 JSON", input.Catalog); err == nil {
+		t.Fatal("无 JSON 文本被接受")
 	}
 }
 

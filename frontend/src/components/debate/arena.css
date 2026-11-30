@@ -34,7 +34,7 @@
 .momentum-head > :first-child { color: var(--df-pro); font-weight: 600; }
 .momentum-head > :last-child { color: var(--df-con); font-weight: 600; }
 .momentum-empty { display: flex; height: 10px; overflow: hidden; border-radius: 999px; box-shadow: var(--df-shadow-inner); }
-.momentum-empty span { flex: 1; }
+.momentum-empty span { flex: 1; transition: flex-grow .7s cubic-bezier(.4, 0, .2, 1); }
 .momentum-empty span:first-child { background: linear-gradient(to right, var(--df-pro), var(--df-red-400)); }
 .momentum-empty span:last-child { background: linear-gradient(to left, var(--df-con), var(--df-blue-400)); }
 .arena-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; margin-top: 16px; }
@@ -174,6 +174,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .status-dot.live, .stream-text[data-stream-text]:not(:empty)::after { animation: none; }
+  .momentum-empty span { transition: none; }
 }
 .tactical-hints { border: 1px solid rgb(253 230 138 / .85); border-radius: 14px; background: linear-gradient(to bottom, #fffbeb, #fffdf7); overflow: hidden; }
 .tactical-hints summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 11px 13px; list-style: none; cursor: pointer; }

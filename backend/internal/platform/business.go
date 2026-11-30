@@ -17,6 +17,43 @@ import (
 const HTTPWriteTimeout = 65 * time.Second
 const OrdinaryRequestBudget = 5 * time.Second
 
+// longBudgetRoutes 是会产生真实模型调用（或等待供应商连通性）的精确 POST 路由。
+// 这些入口必须拿到完整生成预算，否则 BYOK 真实模型会被 5 秒普通预算提前取消，
+// 表现为 504 model_timeout 或客户端连接被关闭。
+var longBudgetRoutes = map[string]struct{}{
+	"/api/v1/debates/:id/turns":                            {},
+	"/api/v1/debates/:id/turns/stream":                     {},
+	"/api/v1/debates/:id/turns/:turn_id/retry":             {},
+	"/api/v1/debates/:id/summary":                          {},
+	"/api/v1/debates/:id/strategy":                         {},
+	"/api/v1/debates/:id/turns/:turn_id/annotations/retry": {},
+	"/api/v1/debates/:id/review":                           {},
+	"/api/v1/debates/:id/issue-cards/analyze":              {},
+	"/api/v1/debates/:id/steps":                            {},
+	"/api/v1/debates/:id/steps/stream":                     {},
+	"/api/v1/debates/:id/steps/:step_no/retry":             {},
+	"/api/v1/dojo/history-quiz":                            {},
+	"/api/v1/dojo/techniques":                              {},
+	// 竞技场辅助、三席裁决与修订重评都会在请求内等待用户自己的真实模型。
+	"/api/v1/debates/:id/arena":                     {},
+	"/api/v1/debates/:id/verdict":                   {},
+	"/api/v1/debates/:id/verdict/seats/:seat/retry": {},
+	"/api/v1/debates/:id/repractice":                {},
+	// 连接测试会访问供应商 /models；与生成入口共用同一预算，避免误判不可用。
+	"/api/v1/settings/model/test":    {},
+	"/api/v1/judges/models/:id/test": {},
+}
+
+// requestBudgetFor 只按方法与 Gin 已匹配的精确路由选择预算，客户端无法用伪造后缀取得长预算。
+func requestBudgetFor(method, fullPath string) time.Duration {
+	if method == http.MethodPost {
+		if _, ok := longBudgetRoutes[fullPath]; ok {
+			return ai.DefaultRequestBudget
+		}
+	}
+	return OrdinaryRequestBudget
+}
+
 func NewBusinessRouter(logger *slog.Logger, db DatabasePinger, a *auth.Handler, t *topic.Handler, d *debate.Handler, extra ...func(*gin.RouterGroup, *auth.Handler)) *gin.Engine {
 	router := NewRouter(logger, db, a)
 	group := router.Group("/api/v1")
@@ -35,15 +72,7 @@ func NewBusinessRouter(logger *slog.Logger, db DatabasePinger, a *auth.Handler, 
 // requestBudget 必须早于认证和请求体读取。Gin 已匹配路由，客户端不能用伪造后缀取得长预算。
 func requestBudget(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		budget := OrdinaryRequestBudget
-		// 批注手动补做与复盘生成都会等待一次分析/生成，因此与其它生成入口同预算；读取仍是普通短预算。
-		// 只有 Gin 已精确匹配到 POST 路由才放宽，客户端无法用伪造后缀取得长预算。
-		if c.Request.Method == http.MethodPost && (c.FullPath() == "/api/v1/debates/:id/turns" || c.FullPath() == "/api/v1/debates/:id/turns/stream" || c.FullPath() == "/api/v1/debates/:id/turns/:turn_id/retry" || c.FullPath() == "/api/v1/debates/:id/summary" || c.FullPath() == "/api/v1/debates/:id/strategy" || c.FullPath() == "/api/v1/debates/:id/turns/:turn_id/annotations/retry" || c.FullPath() == "/api/v1/debates/:id/review" || c.FullPath() == "/api/v1/debates/:id/issue-cards/analyze" || c.FullPath() == "/api/v1/debates/:id/steps" || c.FullPath() == "/api/v1/debates/:id/steps/stream" || c.FullPath() == "/api/v1/debates/:id/steps/:step_no/retry") {
-			budget = ai.DefaultRequestBudget
-		}
-		if c.Request.Method == http.MethodPost && (c.FullPath() == "/api/v1/dojo/history-quiz" || c.FullPath() == "/api/v1/dojo/techniques") {
-			budget = ai.DefaultRequestBudget
-		}
+		budget := requestBudgetFor(c.Request.Method, c.FullPath())
 		ctx, cancel := context.WithTimeout(c.Request.Context(), budget)
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)

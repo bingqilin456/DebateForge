@@ -137,12 +137,48 @@ const points = computed(() => {
     timestamp: event.created_at,
   }))
 })
-const trend = computed(() => points.value.map(point => `${point.x},${point.y}`).join(' '))
+// 三点及以上用 Catmull-Rom 转三次贝塞尔，得到平滑但不过冲的成长曲线。
+function smoothTrend(values: { x: number; y: number }[]) {
+  if (!values.length) return ''
+  if (values.length < 3) return `M ${values.map(point => `${point.x},${point.y}`).join(' L ')}`
+  let path = `M ${values[0]!.x},${values[0]!.y}`
+  for (let i = 0; i < values.length - 1; i += 1) {
+    const p0 = values[i - 1] ?? values[i]!
+    const p1 = values[i]!
+    const p2 = values[i + 1]!
+    const p3 = values[i + 2] ?? p2
+    const c1x = p1.x + (p2.x - p0.x) / 6
+    const c1y = p1.y + (p2.y - p0.y) / 6
+    const c2x = p2.x - (p3.x - p1.x) / 6
+    const c2y = p2.y - (p3.y - p1.y) / 6
+    path += ` C ${c1x},${c1y} ${c2x},${c2y} ${p2.x},${p2.y}`
+  }
+  return path
+}
+const trendPath = computed(() => smoothTrend(points.value))
 const areaPath = computed(() => {
   const values = points.value
   if (!values.length) return ''
-  return `M ${values[0]!.x},${CHART.bottom} L ${values.map(point => `${point.x},${point.y}`).join(' L ')} L ${values.at(-1)!.x},${CHART.bottom} Z`
+  return `${trendPath.value} L ${values.at(-1)!.x},${CHART.bottom} L ${values[0]!.x},${CHART.bottom} Z`
 })
+const hoverIndex = ref<number | null>(null)
+const hoverPoint = computed(() => hoverIndex.value === null ? null : points.value[hoverIndex.value] ?? null)
+const hoverDelta = computed(() => {
+  const index = hoverIndex.value
+  if (index === null || index < 1) return 0
+  return (points.value[index]?.elo ?? 0) - (points.value[index - 1]?.elo ?? 0)
+})
+const TOOLTIP = { width: 150, height: 54 }
+const tooltipBox = computed(() => {
+  const point = hoverPoint.value
+  if (!point) return null
+  const x = Math.min(Math.max(point.x - TOOLTIP.width / 2, 4), 480 - TOOLTIP.width - 4)
+  const y = point.y - TOOLTIP.height - 12 < 2 ? point.y + 16 : point.y - TOOLTIP.height - 12
+  return { x, y, anchorX: point.x, anchorY: point.y }
+})
+function dateLabel(utc: string) {
+  return new Date(utc).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+}
 const chartTicks = computed(() => {
   const history = profile.value?.elo_history ?? []
   if (!history.length) return []
@@ -336,7 +372,7 @@ onUnmounted(() => { disposed = true; version++ })
         <article class="identity-card profile-card">
           <div class="identity-header">
             <div class="identity-user">
-              <ProfileAvatar :profile="profile" class="identity-portrait" />
+              <ProfileAvatar :profile="profile" class="identity-portrait" :seed="currentAuth.state.user?.id" />
               <div class="identity-copy">
                 <div class="identity-name">
                   <h3 id="profileDisplayName">{{ profile.nickname }}</h3>
@@ -385,11 +421,33 @@ onUnmounted(() => { disposed = true; version++ })
               <text v-for="tick in chartTicks" :key="`label-${tick.y}`" x="44" :y="tick.y" class="chart-axis-label" text-anchor="end" dominant-baseline="middle">{{ tick.value }}</text>
               <text x="52" y="172" class="chart-axis-label" text-anchor="start">起点</text>
               <text x="456" y="172" class="chart-axis-label" text-anchor="end">现在</text>
+              <line v-if="hoverPoint" class="chart-guide" :x1="hoverPoint.x" :y1="hoverPoint.y" :x2="hoverPoint.x" :y2="CHART.bottom" />
               <path :d="areaPath" class="chart-area" :fill="`url(#${chartGradientId})`" />
-              <polyline :points="trend" class="chart-trend" />
-              <circle v-for="point in points" :key="point.x" :cx="point.x" :cy="point.y" r="3" class="chart-point">
-                <title>{{ new Date(point.timestamp).toLocaleDateString('zh-CN') }} · ELO {{ point.elo }}</title>
-              </circle>
+              <path :d="trendPath" class="chart-trend" pathLength="1" />
+              <circle
+                v-for="(point, index) in points"
+                :key="point.x"
+                :cx="point.x"
+                :cy="point.y"
+                r="3"
+                class="chart-point"
+                :class="{ 'is-active': hoverIndex === index }"
+                :style="{ animationDelay: `${index * 60}ms` }"
+                tabindex="0"
+                role="img"
+                :aria-label="`${dateLabel(point.timestamp)} ELO ${point.elo}`"
+                @mouseenter="hoverIndex = index"
+                @mouseleave="hoverIndex = null"
+                @focus="hoverIndex = index"
+                @blur="hoverIndex = null"
+              />
+              <g v-if="tooltipBox && hoverPoint" class="chart-tooltip" :transform="`translate(${tooltipBox.x},${tooltipBox.y})`" aria-hidden="true">
+                <rect :width="TOOLTIP.width" :height="TOOLTIP.height" rx="8" />
+                <text x="12" y="21" class="tooltip-date">{{ dateLabel(hoverPoint.timestamp) }}</text>
+                <text x="12" y="42" class="tooltip-value">
+                  ELO {{ hoverPoint.elo }}<tspan v-if="hoverDelta" class="tooltip-delta" :class="{ down: hoverDelta < 0 }">{{ hoverDelta > 0 ? ` +${hoverDelta}` : ` ${hoverDelta}` }}</tspan>
+                </text>
+              </g>
             </svg>
             <figcaption>起始 {{ points[0]?.elo }} → 当前 {{ points.at(-1)?.elo }}</figcaption>
           </figure>
@@ -476,9 +534,11 @@ onUnmounted(() => { disposed = true; version++ })
             <template v-else-if="leaderboard">
               <article v-for="ranked in leaderboard.items" :key="ranked.user_id" class="rank-entry"
                 :class="{ own: ranked.user_id === currentAuth.state.user?.id, podium: ranked.rank <= 3 }">
-                <span v-if="ranked.rank <= 3" class="rank-medal" :class="`rank-${ranked.rank}`" :aria-label="`第 ${ranked.rank} 名`">{{ ranked.rank }}</span>
-                <strong v-else class="rank-number">#{{ ranked.rank }}</strong>
-                <ProfileAvatar :profile="ranked" size="small" />
+                <span class="rank-slot">
+                  <span v-if="ranked.rank <= 3" class="rank-medal" :class="`rank-${ranked.rank}`" :aria-label="`第 ${ranked.rank} 名`">{{ ranked.rank }}</span>
+                  <strong v-else class="rank-number">#{{ ranked.rank }}</strong>
+                </span>
+                <ProfileAvatar :profile="ranked" size="rank" :seed="ranked.user_id" />
                 <div class="rank-identity">
                   <a :href="`#profile=${ranked.user_id}`">{{ ranked.nickname }}</a>
                   <small>{{ ranked.elo }} ELO · 胜率 {{ ranked.win_rate.toFixed(1) }}%</small>
@@ -618,7 +678,6 @@ onUnmounted(() => { disposed = true; version++ })
   width: 48px;
   height: 48px;
   border-radius: var(--df-radius-2xl);
-  background: linear-gradient(to bottom right, var(--df-pro), var(--df-amber-600));
   box-shadow: var(--df-shadow-sm);
   font: 700 20px/28px var(--df-font-serif);
 }
@@ -747,14 +806,45 @@ onUnmounted(() => { disposed = true; version++ })
 .elo-chart svg { display: block; width: 100%; height: 205px; overflow: visible; }
 .chart-lines { stroke: var(--df-stone-200); stroke-width: 1; stroke-dasharray: 3 5; }
 .chart-axis-label { fill: var(--df-stone-400); font: 500 10px var(--df-font-mono); }
-.chart-area { stroke: none; }
-.chart-trend { fill: none; stroke: var(--df-jade); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
-.chart-point { fill: white; stroke: var(--df-jade); stroke-width: 2; }
+.chart-area { stroke: none; animation: chart-area-in .9s ease-out both; }
+.chart-trend {
+  fill: none;
+  stroke: var(--df-jade);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: chart-trend-draw .9s cubic-bezier(.4, 0, .2, 1) both;
+}
+.chart-point {
+  fill: white;
+  stroke: var(--df-jade);
+  stroke-width: 2;
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-point-in .45s ease-out both;
+  transition: transform .15s ease, stroke-width .15s ease, filter .15s ease;
+}
+.chart-point.is-active { transform: scale(1.45); stroke-width: 3; filter: drop-shadow(0 0 7px rgb(15 118 110 / .55)); }
+.chart-point:focus-visible { outline: none; filter: drop-shadow(0 0 7px rgb(15 118 110 / .55)); }
+.chart-guide { stroke: var(--df-stone-300); stroke-width: 1; stroke-dasharray: 3 4; }
+.chart-tooltip { pointer-events: none; }
+.chart-tooltip rect { fill: white; stroke: var(--df-stone-200); filter: drop-shadow(0 8px 18px rgb(58 42 30 / .18)); }
+.tooltip-date { fill: var(--df-stone-500); font: 500 10px var(--df-font-mono); }
+.tooltip-value { fill: var(--df-ink); font: 700 14px var(--df-font-mono); }
+.tooltip-delta { fill: var(--df-jade); font-size: 10px; font-weight: 600; }
+.tooltip-delta.down { fill: var(--df-pro); }
+@keyframes chart-trend-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes chart-area-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes chart-point-in { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: scale(1); } }
 .elo-chart figcaption { margin-top: 4px; color: var(--df-stone-500); font-size: 11px; }
 .rank-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 12px; transition: border-color .15s, background-color .15s, box-shadow .15s; }
 .rank-entry.podium { background: linear-gradient(to right, #fffdf7, white); }
 .rank-entry.own { border-color: #d6a858; background: #fffaf0; box-shadow: 0 0 0 1px rgb(214 168 88 / .35); }
-.rank-number { flex: none; width: 34px; color: var(--df-stone-500); font: 700 12px/1 var(--df-font-mono); }
+.rank-slot { display: grid; flex: none; place-items: center; width: 34px; }
+.rank-number { color: var(--df-stone-500); font: 700 12px/1 var(--df-font-mono); }
 .rank-medal { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 999px; color: white; font: 700 12px/1 var(--df-font-mono); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35); }
 .rank-1 { background: linear-gradient(135deg, #d4a72c, #b48a3e); }
 .rank-2 { background: linear-gradient(135deg, #b8bcc2, #8f959d); }
@@ -762,6 +852,9 @@ onUnmounted(() => { disposed = true; version++ })
 .rank-identity { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .rank-identity small { display: block; color: var(--df-stone-600); }
 .rank-entry a, .record-actions a { text-decoration: none; }
+.profile-view a { color: var(--df-ink); }
+.profile-view a:hover { color: var(--df-pro); }
+.profile-view a.profile-button:hover { color: var(--df-pro); border-color: var(--df-pro); background: var(--df-pro-light); }
 .profile-form { display: grid; gap: 12px; color: var(--df-ink); }
 .profile-field { display: grid; gap: 5px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
 .profile-field input { min-width: 0; padding: 9px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: white; color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); }
@@ -788,4 +881,9 @@ onUnmounted(() => { disposed = true; version++ })
 :global(.neon-profile-modal .arco-modal-header) { padding: 18px 20px 10px; border-bottom: 1px solid var(--df-stone-100); }
 :global(.neon-profile-modal .arco-modal-content) { padding: 14px 20px 20px; }
 .status.failed { color: var(--df-amber-900); background: var(--df-gold-light); }
+@media (prefers-reduced-motion: reduce) {
+  .chart-trend, .chart-area, .chart-point { animation: none; }
+  .chart-trend { stroke-dashoffset: 0; }
+  .chart-point { transition: none; }
+}
 </style>

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -56,10 +54,23 @@ func parsePersonalRepractice(output string) (RepracticeFeedback, error) {
 	if !ok {
 		return RepracticeFeedback{}, errors.New("重评反馈格式无效")
 	}
-	decoder := json.NewDecoder(strings.NewReader(object))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&result); err != nil || decoder.Decode(new(any)) != io.EOF {
+	// 容许供应商附带额外说明字段；必需字段与参考分仍按同一标准严格校验。
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(object), &fields); err != nil {
 		return RepracticeFeedback{}, errors.New("重评反馈格式无效")
+	}
+	if json.Unmarshal(fields["change"], &result.Change) != nil ||
+		json.Unmarshal(fields["reason"], &result.Reason) != nil ||
+		json.Unmarshal(fields["new_problem"], &result.NewProblem) != nil {
+		return RepracticeFeedback{}, errors.New("重评反馈格式无效")
+	}
+	before, beforeOK := judgeScoreNumber(fields["before_score"])
+	after, afterOK := judgeScoreNumber(fields["after_score"])
+	if beforeOK {
+		result.BeforeScore = &before
+	}
+	if afterOK {
+		result.AfterScore = &after
 	}
 	for _, field := range []string{result.Change, result.Reason, result.NewProblem} {
 		if isBlankText(field) || utf8.RuneCountInString(field) > 300 {

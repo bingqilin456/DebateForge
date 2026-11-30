@@ -69,7 +69,7 @@ it('展示真实资料、积分曲线和薄弱点，并保存编辑结果', asyn
   const host = await mountProfile()
   await vi.waitFor(() => expect(host.querySelector('#profileDisplayName')?.textContent).toBe('青石'))
   expect(Array.from(host.querySelectorAll('.metric dd'), metric => metric.textContent)).toEqual(['1205', '50.0%', '复赛'])
-  expect(host.querySelector('polyline.chart-trend')?.getAttribute('points')).toBe('52,150 456,16')
+  expect(host.querySelector('path.chart-trend')?.getAttribute('d')).toBe('M 52,150 L 456,16')
   expect(host.querySelector('path.chart-area')).not.toBeNull()
   expect(host.querySelectorAll('.chart-axis-label').length).toBeGreaterThanOrEqual(5)
   expect(host.textContent).toContain('草率归因')

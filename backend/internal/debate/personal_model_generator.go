@@ -3,6 +3,7 @@ package debate
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 )
@@ -26,6 +27,9 @@ func (p *PersonalModel) adapterForConfiguration(ctx context.Context, baseURL, mo
 		APIKey: key, BaseURL: baseURL, Model: model, MaxOutputTokens: output,
 		Window:     ai.WindowLimits{ContextTokens: 1000000, MaxOutputTokens: output, SummaryPromptReserveTokens: 60000, SummaryOutputReserveTokens: 4096},
 		HTTPClient: p.client,
+		// 真实供应商的结构化调用需要可观测的 reason_code（只记录错误码与用量，
+		// 绝不记录题面、发言或密钥），否则解析失败只能看到笼统的 model_error。
+		Logger: slog.Default(),
 	})
 	if err != nil {
 		return nil, err

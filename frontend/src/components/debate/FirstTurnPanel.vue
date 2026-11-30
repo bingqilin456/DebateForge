@@ -8,7 +8,7 @@ import type { AuthState } from '../../auth/state'
 import { createDebate, createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
 import { createFirstTurnState } from '../../debate/firstTurn'
 import { locateAnnotationMarker, locateQuoteText } from '../../shared/locateQuote'
-import { localFramework, sampleArguments, useArena } from '../../debate/arena'
+import { localFrameworks, sampleArguments, useArena } from '../../debate/arena'
 import { useArenaVoice } from '../../debate/arenaVoice'
 import { playArenaSound } from '../../debate/arenaSound'
 import ArenaIcon from './ArenaIcon.vue'
@@ -75,6 +75,10 @@ const speech = useArenaVoice(text => {
 const { listening, voiceNotice, toggleVoice, stopVoice } = speech
 
 const routineNotice = computed(() => /^已完成 \d+ \/ \d+ 轮，请继续发送第 \d+ 轮发言。$/.test(notice.value))
+const roundIndex = computed(() => Math.min(Math.max((nextRound.value ?? 1) - 1, 0), localFrameworks.length - 1))
+const strongDraft = computed(() => sampleArguments.strong[roundIndex.value] ?? sampleArguments.strong[0]!)
+const flawedDraft = computed(() => sampleArguments.flawed[roundIndex.value] ?? sampleArguments.flawed[0]!)
+const frameworkDraft = computed(() => localFrameworks[roundIndex.value] ?? localFrameworks[0])
 const restarting = ref(false)
 const restartError = ref('')
 const restartUncertain = ref(false)
@@ -474,10 +478,10 @@ onUnmounted(() => {
                 @click="frameworkDialog = !frameworkDialog"
               ><ArenaIcon name="layout-template" :size="12" />三段论框架 <small>AI</small></button>
               <span class="tool-divider" aria-hidden="true">|</span>
-              <button type="button" class="composer-tool tool-strong" :disabled="!canAdjustDraft" @click="setDraft(sampleArguments.strong)">
+              <button type="button" class="composer-tool tool-strong" :disabled="!canAdjustDraft" @click="setDraft(strongDraft)">
                 <ArenaIcon name="sparkles" :size="12" />预设高分辩词
               </button>
-              <button type="button" class="composer-tool tool-flawed" :disabled="!canAdjustDraft" @click="setDraft(sampleArguments.flawed)">
+              <button type="button" class="composer-tool tool-flawed" :disabled="!canAdjustDraft" @click="setDraft(flawedDraft)">
                 <ArenaIcon name="bug" :size="12" />预设漏洞辩词（测排雷）
               </button>
             </div>
@@ -498,7 +502,7 @@ onUnmounted(() => {
                 <p>将结合本场辩题与对手上轮观点，生成带留空槽位的三段论脚手架，可能消耗少量 API Token。本地模板无需调用模型。</p>
                 <div class="framework-dialog-actions">
                   <button type="button" class="dialog-button" @click="frameworkDialog = false">取消</button>
-                  <button type="button" class="dialog-button" @click="frameworkDialog = false; setDraft(localFramework)">用本地模板</button>
+                  <button type="button" class="dialog-button" @click="frameworkDialog = false; setDraft(frameworkDraft)">用本地模板</button>
                   <button type="button" class="dialog-button primary" :disabled="Boolean(arenaPending) || !canAdjustDraft" @click="requestDraft('framework')">确认调用 AI</button>
                 </div>
               </div>

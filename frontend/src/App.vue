@@ -8,6 +8,8 @@ import TrainingPanel from './components/debate/TrainingPanel.vue'
 import FirstTurnPanel from './components/debate/FirstTurnPanel.vue'
 import ModelSettings from './views/ModelSettings.vue'
 import { arenaSoundEnabled, playArenaSound, toggleArenaSound } from './debate/arenaSound'
+import { createPersonalModelApi } from './api/personalModel'
+import type { PersonalModelStatus } from './types/api'
 import { getCupStatus, type CupStatus } from './api/cup'
 import { feedback } from './debate/firstTurn'
 import type { Debate } from './types/api'
@@ -57,10 +59,33 @@ const panelVersion = ref(0)
 const creating = ref(false)
 const creationUncertain = ref(false)
 const menuOpen = ref(false)
-const focusReport = ref(false)
 const settingsOpen = ref(false)
 const cup = ref<CupStatus>()
 const identity = ref<ProfileIdentity>()
+const modelStatus = ref<PersonalModelStatus>()
+const modelApi = createPersonalModelApi(auth.client)
+let modelRequest = 0
+
+async function refreshModel() {
+  const request = ++modelRequest
+  if (auth.state.status !== 'authenticated') return
+  try {
+    const status = await modelApi.get()
+    if (active && request === modelRequest) modelStatus.value = status
+  } catch { /* 个人模型配置读取失败时仍可打开设置。 */ }
+}
+
+function updateModel(status: PersonalModelStatus) {
+  modelRequest++
+  modelStatus.value = status
+}
+
+function showExample() {
+  if (creating.value) return
+  playArenaSound()
+  navigate('#review')
+  menuOpen.value = false
+}
 let cupRequest = 0
 let active = true
 
@@ -75,6 +100,8 @@ async function refreshCup() {
 }
 
 watch(() => auth.state.user?.id, () => {
+  modelStatus.value = undefined
+  void refreshModel()
   cup.value = undefined
   identity.value = undefined
   void refreshCup()
@@ -93,11 +120,10 @@ function routeChanged() {
   }
   const hash = location.hash
   if (isDebateRoute(hash)) lastDebateRoute.value = hash
-  if (hash === '#review' || hash.startsWith('#review=')) lastReviewRoute.value = hash
+  if (hash.startsWith('#review=')) lastReviewRoute.value = hash
   route.value = hash
   currentView.value = viewFromHash(hash)
   menuOpen.value = false
-  focusReport.value = false
 }
 
 function navigate(hash: string) {
@@ -105,11 +131,11 @@ function navigate(hash: string) {
   if (`${location.pathname}${location.search}${location.hash}` !== next) history.pushState(null, '', next)
   route.value = hash
   currentView.value = viewFromHash(hash)
-  if (hash === '#review' || hash.startsWith('#review=')) lastReviewRoute.value = hash
+  if (hash.startsWith('#review=')) lastReviewRoute.value = hash
   if (isDebateRoute(hash)) lastDebateRoute.value = hash
 }
 
-function switchView(view: View, showReport = false) {
+function switchView(view: View) {
   if (creating.value) return
   playArenaSound()
   if (isDebateRoute(location.hash)) {
@@ -122,17 +148,15 @@ function switchView(view: View, showReport = false) {
       : `#${view}`
   navigate(nextHash)
   menuOpen.value = false
-  focusReport.value = showReport
 }
 
-function openDebate(debateOrId: string | Debate, training = false, showReport = false) {
+function openDebate(debateOrId: string | Debate, training = false) {
   const debateId = typeof debateOrId === 'string' ? debateOrId : debateOrId.id
   const trainingRoute = typeof debateOrId === 'string' ? training : debateOrId.mode === 'training_v2'
   const nextHash = `#${trainingRoute ? 'training' : 'debate'}=${debateId}`
   lastDebateRoute.value = nextHash
   lastReviewRoute.value = `#review=${debateId}`
   navigate(nextHash)
-  focusReport.value = showReport
   panelVersion.value++
 }
 
@@ -151,7 +175,6 @@ watch(() => [auth.state.status, auth.state.user?.id] as const, ([status, id], [p
     route.value = location.hash
     currentView.value = viewFromHash(location.hash)
     menuOpen.value = false
-    focusReport.value = false
     mode.value = 'login'
     message.value = status === 'anonymous' ? '登录已结束，请重新登录。' : ''
   }
@@ -203,6 +226,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           :disabled="auth.state.pending || restoring || creating"
           @click="switchView(item.view)"
         ><ArenaIcon :name="item.icon" :size="14" />{{ item.label }}</button>
+        <button v-if="currentView !== 'review'" type="button" class="mobile-showcase-button" :disabled="creating" @click="showExample">看完整复盘示例</button>
       </nav>
       <div class="masthead-actions">
         <div v-if="auth.state.status === 'authenticated'" class="account">
@@ -214,8 +238,8 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
         <Button class="sound-button" :aria-label="arenaSoundEnabled ? '音效开' : '音效关'" :aria-pressed="arenaSoundEnabled" @click="toggleArenaSound">
           <ArenaIcon :name="arenaSoundEnabled ? 'volume-2' : 'volume-x'" :size="16" />
         </Button>
-        <Button v-if="auth.state.status === 'authenticated'" class="model-button" :disabled="creating" @click="settingsOpen = true">接入模型</Button>
-        <Button v-if="currentView !== 'review'" class="showcase-button" :disabled="creating" @click="switchView('review')">看完整复盘示例</Button>
+        <Button v-if="auth.state.status === 'authenticated'" class="model-button" :disabled="creating" @click="settingsOpen = true"><span class="model-dot" :class="{ configured: modelStatus?.configured }" aria-hidden="true"></span>{{ modelStatus?.configured ? modelStatus.alias || '已接入真实模型' : '接入真实模型' }}</Button>
+        <Button v-if="currentView !== 'review'" class="showcase-button" :disabled="creating" @click="showExample">看完整复盘示例</Button>
         <Button
           v-if="auth.state.status === 'authenticated'"
           class="menu-toggle"
@@ -238,7 +262,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
       </div>
       <p v-if="message" class="page-feedback" role="alert">{{ message }}</p>
       <section v-if="currentView === 'review'" :aria-label="auth.state.status === 'authenticated' ? '深度复盘' : '示例复盘'">
-        <ReportPage :auth="auth" :route="route" />
+        <ReportPage :auth="auth" :route="route" @rating-changed="refreshCup" />
       </section>
       <PublicProfileView v-else-if="currentView === 'public-profile'" :key="route" :user-id="route.slice('#profile='.length)" :client="auth.client" />
       <PublicReportView v-else-if="currentView === 'public-report'" :key="route" :share-id="route.slice('#report='.length)" @close="switchView('topics')" />
@@ -275,32 +299,36 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           :disabled="auth.state.pending || restoring || creating"
           @new-practice="newPractice"
           @select-debate="openDebate"
+          @profile-updated="identity = $event"
           @open-topics="switchView('topics')"
           @back-to-debate="switchView(lastDebateRoute ? 'debate' : 'topics')"
         />
+      </template>
+      <div v-if="auth.state.status === 'authenticated' && !restoring && (currentView === 'debate' || (route === '#review' && lastDebateRoute))"
+        v-show="currentView === 'debate'" class="arena-route">
         <TrainingPanel
-          v-if="currentView === 'debate' && route.startsWith('#training=')"
-          :key="`${auth.state.user?.id}:${route}:${panelVersion}`"
+          v-if="lastDebateRoute.startsWith('#training=')"
+          :key="`${auth.state.user?.id}:${lastDebateRoute}:${panelVersion}`"
           :auth="auth"
-          :route="route"
+          :route="lastDebateRoute"
           @new-practice="newPractice"
           @open-history="switchView('history')"
         />
         <FirstTurnPanel
-          v-else-if="currentView === 'debate'"
-          :key="`${auth.state.user?.id}:${route}:${panelVersion}`"
+          v-else
+          :key="`${auth.state.user?.id}:${lastDebateRoute}:${panelVersion}`"
           :auth="auth"
-          :route="route === '#arena' ? '' : route"
-          :focus-report="focusReport"
+          :route="lastDebateRoute || (route === '#arena' ? '' : route)"
+          @restarted="openDebate"
+          @restart-pending="creating = $event"
           @new-practice="newPractice"
           @open-history="switchView('history')"
-          @cup-changed="refreshCup"
         />
-      </template>
+      </div>
       <p class="scope-note">AI 生成内容仅供练习参考，请勿输入个人敏感信息。支持四轮标准赛制文字辩论与结构化复盘总结。</p>
     </main>
-    <Modal v-if="settingsOpen" :visible="true" title="接入模型" modal-class="neon-model-dialog" :footer="false" width="min(640px, calc(100vw - 24px))" @cancel="settingsOpen = false">
-      <ModelSettings :client="auth.client" />
+    <Modal v-if="settingsOpen" :visible="true" title="接入真实模型" modal-class="neon-model-dialog" :footer="false" width="min(640px, calc(100vw - 24px))" @cancel="settingsOpen = false">
+      <ModelSettings :client="auth.client" @status-change="updateModel" />
     </Modal>
   </div>
 </template>
@@ -326,6 +354,10 @@ body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--ap
 .masthead-actions .arco-btn { min-height: 32px; height: auto; padding: 5px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .masthead-actions .sound-button { color: #57534e; background: transparent; font-size: 16px; }
 .masthead-actions .model-button { border: 1px solid #e7e5e4; background: #fff; color: #44403c; }
+.arena-route { min-width: 0; }
+.model-dot { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: #eab308; }
+.model-dot.configured { background: #22c55e; }
+.view-nav .mobile-showcase-button { display: none; }
 .masthead-actions .showcase-button { background: #18181b; color: white; }
 .masthead-actions .arco-btn:not([disabled]):hover { filter: brightness(.94); }
 main { width: min(880px, calc(100% - 32px)); margin: 28px auto 48px; }
@@ -379,6 +411,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visi
   .masthead-actions { flex-wrap: wrap; justify-content: flex-end; }
   .masthead-actions .arco-btn { min-height: 38px; }
   .masthead-actions:has(.menu-toggle) .showcase-button { display: none; }
+  .view-nav .mobile-showcase-button { display: inline-flex; }
   .account-identity > span:last-child, .account-name { display: none; }
   .account { order: 1; }
   main { margin: 22px auto; }

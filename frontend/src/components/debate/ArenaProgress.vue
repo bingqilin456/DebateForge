@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ArenaIcon from './ArenaIcon.vue'
+
+defineProps<{ ttft?: number | null; outputRate?: number | null; alignment?: number | null; logs?: string[] }>()
 </script>
 
 <template>
@@ -14,12 +16,14 @@ import ArenaIcon from './ArenaIcon.vue'
     <summary><span><ArenaIcon name="terminal" :size="14" />开发者模式（Eino / SSE 遥测）</span><ArenaIcon name="chevron-down" /></summary>
     <div class="telemetry-data">
       <dl>
-        <div><dt>生成速率</dt><dd>—</dd></div>
-        <div><dt>首字延迟 (TTFT)</dt><dd>—</dd></div>
-        <div><dt>当前编排链路</dt><dd>—</dd></div>
-        <div><dt>原文对齐命中率</dt><dd>—</dd></div>
+        <div><dt>生成速率</dt><dd>{{ outputRate == null ? '暂无计量' : outputRate.toFixed(1) + ' tok/s' }}</dd></div>
+        <div><dt>首段延迟 (TTFT)</dt><dd>{{ ttft == null ? '暂无片段' : Math.round(ttft) + ' ms' }}</dd></div>
+        <div><dt>当前编排链路</dt><dd>Go → 对辩模型 → SSE → 事务保存</dd></div>
+        <div><dt>原文对齐命中率</dt><dd>{{ alignment == null ? '暂无批注' : alignment + '%' }}</dd></div>
       </dl>
-      <p>原始执行日志 · 遥测未接入</p>
+      <p>本次请求日志</p>
+      <ul v-if="logs?.length"><li v-for="(log, index) in logs" :key="index">{{ log }}</li></ul>
+      <p v-else>本次尚未提交发言。</p>
     </div>
   </details>
 </template>

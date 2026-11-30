@@ -36,7 +36,7 @@ const invalidRoute = computed(() => Boolean(props.route.startsWith('#review=') &
 const ownerId = computed(() => props.auth.state.status === 'authenticated' ? props.auth.state.user?.id : undefined)
 const hasCurrent = computed(() => Boolean(ownerId.value && debateId.value && !invalidRoute.value))
 function updateVerdict(result: Verdict) {
-  if (result.elo_delta != null && verdict.value && verdict.value.elo_delta == null) emit('rating-changed')
+  if (result.elo_delta != null && verdict.value?.elo_delta == null) emit('rating-changed')
   verdict.value = result
 }
 const summary = computed<SummaryStatus>(() => detail.value?.summary_status ?? { status: 'not_started', attempt_version: null })

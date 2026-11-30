@@ -1,64 +1,67 @@
 <script setup lang="ts">
+import { ApiError } from '../../api/client'
 import { USER_CONTENT_MAX_CHARS } from '../../shared/limits'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button } from '@arco-design/web-vue'
 import { AI_STYLE_LABELS } from '../../debate/styles'
 import type { AuthState } from '../../auth/state'
-import { createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
+import { createDebate, createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
 import { createFirstTurnState } from '../../debate/firstTurn'
-import { createReviewApi } from '../../api/review'
-import { createReviewState } from '../../debate/review'
 import { locateAnnotationMarker, locateQuoteText } from '../../shared/locateQuote'
 import { localFramework, sampleArguments, useArena } from '../../debate/arena'
 import { useArenaVoice } from '../../debate/arenaVoice'
 import { playArenaSound } from '../../debate/arenaSound'
-import SummaryPanel from './SummaryPanel.vue'
 import StrategyPanel from './StrategyPanel.vue'
-import ReviewPanel from './ReviewPanel.vue'
-import ReviewSharing from './ReviewSharing.vue'
-import RepracticePanel from './RepracticePanel.vue'
-import JuryPanel from './JuryPanel.vue'
 import ArenaIcon from './ArenaIcon.vue'
 import ArenaProgress from './ArenaProgress.vue'
 import AnnotatedText from './AnnotatedText.vue'
 import AnnotationPanel from './AnnotationPanel.vue'
 import { createAnnotationApi } from '../../api/annotations'
-import type { AnnotationItem, MessageRole, ReviewQuote } from '../../types/api'
-import { ANNOTATION_STYLES, annotationEntryKey } from '../../debate/annotations'
+import type { AnnotationItem, MessageRole, Debate } from '../../types/api'
+import { ANNOTATION_STYLES, annotationEntryKey, projectAnnotations } from '../../debate/annotations'
 
-const props = defineProps<{ auth: AuthState; route: string; focusReport?: boolean }>()
+const props = defineProps<{ auth: AuthState; route: string }>()
 const emit = defineEmits<{
   'new-practice': []
   'open-history': []
-  'cup-changed': []
+  restarted: [debate: Debate]
+  'restart-pending': [pending: boolean]
 }>()
 const api = createDebateApi(props.auth.client)
 const annotationApi = createAnnotationApi(props.auth.client)
-const reviewApi = createReviewApi(props.auth.client)
 const panel = createFirstTurnState(api)
-const review = createReviewState(reviewApi)
 const {
   detail, busy, uncertain, draft, notice, id, streamText, streaming, streamRound,
-  nextRound, canSend, canRetryTurn, canRetrySummary,
+  nextRound, canSend, canRetryTurn,
 } = panel
-const {
-  status: reviewStatus, loading: reviewLoading, busy: reviewBusy, notice: reviewNotice,
-  unavailable: reviewUnavailable, canGenerate: canGenerateReview, canRetry: canRetryReview,
-} = review
 const input = ref('')
 const feedRef = ref<HTMLElement | null>(null)
 const followFeed = ref(true)
 const railTab = ref<'coach' | 'clash' | 'stream'>('coach')
 const annotationPanelRef = ref<InstanceType<typeof AnnotationPanel> | null>(null)
-const repracticePanelRef = ref<InstanceType<typeof RepracticePanel> | null>(null)
 const annotationItems = ref<Map<string, AnnotationItem[]>>(new Map())
 const selectedAnnotation = ref<string | null>(null)
 const showAnnotations = ref(true)
 const draftNotice = ref('')
 const frameworkDialog = ref(false)
-const juryOpen = ref(false)
-const focusedReportId = ref<string | null>(null)
-const timing = ref<{ start: number; first: number; elapsed: number; chars: number } | null>(null)
+const timing = ref<{ round: number; start: number; first: number; elapsed: number }>()
+const streamLog = ref<string[]>([])
+const outputRate = computed(() => {
+  const sample = timing.value
+  if (!sample?.first || sample.elapsed <= sample.first) return null
+  const turn = detail.value?.turns.find(item => item.round_no === sample.round && item.status === 'completed')
+  return turn?.output_tokens == null ? null : turn.output_tokens * 1000 / (sample.elapsed - sample.first)
+})
+const alignment = computed(() => {
+  let total = 0
+  let matched = 0
+  for (const message of detail.value?.turns.flatMap(turn => turn.messages) ?? []) {
+    const items = annotationItems.value.get(message.id) ?? []
+    total += items.length
+    matched += projectAnnotations(message.content, items).resolved.length
+  }
+  return total ? Math.round(matched * 100 / total) : null
+})
 const secondsLeft = ref(120)
 const timerRunning = ref(false)
 const timerNotice = ref('')
@@ -73,7 +76,33 @@ const speech = useArenaVoice(text => {
 const { listening, voiceNotice, toggleVoice, stopVoice } = speech
 
 const routineNotice = computed(() => /^已完成 \d+ \/ \d+ 轮，请继续发送第 \d+ 轮发言。$/.test(notice.value))
-const locked = computed(() => busy.value || props.auth.state.pending)
+const restarting = ref(false)
+const restartError = ref('')
+const restartUncertain = ref(false)
+const locked = computed(() => busy.value || restarting.value || props.auth.state.pending)
+async function restart() {
+  const debate = detail.value?.debate
+  if (!debate || locked.value || restartUncertain.value) return
+  const topic: { neon_topic_id: string } | { topic_id: string } | { custom_topic: { title: string; background: string } } = debate.neon_topic_id
+    ? { neon_topic_id: debate.neon_topic_id }
+    : debate.topic.id ? { topic_id: debate.topic.id } : { custom_topic: { title: debate.topic.title, background: debate.topic.description } }
+  restarting.value = true
+  emit('restart-pending', true)
+  restartError.value = ''
+  try {
+    const created = await createDebate({ ...topic, user_stance: debate.user_stance, ai_style: debate.ai_style,
+      difficulty: debate.difficulty, practice: debate.practice, cup_stage: debate.cup_stage,
+      neon_opponent_id: debate.neon_opponent_id }, props.auth.client)
+    if (active) emit('restarted', created)
+  } catch (error) {
+    if (!active) return
+    restartUncertain.value = !(error instanceof ApiError && error.kind === 'http' && [400, 401, 403, 404, 429].includes(error.status ?? 0))
+    restartError.value = restartUncertain.value ? '未能确认新局是否创建，请先查看历史。' : error instanceof ApiError ? error.message : '新局创建失败。'
+  } finally {
+    restarting.value = false
+    emit('restart-pending', false)
+  }
+}
 const count = computed(() => [...input.value].length)
 const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null)
 const sendable = computed(() => canSend.value && !locked.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
@@ -117,9 +146,6 @@ watch(draft, value => {
   if (value) input.value = value
   else if (detail.value?.turns.length) input.value = ''
 })
-watch(id, value => {
-  if (value) void review.open(value)
-})
 watch(nextRound, () => {
   resetTimer()
   frameworkDialog.value = false
@@ -129,20 +155,24 @@ watch(nextRound, () => {
 watch(streamText, value => {
   if (!timing.value || !value) return
   const elapsed = performance.now() - timing.value.start
-  timing.value.first ||= elapsed
+  if (!timing.value.first) {
+    timing.value.first = elapsed
+    streamLog.value.push(`+${Math.round(elapsed)} ms 收到首段 SSE 回复`)
+  }
   timing.value.elapsed = elapsed
-  timing.value.chars = [...value].length
 }, { flush: 'sync' })
-watch(() => props.focusReport && detail.value?.debate.status === 'completed', ready => {
-  if (ready) jumpToReview()
-}, { flush: 'post' })
 
 async function submit() {
   if (!sendable.value) return
   stopVoice()
   playArenaSound()
-  timing.value = { start: performance.now(), first: 0, elapsed: 0, chars: 0 }
+  const round = nextRound.value
+  if (round === null) return
+  timing.value = { round, start: performance.now(), first: 0, elapsed: 0 }
+  streamLog.value = [`第 ${round} 轮提交发言`]
   await panel.submit(draft.value || input.value)
+  const completed = detail.value?.turns.some(turn => turn.round_no === round && turn.status === 'completed')
+  streamLog.value.push(completed ? '服务端已保存本轮' : '本轮状态待确认，可查询会话')
 }
 
 function submitShortcut(event: KeyboardEvent) {
@@ -202,37 +232,6 @@ function locateArenaMessage(messageId: string) {
   if (text) locateReviewQuote(messageId, 0, [...text].length)
 }
 
-function canRepractice(quote: ReviewQuote | null) {
-  return Boolean(quote?.resolved && detail.value?.turns.some(turn =>
-    turn.messages.some(message => message.id === quote.message_id && message.role === 'user')))
-}
-
-function prepareRepractice(improvement: string, quote: ReviewQuote | null) {
-  if (!quote || !canRepractice(quote) || quote.start_cp === null || quote.end_cp === null) return
-  const located = locateReviewQuote(quote.message_id, quote.start_cp, quote.end_cp)
-  if (!located || located.quote !== quote.quote) return
-  void repracticePanelRef.value?.prepare({
-    message_id: quote.message_id,
-    start_cp: quote.start_cp,
-    end_cp: quote.end_cp,
-    quote: quote.quote,
-    goal: improvement,
-  })
-}
-
-function reviseMessage(messageId: string, content: string) {
-  const annotation = (annotationItems.value.get(messageId) ?? []).find(item => item.anchor.resolved && item.improvement)
-  const goal = annotation?.improvement ?? '让这段发言的论点和理由更清晰。'
-  const fullText: ReviewQuote = {
-    message_id: messageId,
-    quote: content,
-    start_cp: 0,
-    end_cp: [...content].length,
-    resolved: true,
-  }
-  prepareRepractice(goal, annotation?.anchor ?? fullText)
-}
-
 function pauseTimer() {
   clearInterval(timer)
   timerRunning.value = false
@@ -258,13 +257,6 @@ function toggleTimer() {
       timerNotice.value = '本轮计时结束，可以继续完成发言。'
     }
   }, 1000)
-}
-
-function jumpToReview() {
-  if (detail.value?.debate.status === 'completed') focusedReportId.value = detail.value.debate.id
-  const target = feedRef.value?.closest('.arena-main')?.querySelector<HTMLElement>('[data-match-review]')
-    ?? feedRef.value?.closest('.arena-main')?.querySelector<HTMLElement>('[data-completed-summary]')
-  target?.scrollIntoView?.({ block: 'start' })
 }
 
 function messageLabel(role: MessageRole, round: number) {
@@ -304,7 +296,6 @@ onUnmounted(() => {
   pauseTimer()
   stopVoice()
   panel.dispose()
-  review.dispose()
 })
 </script>
 
@@ -346,9 +337,11 @@ onUnmounted(() => {
               <button type="button" aria-label="重置计时" @click="resetTimer"><ArenaIcon name="rotate-ccw" :size="14" /></button>
             </div>
             <Button :disabled="locked" @click="panel.refresh"><ArenaIcon name="refresh-cw" :size="14" />查询状态</Button>
-            <Button :disabled="locked" @click="newPractice"><ArenaIcon name="shuffle" :size="14" />开始新的练习</Button>
+            <Button :disabled="locked" @click="newPractice"><ArenaIcon name="shuffle" :size="14" />换辩题</Button>
+            <Button :disabled="locked || !detail || restartUncertain" :loading="restarting" @click="restart"><ArenaIcon name="rotate-ccw" :size="14" />重开本局</Button>
           </div>
         </div>
+        <p v-if="restartError" role="alert">{{ restartError }}</p>
         <p v-if="timerNotice" class="muted" role="status">{{ timerNotice }}</p>
         <div class="score-card-lower">
           <div class="stage-track-wrap">
@@ -414,15 +407,6 @@ onUnmounted(() => {
                     <time :datetime="message.created_at">{{ localTime(message.created_at) }}</time>
                   </div>
                   <p data-message-content tabindex="-1"><AnnotatedText :content="message.content" :items="annotationItems.get(message.id) ?? []" :show-markers="showAnnotations" :selected-key="selectedAnnotation" @select="focusAnnotation" /></p>
-                  <Button
-                    v-if="detail?.debate.status === 'completed' && message.role === 'user' && !reviewUnavailable"
-                    class="revise-button"
-                    type="text"
-                    size="mini"
-                    @click="reviseMessage(message.id, message.content)"
-                  >
-                    修订并重评
-                  </Button>
                   <div v-if="annotationItems.get(message.id)?.length" class="message-tags">
                     <button
                       v-for="item in annotationItems.get(message.id)"
@@ -548,59 +532,6 @@ onUnmounted(() => {
               <div><strong>本场交锋已完成</strong><p>查看发言原文、逐句诊断与结构化总结。</p></div>
               <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 <ArenaIcon name="arrow-right" :size="14" /></a>
             </div>
-            <SummaryPanel
-              data-completed-summary
-              :summary="detail.summary_status"
-              :busy="locked"
-              :can-retry="canRetrySummary"
-              :can-start="!locked && !uncertain && detail.summary_status.status === 'not_started'"
-              @retry="panel.retrySummary"
-              @start="panel.requestSummary"
-            />
-            <p v-if="reviewNotice && !reviewUnavailable" class="notice-inline" role="status" data-review-notice>{{ reviewNotice }}</p>
-            <details
-              v-if="id && detail.debate.mode === 'standard_4'"
-              class="jury-details"
-              @toggle="juryOpen ||= ($event.target as HTMLDetailsElement).open"
-            >
-              <summary>五维评分与裁判团</summary>
-              <JuryPanel
-                v-if="juryOpen"
-                :client="auth.client"
-                :debate-id="id"
-                :practice="detail.debate.practice"
-                @settled="emit('cup-changed')"
-              />
-            </details>
-            <ReviewPanel
-              v-if="!reviewUnavailable"
-              data-match-review
-              :feedback-only="detail.debate.mode === 'standard_4'"
-              :review="reviewStatus"
-              :busy="locked || reviewBusy"
-              :loading="reviewLoading"
-              :can-generate="canGenerateReview && !locked && !uncertain"
-              :can-retry="canRetryReview && !locked && !uncertain"
-              :locate="locateReviewQuote"
-              :repractice="prepareRepractice"
-              :can-repractice="canRepractice"
-              @generate="review.generate"
-              @retry="review.retry"
-              @refresh="review.refresh()"
-            />
-            <ReviewSharing
-              v-if="id && detail.debate.mode === 'standard_4' && (focusReport || focusedReportId === id)"
-              :key="id"
-              :client="auth.client"
-              :debate-id="id"
-            />
-            <RepracticePanel
-              v-if="id && !reviewUnavailable"
-              :key="id"
-              ref="repracticePanelRef"
-              :client="auth.client"
-              :debate-id="id"
-            />
           </div>
         </main>
 
@@ -637,9 +568,11 @@ onUnmounted(() => {
                 <Button
                   size="mini"
                   :loading="arenaPending === 'hints'"
-                  :disabled="locked || uncertain || Boolean(arenaPending)"
+                  :disabled="!canAdjustDraft || Boolean(arenaPending)"
                   @click="assist('hints')"
                 >AI 重新生成</Button>
+                <Button v-if="hint" size="mini" :disabled="!canAdjustDraft" @click="setDraft(hint.text)">填入草稿</Button>
+                <p v-if="arenaError" role="status">{{ arenaError }}</p>
                 <StrategyPanel v-if="railTab === 'coach'" :auth="auth" :detail="detail" :disabled="locked || uncertain" />
               </details>
             </AnnotationPanel>
@@ -662,12 +595,10 @@ onUnmounted(() => {
             </article>
           </div>
           <div v-else-if="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel">
-            <ArenaProgress>
+            <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog">
               {{ notice || (streaming ? 'AI 正在生成回复…' : `已完成 ${detail?.debate.completed_rounds ?? 0} / ${detail?.debate.total_rounds ?? 0} 轮`) }}
             </ArenaProgress>
             <p class="muted">{{ streamStatus }}</p>
-            <p v-if="timing?.first" class="muted">首段延迟 {{ Math.round(timing.first) }} ms · {{ Math.round(timing.chars * 1000 / Math.max(1, timing.elapsed)) }} 字/秒</p>
-            <p v-else class="muted">本次尚未收到回复片段。</p>
           </div>
         </aside>
       </div>

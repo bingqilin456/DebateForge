@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { Alert, Button } from '@arco-design/web-vue'
 import { IconBook, IconTrophy, IconUserGroup } from '@arco-design/web-vue/es/icon'
 import { authState, type AuthState } from '../auth/state'
 import { createDebate, listTopics } from '../api/debate'
-import { createTrainingApi } from '../api/training'
 import { cupStageIds, type CupStageId, type CupStatus } from '../api/cup'
 import { ApiError } from '../api/client'
 import { createNeonCatalogApi, neonCategoryLabels, neonTopicKey } from '../api/neonCatalog'
 import NeonCatalogEditor from '../components/debate/NeonCatalogEditor.vue'
 import TopicPublicReports from '../components/debate/TopicPublicReports.vue'
 import { AI_STYLE_LABELS, DEFAULT_AI_STYLE } from '../debate/styles'
-import { CUSTOM_TOPIC_BACKGROUND_MAX_CHARS, CUSTOM_TOPIC_TITLE_MAX_CHARS } from '../shared/limits'
 import type { AIStyle, Debate, DebateDifficulty, DebateTopic, NeonOpponent, NeonTopic, NeonTopicCategory, Stance, Topic } from '../types/api'
 
 export interface TopicsViewProps {
@@ -71,15 +69,10 @@ const opponentChoice = computed({
     opponentId.value = ''
     aiStyle.value = value as AIStyle
     const official = opponents.value.find(item => item.official && item.style === value)
-    if (official && !training.value) difficulty.value = official.difficulty
+    if (official) difficulty.value = official.difficulty
   },
 })
-// 选题来源：预设与自定义严格二选一，与后端请求形状一致。
-const source = ref<'preset' | 'custom'>('preset')
-const customTitle = ref('')
-const customTopicForm = ref<HTMLElement | null>(null)
-const catalogEditor = ref<HTMLElement | null>(null)
-const customBackground = ref('')
+const editorKind = ref<'topics' | 'opponents'>()
 const stance = ref<Stance>('pro')
 const aiStyle = ref<AIStyle>(DEFAULT_AI_STYLE)
 const styleDescriptions: Record<AIStyle, string> = {
@@ -90,14 +83,6 @@ const styleDescriptions: Record<AIStyle, string> = {
 }
 const difficulty = ref<DebateDifficulty>('beginner')
 const practice = ref(false)
-const mode = ref<'standard_4' | 'training_v2'>('standard_4')
-const training = computed(() => mode.value === 'training_v2')
-const hasStandardOptions = computed(() => source.value === 'custom' || !!selectedOpponent.value
-  || !!cupStage.value || practice.value || difficulty.value !== 'beginner'
-  || selectedCatalogTopic.value?.official === false)
-const selectableTopics = computed(() => training.value
-  ? visibleTopics.value.filter(topic => !topic.item || topic.item.official)
-  : visibleTopics.value)
 const cupStage = ref<CupStageId>()
 const difficultyLabels: Record<DebateDifficulty, string> = {
   beginner: '入门 · 600–800 字',
@@ -129,20 +114,8 @@ const id = useId()
 const formDisabled = computed(() => blocked.value || loading.value || creating.value || !!createdDebate.value || creationUncertain.value)
 const navigationDisabled = computed(() => blocked.value || creating.value || !!createdDebate.value)
 
-// 计数按解码后的 Unicode 码点，与后端一致：补充平面字符算一个，组合字符算多个。
-// 不使用 .length（UTF-16 码元），也不使用会截断输入的 maxlength。
-const titleCount = computed(() => [...customTitle.value].length)
-const backgroundCount = computed(() => [...customBackground.value].length)
-const titleBlank = computed(() => !/[^\p{White_Space}\u{FEFF}]/u.test(customTitle.value))
-const titleInvalid = computed(() => titleBlank.value || titleCount.value > CUSTOM_TOPIC_TITLE_MAX_CHARS)
-const backgroundInvalid = computed(() => backgroundCount.value > CUSTOM_TOPIC_BACKGROUND_MAX_CHARS)
-const customInvalid = computed(() => titleInvalid.value || backgroundInvalid.value)
-const canSubmit = computed(() => {
-  if (formDisabled.value || (training.value && hasStandardOptions.value)) return false
-  if (source.value === 'custom') return !customInvalid.value
-  return !!selectedTopicId.value && (catalogTopics.value
-    ? !!selectedCatalogTopic.value : topics.value.some(topic => topic.id === selectedTopicId.value))
-})
+const canSubmit = computed(() => !formDisabled.value && !!selectedTopicId.value && (catalogTopics.value
+  ? !!selectedCatalogTopic.value : topics.value.some(topic => topic.id === selectedTopicId.value)))
 watch(creating, value => emit('creating', value), { flush: 'sync' })
 watch(creationUncertain, value => emit('uncertain', value), { flush: 'sync' })
 let version = 0
@@ -164,7 +137,7 @@ async function loadCatalog() {
     if (selectedTopicId.value && !selectedCatalogTopic.value) selectedTopicId.value = ''
     if (opponentId.value && !selectedOpponent.value) opponentId.value = ''
   } catch {
-    // 保留已读取的目录和临时题表单；下次刷新可重试。
+    // 保留已读取的目录，用户可以手动刷新。
   } finally {
     if (!disposed && latest === catalogVersion && account === catalogAccount) catalogLoading.value = false
   }
@@ -183,7 +156,6 @@ async function loadTopics() {
     if (!catalogTopics.value && !items.some(topic => topic.id === selectedTopicId.value)) selectedTopicId.value = ''
   } catch (error) {
     if (!current(request)) return
-    // 题库加载失败不清空草稿：自定义题仍可填写并提交。
     topics.value = []
     selectedTopicId.value = ''
     loadError.value = error instanceof ApiError ? error.message : '辩题加载失败，请手动重试。'
@@ -192,20 +164,17 @@ async function loadTopics() {
   }
 }
 
-async function selectSource(value: 'preset' | 'custom', scroll = false) {
-  if (formDisabled.value || (training.value && value === 'custom')) return
-  source.value = value
-  if (scroll) {
-    await nextTick()
-    customTopicForm.value?.scrollIntoView?.({ block: 'nearest' })
-  }
+function useCreatedTopic(topic: NeonTopic, topicDifficulty: DebateDifficulty) {
+  catalogTopics.value = [...(catalogTopics.value ?? []).filter(item => neonTopicKey(item) !== neonTopicKey(topic)), topic]
+  if (!selectedCupStage.value && !selectedOpponent.value) difficulty.value = topicDifficulty
+  startTopic(neonTopicKey(topic))
 }
 
-function openCatalog() {
-  const editor = catalogEditor.value?.querySelector('details')
-  if (!editor) return
-  editor.open = true
-  editor.scrollIntoView?.({ block: 'start' })
+function useCreatedOpponent(opponent: NeonOpponent) {
+  opponents.value = [...opponents.value.filter(item => item.id !== opponent.id || item.official), opponent]
+  selectCupStage()
+  opponentChoice.value = `custom-${opponent.id}`
+  void loadCatalog()
 }
 
 function startTopic(topicId: string) {
@@ -221,14 +190,10 @@ async function create() {
   createError.value = ''
   const request = ++version
   try {
-    const topic = source.value === 'custom'
-      ? { custom_topic: { title: customTitle.value, background: customBackground.value } }
-      : selectedCatalogTopic.value && !selectedCatalogTopic.value.official
-        ? { neon_topic_id: selectedCatalogTopic.value.id }
-        : { topic_id: selectedTopicId.value }
-    const debate = training.value
-      ? await createTrainingApi(currentAuth.value.client).create({ topic_id: selectedTopicId.value, user_stance: stance.value, ai_style: aiStyle.value })
-      : await createDebate({ ...topic, user_stance: stance.value, ai_style: aiStyle.value,
+    const topic = selectedCatalogTopic.value && !selectedCatalogTopic.value.official
+      ? { neon_topic_id: selectedCatalogTopic.value.id }
+      : { topic_id: selectedTopicId.value }
+    const debate = await createDebate({ ...topic, user_stance: stance.value, ai_style: aiStyle.value,
         ...(difficulty.value === 'beginner' ? {} : { difficulty: difficulty.value }),
         ...(practice.value ? { practice: true } : {}),
         ...(cupStage.value ? { cup_stage: cupStage.value } : {}),
@@ -251,11 +216,6 @@ function back() { if (!navigationDisabled.value) emit('back-to-debate') }
 
 // 当前来源下用于展示的题目预览：预设题与自定义题共用同一套会话快照文本。
 const previewTopic = computed<DebateTopic | null>(() => {
-  if (source.value === 'custom') {
-    return customTitle.value || customBackground.value
-      ? { id: null, title: customTitle.value, description: customBackground.value }
-      : null
-  }
   const selected = selectedCatalogTopic.value
   if (selected) return { id: selectedTopicId.value, title: selected.title, description: selected.background }
   const preset = topics.value.find(topic => topic.id === selectedTopicId.value)
@@ -270,9 +230,8 @@ watch([() => currentAuth.value, () => currentAuth.value.state.status, () => curr
   topics.value = []; selectedTopicId.value = ''; stance.value = 'pro'; aiStyle.value = DEFAULT_AI_STYLE
   difficulty.value = 'beginner'
   practice.value = false
-  mode.value = 'standard_4'
   cupStage.value = undefined
-  source.value = 'preset'; customTitle.value = ''; customBackground.value = ''
+  editorKind.value = undefined
   loading.value = false; loaded.value = false; creating.value = false
   loadError.value = ''; createError.value = ''; createdDebate.value = null; creationUncertain.value = false
   void loadTopics()
@@ -290,8 +249,8 @@ onUnmounted(() => { disposed = true; version++ })
       </div>
       <div class="heading-actions">
         <Button :disabled="formDisabled" @click="loadTopics">{{ loading ? '加载中…' : loadError ? '重试加载辩题' : '刷新辩题' }}</Button>
-        <Button v-if="authenticated" type="primary" class="custom-entry" :disabled="formDisabled || training"
-          @click="selectSource('custom', true)">自定义辩题</Button>
+        <Button v-if="authenticated" type="primary" class="custom-entry" :disabled="formDisabled || catalogLoading"
+          @click="editorKind = 'topics'">自定义新辩题</Button>
       </div>
     </div>
     <section v-if="cup" class="lobby-panel cup-preview" aria-label="思弈杯">
@@ -300,11 +259,11 @@ onUnmounted(() => { disposed = true; version++ })
           <h3><IconTrophy aria-hidden="true" />思弈杯 · 四阶晋级赛制</h3>
           <p class="muted">当前 ELO {{ cup.elo }}<template v-if="cup.rank"> · 第 {{ cup.rank }} 名</template></p>
         </div>
-        <Button :disabled="formDisabled || training" @click="selectCupStage(cup.recommended_stage)">按我的 ELO 智能匹配难度</Button>
+        <Button :disabled="formDisabled" @click="selectCupStage(cup.recommended_stage)">按我的 ELO 智能匹配难度</Button>
       </div>
       <div class="cup-stages">
         <button v-for="stage in cup.stages" :key="stage.id" type="button" :aria-pressed="cupStage === stage.id"
-          :disabled="formDisabled || training" :data-cup-stage="stage.id" @click="selectCupStage(stage.id)">
+          :disabled="formDisabled" :data-cup-stage="stage.id" @click="selectCupStage(stage.id)">
           <strong>{{ stage.name }}</strong>
           <small>{{ cupDifficulty[stage.difficulty] }} · {{ cupStageLocked(stage.id) ? '可练手' : '已解锁' }}</small>
           <span class="stage-description">{{ stage.explanation }}</span>
@@ -325,15 +284,13 @@ onUnmounted(() => { disposed = true; version++ })
     <p v-if="!authenticated" role="status">请先登录，再选择辩题。</p>
     <p v-else-if="loading" role="status">正在加载辩题…</p>
     <Alert v-if="loadError" type="error" :title="loadError" role="alert" />
-    <!-- 题库为空或加载失败时不清空表单：自定义辩题仍可填写并提交。
-         保留原提示文案，避免改动既有页面契约与浏览器回归断言。 -->
-    <p v-if="authenticated && loaded && !loading && !loadError && !topics.length" role="status">暂无可用辩题，请稍后刷新。</p>
+    <p v-if="authenticated && loaded && !loading && !loadError && !(catalogTopics?.length ?? topics.length)" role="status">暂无可用辩题，请稍后刷新。</p>
     <form v-if="authenticated" @submit.prevent="create">
       <section class="lobby-panel" :aria-labelledby="`${id}-opponents-title`">
         <div class="section-heading">
           <h3 :id="`${id}-opponents-title`"><IconUserGroup aria-hidden="true" />第一步：选择 AI 辩手与持方</h3>
           <div class="persona-actions">
-            <Button v-if="catalogTopics" class="catalog-entry" :disabled="formDisabled || catalogLoading" @click="openCatalog">自定义 AI 辩手</Button>
+            <Button class="catalog-entry" :disabled="formDisabled || catalogLoading" @click="editorKind = 'opponents'">自定义 AI 辩手</Button>
           <fieldset :disabled="formDisabled" class="stance-options">
             <legend>选择你的立场</legend>
             <label><input v-model="stance" type="radio" :name="`${id}-stance`" value="pro">正方（支持）</label>
@@ -344,7 +301,7 @@ onUnmounted(() => { disposed = true; version++ })
         <fieldset class="persona-grid" :disabled="formDisabled || !!selectedCupStage" aria-label="AI 辩手卡片">
           <button
             v-for="opponent in opponentCards" :key="opponent.value" type="button" class="persona-card"
-            :aria-pressed="opponentChoice === opponent.value" :disabled="training && !!opponent.item && !opponent.item.official" @click="opponentChoice = opponent.value"
+            :aria-pressed="opponentChoice === opponent.value" @click="opponentChoice = opponent.value"
           >
             <span class="persona-heading">
               <strong>{{ opponent.name }}</strong>
@@ -362,35 +319,24 @@ onUnmounted(() => { disposed = true; version++ })
             <label :for="`${id}-ai-style`">AI 陪练流派</label>
             <select :id="`${id}-ai-style`" v-model="opponentChoice" name="ai_style" :disabled="formDisabled || !!selectedCupStage">
               <option v-for="(label, value) in AI_STYLE_LABELS" :key="value" :value="value">{{ opponents.find(item => item.official && item.style === value)?.name ?? label }}</option>
-              <option v-for="opponent in availableOpponents" :key="opponent.id" :value="`custom-${opponent.id}`" :disabled="training">{{ opponent.name }} · {{ opponent.tag }}</option>
+              <option v-for="opponent in availableOpponents" :key="opponent.id" :value="`custom-${opponent.id}`">{{ opponent.name }} · {{ opponent.tag }}</option>
             </select>
             <p v-if="selectedOpponent" class="muted">{{ selectedOpponent.persona }}</p>
           </div>
           <div class="style-field">
             <label :for="`${id}-difficulty`">交锋难度</label>
-            <select :id="`${id}-difficulty`" v-model="difficulty" name="difficulty" :disabled="formDisabled || training || !!selectedCupStage || !!selectedOpponent">
+            <select :id="`${id}-difficulty`" v-model="difficulty" name="difficulty" :disabled="formDisabled || !!selectedCupStage || !!selectedOpponent">
               <option v-for="(label, value) in difficultyLabels" :key="value" :value="value">{{ label }}</option>
             </select>
           </div>
         </div>
         <label class="practice-option" :for="`${id}-practice`">
-          <input :id="`${id}-practice`" v-model="practice" type="checkbox" :disabled="formDisabled || training" />
+          <input :id="`${id}-practice`" v-model="practice" type="checkbox" :disabled="formDisabled" />
           使用本地演示开练习局（不计正式积分）
         </label>
       </section>
       <div class="section-heading topic-heading"><h3><IconBook aria-hidden="true" />第二步：选择辩题并进入竞技场</h3></div>
-      <fieldset :disabled="formDisabled" class="mode-options">
-        <legend>练习模式</legend>
-        <label><input v-model="mode" type="radio" :name="`${id}-mode`" value="standard_4">轻量四轮练习</label>
-        <label><input v-model="mode" type="radio" :name="`${id}-mode`" value="training_v2" :disabled="hasStandardOptions">完整训练赛</label>
-      </fieldset>
-      <p v-if="training || hasStandardOptions" class="muted">完整训练赛支持公共题库和系统流派。自定义题目、社区辩手、杯赛、难度和本地演示可在轻量四轮练习中使用。</p>
-      <fieldset :disabled="formDisabled" class="source-options" data-source-options>
-        <legend>辩题来源</legend>
-        <label><input :checked="source === 'preset'" type="radio" :name="`${id}-source`" value="preset" data-source="preset" @change="selectSource('preset')">从公共题库选择</label>
-        <label><input :checked="source === 'custom'" type="radio" :name="`${id}-source`" value="custom" data-source="custom" :disabled="training" @change="selectSource('custom')">自定义辩题（仅本人可见）</label>
-      </fieldset>
-      <fieldset v-if="source === 'preset'" :disabled="formDisabled" class="topic-options">
+      <fieldset :disabled="formDisabled" class="topic-options">
         <legend>选择辩题</legend>
         <div v-if="catalogTopics" class="topic-filters" aria-label="辩题主题">
           <button type="button" :aria-pressed="topicFilter === 'hot'" @click="topicFilter = 'hot'">热门榜</button>
@@ -398,9 +344,9 @@ onUnmounted(() => { disposed = true; version++ })
           <button v-for="(label, category) in neonCategoryLabels" :key="category" type="button"
             :aria-pressed="topicFilter === category" @click="topicFilter = category">{{ label }}</button>
         </div>
-        <p v-if="catalogTopics && !selectableTopics.length">这个主题暂无辩题。</p>
+        <p v-if="catalogTopics && !visibleTopics.length">这个主题暂无辩题。</p>
         <div class="topic-grid">
-          <article v-for="(topic, index) in selectableTopics" :key="topic.id" class="topic-option" :class="{ selected: selectedTopicId === topic.id }" :data-topic-id="topic.id">
+          <article v-for="(topic, index) in visibleTopics" :key="topic.id" class="topic-option" :class="{ selected: selectedTopicId === topic.id }" :data-topic-id="topic.id">
             <label>
               <input v-model="selectedTopicId" type="radio" :name="`${id}-topic`" :value="topic.id">
               <span class="topic-content">
@@ -416,65 +362,26 @@ onUnmounted(() => { disposed = true; version++ })
             </label>
             <div class="topic-actions">
               <Button type="secondary" html-type="button" :disabled="formDisabled" @click="startTopic(topic.id)">立即开辩</Button>
-              <TopicPublicReports v-if="topic.item?.public" :topic-id="topic.id" />
+              <TopicPublicReports v-if="topic.item?.public" :topic-id="topic.id" :topic-title="topic.title" />
             </div>
           </article>
         </div>
       </fieldset>
-      <!-- 未选自定义时不渲染输入框：既避免隐藏控件参与表单查询，
-           也保证草稿仍保存在组件状态里，切换来源不会丢输入。 -->
-      <div v-if="source === 'custom'" ref="customTopicForm" class="lobby-panel custom-topic" data-custom-topic>
-        <p class="muted">自定义辩题仅你可在本站查看，不会进入公共题库；创建后题目与立场固定，不可修改。</p>
-        <div class="custom-field">
-          <label :for="`${id}-custom-title`">辩题（必填，1–200 字）</label>
-          <textarea
-            :id="`${id}-custom-title`"
-            v-model="customTitle"
-            name="custom_title"
-            rows="2"
-            :disabled="formDisabled"
-            data-custom-title
-            :aria-describedby="`${id}-custom-title-count`"
-          ></textarea>
-          <p :id="`${id}-custom-title-count`" class="counter" :class="{ invalid: titleInvalid }" data-custom-title-count>
-            {{ titleCount }} / {{ CUSTOM_TOPIC_TITLE_MAX_CHARS }}
-            <span v-if="titleBlank && customTitle.length > 0">题目不能为纯空白</span>
-            <span v-else-if="titleCount > CUSTOM_TOPIC_TITLE_MAX_CHARS">超出上限，请删减后再提交</span>
-          </p>
-        </div>
-        <div class="custom-field">
-          <label :for="`${id}-custom-background`">背景（选填，0–{{ CUSTOM_TOPIC_BACKGROUND_MAX_CHARS }} 字）</label>
-          <textarea
-            :id="`${id}-custom-background`"
-            v-model="customBackground"
-            name="custom_background"
-            rows="4"
-            :disabled="formDisabled"
-            data-custom-background
-            :aria-describedby="`${id}-custom-background-count`"
-          ></textarea>
-          <p :id="`${id}-custom-background-count`" class="counter" :class="{ invalid: backgroundInvalid }" data-custom-background-count>
-            {{ backgroundCount }} / {{ CUSTOM_TOPIC_BACKGROUND_MAX_CHARS }}
-            <span v-if="backgroundInvalid">超出上限，请删减后再提交</span>
-          </p>
-        </div>
-      </div>
       <div v-if="previewTopic" class="topic-preview" data-topic-preview>
         <p class="muted">本场题目预览（按纯文本展示，创建后保存为快照）</p>
         <h3>{{ previewTopic.title }}</h3>
         <p v-if="previewTopic.description" class="description">{{ previewTopic.description }}</p>
       </div>
-      <p class="muted">你将持{{ stance === 'pro' ? '正方' : '反方' }}，AI 持{{ stance === 'pro' ? '反方' : '正方' }}。{{ source === 'custom' ? '请填写辩题后创建会话。' : '请选择一个辩题后创建会话。' }}</p>
+      <p class="muted">你将持{{ stance === 'pro' ? '正方' : '反方' }}，AI 持{{ stance === 'pro' ? '反方' : '正方' }}。请选择一个辩题后创建会话。</p>
       <Alert v-if="createError" type="error" :title="createError" role="alert" />
       <p v-if="creationUncertain" role="status">创建结果尚未确认。请先查看历史会话，核实是否已创建，避免重复创建。</p>
       <p v-if="createdDebate" role="status">会话已创建。</p>
       <Button type="primary" html-type="submit" :loading="creating" :disabled="!canSubmit">{{ creating ? '创建中…' : '创建会话' }}</Button>
     </form>
-    <div v-if="authenticated && catalogTopics" ref="catalogEditor">
-      <NeonCatalogEditor v-if="authenticated && catalogTopics" :key="currentAuth.state.user?.id"
-        :client="currentAuth.client" :topics="catalogTopics" :opponents="opponents"
-        :disabled="formDisabled || catalogLoading" @changed="loadCatalog" />
-    </div>
+    <NeonCatalogEditor v-if="authenticated && (catalogTopics || editorKind)" :key="currentAuth.state.user?.id"
+      v-model:editor-kind="editorKind" :client="currentAuth.client" :topics="catalogTopics ?? []" :opponents="opponents"
+      :show-management="!!catalogTopics" :disabled="formDisabled || catalogLoading" @changed="loadCatalog"
+      @topic-created="useCreatedTopic" @opponent-created="useCreatedOpponent" />
     <div class="view-actions">
       <Button type="outline" data-nav-debate :disabled="navigationDisabled" @click="back">返回辩论主视图</Button>
       <Button type="outline" data-nav-history :disabled="navigationDisabled" @click="openHistory">查看历史会话</Button>
@@ -505,7 +412,7 @@ onUnmounted(() => { disposed = true; version++ })
 fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
 .stance-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.source-options label, .stance-options label, .practice-option { display: inline-flex; gap: 6px; align-items: center; }
+.stance-options label, .practice-option { display: inline-flex; gap: 6px; align-items: center; }
 .stance-options { padding: 4px; border-radius: 12px; background: var(--app-background); }
 .stance-options legend { float: left; margin: 0 4px; align-self: center; }
 .stance-options label { padding: 4px 8px; border-radius: 8px; font-size: 12px; }
@@ -538,9 +445,8 @@ legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
 .topics-view form > .arco-btn-primary:not([disabled]):hover { background: var(--app-pro); }
 .description { display: block; white-space: pre-wrap; }
 .view-actions { justify-content: flex-start; }
-.custom-field { margin: 12px 0; }
-.custom-field label, .style-field label { display: block; margin-bottom: 8px; font-weight: 600; }
-.custom-field textarea, .style-field select {
+.style-field label { display: block; margin-bottom: 8px; font-weight: 600; }
+.style-field select {
   width: 100%;
   padding: 10px;
   border: 1px solid var(--app-input-border);
@@ -549,7 +455,6 @@ legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
   color: var(--app-text);
   font: inherit;
 }
-.custom-field textarea { resize: vertical; }
 .counter { margin: 6px 0 0; font-size: 12px; color: var(--app-text-muted); }
 .counter.invalid { color: var(--app-danger-text, #cb2634); }
 .topic-preview { padding: 16px; border: 1px dashed var(--app-border); border-radius: var(--app-radius-control); overflow-wrap: anywhere; }
@@ -578,12 +483,6 @@ legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
 .opponent-settings select { min-height: 36px; padding-block: 6px; }
 .cup-stages button { background: #faf9f6; }
 .stage-description { color: var(--app-text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
-.mode-options, .source-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mode-options { width: fit-content; padding: 4px; border-radius: 12px; background: #f5f3ef; }
-.mode-options legend { margin: 0 0 4px; }
-.mode-options label { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; font-size: 12px; }
-.mode-options label:has(:checked) { color: var(--app-text); background: var(--app-surface); box-shadow: 0 1px 3px #18181b22; }
-.mode-options label:has(:disabled) { color: var(--app-text-muted); }
 .topic-option label { position: relative; }
 .topic-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .topic-option label:has(:focus-visible) { outline: 2px solid var(--app-accent); outline-offset: 3px; border-radius: 4px; }

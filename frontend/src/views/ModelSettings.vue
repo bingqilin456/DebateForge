@@ -7,6 +7,7 @@ import { createJuryApi, type JuryModel } from '../api/jury'
 import type { PersonalModelProvider, PersonalModelStatus } from '../types/api'
 
 const props = defineProps<{ client: ApiClient }>()
+const emit = defineEmits<{ 'status-change': [status: PersonalModelStatus] }>()
 const api = createPersonalModelApi(props.client)
 const juryApi = createJuryApi(props.client, '')
 const providerNames: Record<PersonalModelProvider, string> = {
@@ -74,6 +75,7 @@ function save(saveForJudge = false) {
       return
     }
     status.value = await api.save(config)
+    if (active) emit('status-change', status.value)
     confirmRemove.value = false
     notice.value = '配置已保存，下一次生成将使用此配置。'
   })
@@ -101,6 +103,7 @@ function remove() {
   return run('remove', async () => {
     await api.remove()
     status.value = { enabled: true, configured: false }
+    if (active) emit('status-change', status.value)
     key.value = ''
     confirmRemove.value = false
     notice.value = '个人模型已停用。'

@@ -176,6 +176,8 @@ export interface Debate {
   opponent_name?: string
   opponent_tag?: string
   cup_stage?: string
+  neon_topic_id?: string
+  neon_opponent_id?: string
   /** 总轮数由服务端给出：V1 由赛制推导，训练赛为自由辩回合上限。 */
   total_rounds: number
   status: DebateStatus
@@ -209,6 +211,7 @@ export type TurnErrorCode =
   | 'generation_cancelled'
 
 export interface Turn {
+  output_tokens?: number
   id: string
   round_no: number
   client_request_id: string

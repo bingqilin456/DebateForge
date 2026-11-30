@@ -5,12 +5,6 @@ import FirstTurnPanel from './FirstTurnPanel.vue'
 import { createAuthState } from '../../auth/state'
 import type { DebateDetail, Turn } from '../../types/api'
 
-/**
- * 关闭复盘切片时的界面回归：GET /review 返回 not_started + available:false，
- * 工作台必须完全不渲染复盘区、不出现任何生成入口，也不显示“无复盘”误导文案。
- * 反之，省略 available（旧响应/Mock）时必须保持原有完整面板。
- */
-
 const fetcher = vi.fn<typeof fetch>()
 const time = '2026-11-19T00:00:00Z'
 let app: App | undefined
@@ -50,11 +44,9 @@ function detail(): DebateDetail {
   }
 }
 
-async function mount(review: unknown) {
-  fetcher.mockImplementation(async (input, init) => {
+async function mount() {
+  fetcher.mockImplementation(async input => {
     const url = String(input)
-    if (url.endsWith('/repractice') && init?.method !== 'POST') return json([])
-    if (url.endsWith('/review')) return json(review)
     if (url.endsWith('/strategy')) return json({ status: 'not_started', attempt_version: null })
     if (url.endsWith('/annotations')) return json({ items: [] })
     if (url.endsWith('/debates/123')) return json(detail())
@@ -64,7 +56,7 @@ async function mount(review: unknown) {
   document.body.append(host)
   app = createApp(h(FirstTurnPanel, { auth: createAuthState(), route: '#debate=123' }))
   app.mount(host)
-  await vi.waitFor(() => expect(host.querySelector('[data-summary-panel]')).not.toBeNull())
+  await vi.waitFor(() => expect(host.querySelector('.finish-banner')).not.toBeNull())
   await nextTick()
 }
 
@@ -79,33 +71,40 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('available:false 时隐藏复盘区并禁止生成入口', async () => {
-  await mount({ status: 'not_started', attempt_version: null, available: false })
-  expect(host.querySelector('[data-review-panel]')).toBeNull()
-  expect(host.querySelector('[data-generate-review]')).toBeNull()
-  expect(host.querySelector('[data-review-notice]')).toBeNull()
-  expect(host.textContent).not.toContain('赛后复盘')
-  // 关闭复盘不影响完赛后的原文与总结区。
-  expect(host.querySelector('[data-summary-panel]')).not.toBeNull()
+it('完赛收口保留原文与复盘入口', async () => {
+  await mount()
+  expect(host.querySelector('a[href="#review=123"]')).not.toBeNull()
+  expect(host.querySelector('[data-first-turn]')).toBeNull()
+  expect(host.querySelector('[data-summary-panel], [data-review-panel]')).toBeNull()
   expect(host.textContent).toContain('第 1 轮用户原文')
+  expect(fetcher.mock.calls.some(([input]) => /\/(review|repractice)$/.test(String(input)))).toBe(false)
 })
 
-it('省略 available 的旧响应仍展示完整复盘面板', async () => {
-  await mount({ status: 'not_started', attempt_version: null })
-  expect(host.querySelector('[data-review-panel]')).not.toBeNull()
-  await vi.waitFor(() => expect(host.querySelector('[data-generate-review]')).not.toBeNull())
-})
-
-it('完赛可以修订自己的原话，直接提交未修改的原话时只给提示', async () => {
-  await mount({ status: 'not_started', attempt_version: null })
-  const ownerButton = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '修订并重评')
-  expect(ownerButton?.closest('[data-message-id]')?.getAttribute('data-message-id')).toBe('202')
-  ownerButton?.click()
-  await nextTick()
-  const panel = host.querySelector('[aria-label="局部重练"]')
-  expect(panel?.querySelector('textarea')?.value).toBe('第 1 轮用户原文')
-  panel?.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }))
-  await nextTick()
-  expect(panel?.textContent).toContain('请先修改原句')
-  expect(fetcher.mock.calls.some(([input, init]) => String(input).endsWith('/repractice') && init?.method === 'POST')).toBe(false)
+it('重开保留目录辩题、辩手、持方和难度', async () => {
+  const original = detail()
+  Object.assign(original.debate, { neon_topic_id: '20', neon_opponent_id: '21', difficulty: 'varsity', practice: true })
+  const replacement = { ...original.debate, id: '124', status: 'active', completed_rounds: 0 }
+  fetcher.mockImplementation(async input => {
+    const url = String(input)
+    if (url.endsWith('/auth/login')) return json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
+    if (url.endsWith('/debates/123')) return json(original)
+    if (url.endsWith('/debates')) return json(replacement, 201)
+    return json({ items: [] })
+  })
+  const auth = createAuthState()
+  await auth.login({ username: 'alice', password: 'example-password' })
+  const restarted = vi.fn()
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth, route: '#debate=123', onRestarted: restarted }))
+  app.mount(host)
+  await vi.waitFor(() => expect(host.querySelector('.finish-banner')).not.toBeNull())
+  const restart = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('重开本局'))
+  expect(restart).toBeDefined()
+  restart!.click()
+  await vi.waitFor(() => expect(restarted).toHaveBeenCalledWith(replacement))
+  const request = fetcher.mock.calls.find(([url]) => url === '/api/v1/debates')!
+  expect(JSON.parse(String(request[1]?.body))).toEqual({
+    neon_topic_id: '20', neon_opponent_id: '21', user_stance: 'pro', ai_style: 'logical', difficulty: 'varsity', practice: true,
+  })
 })

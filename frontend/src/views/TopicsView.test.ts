@@ -27,11 +27,11 @@ function deferred() {
   const promise = new Promise<Response>(done => { resolve = done })
   return { promise, resolve }
 }
-async function mount(handler: typeof fetch, disabled = false) {
+async function mount(handler: typeof fetch, disabled = false, mockCatalog = false) {
   const auth = createAuthState()
   fetchMock.mockResolvedValueOnce(json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf-test' }))
   await auth.login({ username: 'alice', password: 'example-password' })
-  fetchMock.mockReset().mockImplementation((url, init) => String(url).includes('/neon-catalog/')
+  fetchMock.mockReset().mockImplementation((url, init) => !mockCatalog && String(url).includes('/neon-catalog/')
     ? Promise.resolve(failure(404, 'not_found')) : handler(url, init))
   const controls = reactive({ disabled })
   const created = vi.fn(), openDebate = vi.fn(), openHistory = vi.fn(), back = vi.fn()
@@ -101,16 +101,61 @@ describe('T08 辩题列表与立场选择', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   })
 
-  it('以公共辩题创建完整训练赛，经共享 client 携带 CSRF', async () => {
-    const result = { ...debate('con'), mode: 'training_v2', training: { stage: 'opening', free_debate_max_rounds: 10 } }
-    const { host, created } = await mount(async (_url, init) => init?.method === 'POST' ? json(result, 201) : json({ items: topics }))
-    await loaded(host); await choose(host, 'training_v2'); await choose(host, '2'); await choose(host, 'con')
-    submit(host)
-    await vi.waitFor(() => expect(created).toHaveBeenCalledWith(result))
-    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
-    expect(post[0]).toBe('/api/v1/training-debates')
-    expect(JSON.parse(String(post[1]?.body))).toEqual({ topic_id: '2', user_stance: 'con', ai_style: 'logical' })
-    expect(new Headers(post[1]?.headers).get('X-CSRF-Token')).toBe('csrf-test')
+  it('大厅只提供四轮会话入口', async () => {
+    const { host } = await mount(async () => json({ items: topics }))
+    await loaded(host)
+    expect(host.querySelector('input[value="training_v2"]')).toBeNull()
+    expect(host.textContent).not.toContain('完整训练赛')
+  })
+
+  it('公开自定义辩题后立即以目录 ID 开辩', async () => {
+    const item = { id: '8', title: '新辩题', background: '', category: 'technology', heat: 0, public: false, owned: true, official: false }
+    const { host, created } = await mount(async (url, init) => {
+      if (url === '/api/v1/neon-catalog/topics' && init?.method === 'POST') return json(item, 201)
+      if (url === '/api/v1/neon-catalog/topics/8/visibility') return json({ public: true })
+      if (url === '/api/v1/debates') return json(debate(), 201)
+      return json({ items: url === '/api/v1/topics' ? topics : [] })
+    }, false, true)
+    await vi.waitFor(() => expect(button(host, '自定义新辩题').disabled).toBe(false))
+    button(host, '自定义新辩题').click()
+    await vi.waitFor(() => expect(document.body.querySelector('.arco-modal')).not.toBeNull())
+    const modal = document.body.querySelector<HTMLElement>('.arco-modal')!
+    const title = modal.querySelector<HTMLInputElement>('input[required]')!
+    title.value = item.title
+    title.dispatchEvent(new Event('input'))
+    modal.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    await nextTick()
+    submit(modal)
+    await vi.waitFor(() => expect(created).toHaveBeenCalledOnce())
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts.map(([url]) => url)).toEqual(['/api/v1/neon-catalog/topics', '/api/v1/neon-catalog/topics/8/visibility', '/api/v1/debates'])
+    expect(JSON.parse(String(posts[2]?.[1]?.body))).toMatchObject({ neon_topic_id: '8', user_stance: 'pro' })
+  })
+
+  it('默认私密创建 AI 辩手并立即选用', async () => {
+    const item = { id: '9', name: '自定义辩手', tag: '追问', persona: '核对前提', difficulty: 'beginner', heat: 0, public: false, owned: true, official: false }
+    const { host } = await mount(async (url, init) => {
+      if (url === '/api/v1/neon-catalog/opponents' && init?.method === 'POST') return json(item, 201)
+      return json({ items: url === '/api/v1/neon-catalog/opponents' ? [item] : [] })
+    }, false, true)
+    await vi.waitFor(() => expect(button(host, '自定义 AI 辩手').disabled).toBe(false))
+    button(host, '自定义 AI 辩手').click()
+    const form = await vi.waitFor(() => {
+      const form = document.body.querySelector<HTMLFormElement>('.arco-modal form')
+      expect(form).not.toBeNull()
+      return form!
+    })
+    const [name, tag, persona] = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[required], textarea')]
+    for (const [field, value] of [[name!, item.name], [tag!, item.tag], [persona!, item.persona]] as const) {
+      field.value = value
+      field.dispatchEvent(new Event('input'))
+    }
+    expect(form.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false)
+    await nextTick()
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>('select[name="ai_style"]')?.value).toBe('custom-9'))
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts.map(([url]) => url)).toEqual(['/api/v1/neon-catalog/opponents'])
   })
 
   it('同步防重复创建，并在等待期间禁用选题、立场和导航', async () => {

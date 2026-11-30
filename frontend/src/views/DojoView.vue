@@ -47,7 +47,17 @@ const saved = ref<Record<string, DojoFeedback>>({})
 const questionIndex = ref(0)
 const historyQuestion = ref<DojoQuestion>()
 const historyFeedback = ref<DojoFeedback>()
-const technique = ref<Awaited<ReturnType<typeof api.techniques>>>()
+type TechniqueCard = {
+  id: string
+  title: string
+  guide: string
+  quote: string
+  reason: string
+  source: 'ai' | 'history'
+  createdAt: number
+}
+const techniqueStorageKey = 'siyige.dojo.techniques.v1'
+const techniqueHistory = ref<TechniqueCard[]>([])
 const quizNotice = ref('')
 const techniqueNotice = ref('')
 const loading = ref(false)
@@ -57,6 +67,7 @@ const loadingHistory = ref(false)
 const loadingTechnique = ref(false)
 const questionSeconds = 30
 const timeLeft = ref(questionSeconds)
+const timerRunning = ref(false)
 const sparklesId = useId()
 let timerId: ReturnType<typeof setInterval>
 let active = true
@@ -64,6 +75,10 @@ let active = true
 const currentQuestion = computed(() => historyQuestion.value ?? questions.value[questionIndex.value])
 const feedback = computed(() => historyQuestion.value ? historyFeedback.value : saved.value[currentQuestion.value?.id ?? ''])
 const isCorrect = computed(() => feedback.value?.choice === feedback.value?.correct)
+const timerLabel = computed(() => {
+  if (timerRunning.value) return '暂停'
+  return timeLeft.value < questionSeconds ? '继续计时' : '开始计时'
+})
 const correctCount = computed(() => Object.values(saved.value).filter(item => item.choice === item.correct).length)
 const allAnswered = computed(() => questions.value.length > 0 && Object.keys(saved.value).length >= questions.value.length)
 const streak = computed(() => {
@@ -87,6 +102,7 @@ async function load() {
     const next = data.questions.findIndex(question => !saved.value[question.id])
     questionIndex.value = next < 0 ? Math.max(0, data.questions.length - 1) : next
     timeLeft.value = questionSeconds
+    timerRunning.value = false
   } catch {
     loadError.value = true
   } finally {
@@ -97,6 +113,7 @@ async function load() {
 async function selectOption(choice: number) {
   const question = currentQuestion.value
   if (!question || feedback.value || answering.value || loadingHistory.value) return
+  timerRunning.value = false
   answering.value = true
   quizNotice.value = ''
   try {
@@ -122,6 +139,7 @@ function nextQuestion() {
   }
   quizNotice.value = ''
   timeLeft.value = questionSeconds
+  timerRunning.value = false
 }
 
 function restartRound() {
@@ -130,6 +148,7 @@ function restartRound() {
   historyFeedback.value = undefined
   questionIndex.value = 0
   timeLeft.value = questionSeconds
+  timerRunning.value = false
   quizNotice.value = '已重新开始一轮练习；历史得分与已答记录仍保留在服务端。'
 }
 
@@ -142,6 +161,7 @@ async function loadHistoryQuestion() {
       historyQuestion.value = result.question
       historyFeedback.value = result.feedback
       timeLeft.value = questionSeconds
+      timerRunning.value = false
     }
     quizNotice.value = result.notice ?? (result.question ? '' : '暂无可用历史题目，请继续练习内置题。')
   } catch {
@@ -151,13 +171,73 @@ async function loadHistoryQuestion() {
   }
 }
 
+function toggleTimer() {
+  if (timerRunning.value) {
+    timerRunning.value = false
+    return
+  }
+  if (!currentQuestion.value || feedback.value) return
+  if (timeLeft.value <= 0) timeLeft.value = questionSeconds
+  timerRunning.value = true
+}
+
+function readTechniqueHistory() {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(techniqueStorageKey) ?? '[]')
+    if (!Array.isArray(parsed)) return
+    techniqueHistory.value = parsed.filter((item): item is TechniqueCard => {
+      if (!item || typeof item !== 'object') return false
+      const value = item as Record<string, unknown>
+      return typeof value.id === 'string' && typeof value.title === 'string' && typeof value.guide === 'string'
+        && typeof value.quote === 'string' && typeof value.reason === 'string'
+        && (value.source === 'ai' || value.source === 'history') && typeof value.createdAt === 'number'
+    }).slice(0, 20)
+  } catch {
+    techniqueHistory.value = []
+  }
+}
+
+function persistTechniqueHistory() {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(techniqueStorageKey, JSON.stringify(techniqueHistory.value.slice(0, 20)))
+  } catch {
+    // 本地存储不可用时仍保留当前会话内的历史总结。
+  }
+}
+
+function techniqueSourceLabel(source: TechniqueCard['source']) {
+  return source === 'ai' ? 'AI 提炼' : '历史分析'
+}
+
+function removeTechnique(id: string) {
+  techniqueHistory.value = techniqueHistory.value.filter(item => item.id !== id)
+  persistTechniqueHistory()
+  techniqueNotice.value = '已删除这条薄弱技法总结。'
+}
+
 async function loadTechnique() {
   loadingTechnique.value = true
   techniqueNotice.value = ''
   try {
     const result = await api.techniques()
-    technique.value = result.title ? result : undefined
-    techniqueNotice.value = result.notice ?? ''
+    if (result.title && result.guide && result.quote && result.reason) {
+      const item: TechniqueCard = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        title: result.title,
+        guide: result.guide,
+        quote: result.quote,
+        reason: result.reason,
+        source: result.source === 'ai' ? 'ai' : 'history',
+        createdAt: Date.now(),
+      }
+      techniqueHistory.value = [item, ...techniqueHistory.value].slice(0, 20)
+      persistTechniqueHistory()
+      techniqueNotice.value = result.notice ?? '已把这次总结追加到列表顶部，可展开历史条目对照。'
+    } else {
+      techniqueNotice.value = result.notice ?? '暂时没有可总结的本人历史例句，可以先查看基础技法。'
+    }
   } catch {
     techniqueNotice.value = '薄弱技法读取失败，请重试。'
   } finally {
@@ -166,9 +246,12 @@ async function loadTechnique() {
 }
 
 onMounted(() => {
+  readTechniqueHistory()
   void load()
   timerId = setInterval(() => {
-    if (currentQuestion.value && !feedback.value && timeLeft.value > 0) timeLeft.value--
+    if (!timerRunning.value || !currentQuestion.value || feedback.value || timeLeft.value <= 0) return
+    timeLeft.value--
+    if (timeLeft.value === 0) timerRunning.value = false
   }, 1000)
 })
 onUnmounted(() => {
@@ -220,6 +303,9 @@ onUnmounted(() => {
                 </svg>
                 <span aria-hidden="true">{{ timeLeft }}</span>
               </span>
+              <button class="timer-toggle" type="button" :disabled="!currentQuestion || !!feedback" @click="toggleTimer">
+                {{ timerLabel }}
+              </button>
             </div>
           </div>
         </div>
@@ -287,12 +373,38 @@ onUnmounted(() => {
         </div>
 
         <p v-if="techniqueNotice" role="status">{{ techniqueNotice }}</p>
-        <article v-if="technique" class="quote" aria-label="我的薄弱技法" role="status">
-          <strong>我的薄弱技法 · {{ technique.title }}</strong>
-          <p>{{ technique.guide }}</p>
-          <blockquote>{{ technique.quote }}</blockquote>
-          <p>{{ technique.reason }}</p>
-        </article>
+        <div v-if="techniqueHistory.length" class="weakness-list" aria-label="我的薄弱技法历史总结">
+          <details v-for="(item, index) in techniqueHistory" :key="item.id" class="weakness-card" :open="index === 0">
+            <summary>
+              <span class="weakness-heading">
+                <span class="weakness-source" :class="item.source">{{ techniqueSourceLabel(item.source) }}</span>
+                <strong>{{ item.title }}</strong>
+              </span>
+              <ArenaIcon name="chevron-down" :size="16" class="details-chevron" />
+            </summary>
+            <div class="weakness-body">
+              <section class="weakness-section quote-section">
+                <h4>我的历史原话</h4>
+                <blockquote>{{ item.quote }}</blockquote>
+              </section>
+              <div class="weakness-grid">
+                <section class="weakness-section">
+                  <h4>问题诊断</h4>
+                  <p>{{ item.reason }}</p>
+                </section>
+                <section class="weakness-section improvement">
+                  <h4>实战改进技法</h4>
+                  <p>{{ item.guide }}</p>
+                </section>
+              </div>
+              <div class="weakness-footer">
+                <span>{{ new Date(item.createdAt).toLocaleString() }}</span>
+                <button class="weakness-delete" type="button" @click="removeTechnique(item.id)">删除这条总结</button>
+              </div>
+            </div>
+          </details>
+        </div>
+        <p v-else class="weakness-empty">点击「AI 总结我的薄弱技法」，新结果会保留在这里，可展开对照或单条删除。</p>
         <div id="playbookList" class="technique-list">
           <details v-for="(technique, index) in techniques" :key="technique.name" class="technique" :open="index === 0">
             <summary>
@@ -323,7 +435,7 @@ onUnmounted(() => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-h1, h2, p, blockquote { margin: 0; }
+h1, h2, h4, p, blockquote { margin: 0; }
 .page-head h1 { color: var(--df-ink); font: 700 24px/32px var(--df-font-serif); }
 .page-head p {
   margin-top: 4px;
@@ -398,6 +510,18 @@ h1, h2, p, blockquote { margin: 0; }
 .timer-track { stroke: var(--df-red-200); }
 .timer-arc { stroke: currentColor; }
 .timer.urgent { background: var(--df-pro-light); border-radius: 50%; }
+.timer-toggle {
+  padding: 4px 10px;
+  border: 1px solid var(--df-stone-200);
+  border-radius: 8px;
+  color: var(--df-ink);
+  background: var(--df-surface);
+  font: 600 12px/16px var(--df-font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.timer-toggle:enabled:hover { border-color: var(--df-pro); color: var(--df-pro); }
+.timer-toggle:disabled { cursor: not-allowed; opacity: .5; }
 .quote {
   padding: 16px;
   border: 1px solid var(--df-stone-200);
@@ -482,6 +606,85 @@ h1, h2, p, blockquote { margin: 0; }
   color: var(--df-con);
   background: var(--df-con-light);
   border-color: var(--df-blue-200);
+}
+.weakness-list { display: grid; gap: 10px; }
+.weakness-card {
+  overflow: hidden;
+  border: 1px solid var(--df-stone-200);
+  border-radius: 12px;
+  background: var(--df-surface);
+}
+.weakness-card summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.weakness-card summary::-webkit-details-marker { display: none; }
+.weakness-card[open] summary { border-bottom: 1px solid var(--df-stone-100); }
+.weakness-card[open] .details-chevron { transform: rotate(180deg); }
+.weakness-heading { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--df-ink); font-size: 13px; line-height: 1.5; }
+.weakness-heading strong { overflow-wrap: anywhere; }
+.weakness-source {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+.weakness-source.ai { color: var(--df-pro); background: var(--df-pro-light); }
+.weakness-source.history { color: var(--df-amber-800); background: var(--df-gold-light); }
+.weakness-body { display: grid; gap: 12px; padding: 14px; }
+.weakness-section { display: grid; gap: 6px; min-width: 0; }
+.weakness-section h4 { color: var(--df-stone-500); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+.weakness-section p { color: var(--df-stone-700); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.quote-section blockquote {
+  padding: 10px 12px;
+  border-left: 4px solid var(--df-pro);
+  border-radius: 0 8px 8px 0;
+  color: var(--df-ink);
+  background: var(--df-paper);
+  font: 400 14px/1.7 var(--df-font-serif);
+  overflow-wrap: anywhere;
+}
+.weakness-grid { display: grid; gap: 10px; }
+.weakness-grid > .weakness-section {
+  padding: 10px 12px;
+  border: 1px solid var(--df-stone-100);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--df-paper) 60%, transparent);
+}
+.improvement h4 { color: var(--df-jade); }
+.weakness-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--df-stone-400);
+  font-size: 10px;
+}
+.weakness-delete {
+  padding: 2px 0;
+  border: 0;
+  color: var(--df-pro);
+  background: transparent;
+  font: 600 11px/1.5 var(--df-font-body);
+  cursor: pointer;
+}
+.weakness-delete:hover { text-decoration: underline; }
+.weakness-empty {
+  padding: 14px;
+  border: 1px dashed var(--df-stone-200);
+  border-radius: 12px;
+  color: var(--df-stone-500);
+  background: color-mix(in srgb, var(--df-paper) 55%, transparent);
+  font-size: 12px;
+  line-height: 1.7;
 }
 .technique-list { gap: 10px; }
 .technique {

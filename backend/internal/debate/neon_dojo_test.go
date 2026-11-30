@@ -33,7 +33,7 @@ func TestNeonDojoRejectsInvalidPersonalization(t *testing.T) {
 	for _, raw := range []string{
 		`{"title":" ", "guide":"填入证据"}`,
 		`{"title":"论据", "guide":"填入证据", "quote":"编造的原话"}`,
-		`{"title":"论据", "guide":"填入证据"} {}`,
+		`题目无法解析`,
 	} {
 		if _, ok := parseDojoModelOutput(raw); ok {
 			t.Fatalf("接受无效个性化内容: %s", raw)
@@ -41,5 +41,8 @@ func TestNeonDojoRejectsInvalidPersonalization(t *testing.T) {
 	}
 	if _, ok := parseDojoModelOutput(`{"title":"论据", "guide":"填入证据"}`); !ok {
 		t.Fatal("有效个性化内容未通过")
+	}
+	if _, ok := parseDojoModelOutput("```json\n{\"title\":\"论据\", \"guide\":\"填入证据\"}\n```\n以上是本题提示。"); !ok {
+		t.Fatal("带代码围栏的个性化内容未通过")
 	}
 }

@@ -12,12 +12,12 @@ import (
 func (s *Service) EnablePersonalModelRepractice(repo *Repository, model *PersonalModel) {
 	s.EnableTrainingRepractice(repo, nil)
 	s.trainingRepractice.generateOwned = func(ctx context.Context, detail Detail, input RepracticeInput) (RepracticeFeedback, error) {
-		if detail.Debate.Practice || hasFakeArenaReply(detail.Turns) {
+		owner := detail.Debate.UserID
+		if hasFakeArenaReply(detail.Turns) || practiceForcesFake(ctx, model, owner, detail.Debate.Practice) {
 			return RepracticeFeedback{
 				Change: "已保存这次改写。", Reason: "可对照原文检查结论与理由是否衔接。", NewProblem: "再检查是否说明了主张的适用范围。",
 			}, ctx.Err()
 		}
-		owner := detail.Debate.UserID
 		adapter, row, err := model.adapter(ctx, owner)
 		if err != nil {
 			return RepracticeFeedback{}, err
@@ -52,7 +52,11 @@ func (s *Service) EnablePersonalModelRepractice(repo *Repository, model *Persona
 
 func parsePersonalRepractice(output string) (RepracticeFeedback, error) {
 	var result RepracticeFeedback
-	decoder := json.NewDecoder(strings.NewReader(output))
+	object, ok := extractJSONObject(output)
+	if !ok {
+		return RepracticeFeedback{}, errors.New("重评反馈格式无效")
+	}
+	decoder := json.NewDecoder(strings.NewReader(object))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&result); err != nil || decoder.Decode(new(any)) != io.EOF {
 		return RepracticeFeedback{}, errors.New("重评反馈格式无效")

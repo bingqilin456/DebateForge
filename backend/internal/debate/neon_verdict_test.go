@@ -45,10 +45,28 @@ func TestNeonJudgeRejectsInvalidScore(t *testing.T) {
 	if _, err := parseNeonJudgeOutput(ok); err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range []string{ok + "{}", `{"user":[1,2,3,4,101],"assistant":[6,7,8,9,10],"reason":"依据"}`,
+	if _, err := parseNeonJudgeOutput("```json\n" + ok + "\n```"); err != nil {
+		t.Fatalf("fenced judge output rejected: %v", err)
+	}
+	for _, raw := range []string{`{"user":[1,2,3,4,101],"assistant":[6,7,8,9,10],"reason":"依据"}`,
 		`{"user":[1,2,3,4,null],"assistant":[6,7,8,9,10],"reason":"依据"}`} {
 		if _, err := parseNeonJudgeOutput(raw); err == nil {
 			t.Fatalf("invalid score accepted: %s", raw)
 		}
+	}
+}
+
+func TestExtractJSONObjectStripsFencesAndKeepsNestedBraces(t *testing.T) {
+	raw := "以下是结果：\n```json\n{\"reason\":\"含 {大括号} 与 \\\"引号\\\" 的文本\",\"ok\":true}\n```\n请查收。"
+	object, ok := extractJSONObject(raw)
+	if !ok || object != `{"reason":"含 {大括号} 与 \"引号\" 的文本","ok":true}` {
+		t.Fatalf("unexpected extraction: %q, %v", object, ok)
+	}
+	if _, ok := extractJSONObject("没有对象"); ok {
+		t.Fatal("text without object accepted")
+	}
+	prose := "说明里写了 {不是 JSON}，真正结果如下：```json\n{\"ok\":true}\n```"
+	if object, ok := extractJSONObject(prose); !ok || object != `{"ok":true}` {
+		t.Fatalf("prose braces confused extraction: %q, %v", object, ok)
 	}
 }

@@ -334,7 +334,7 @@ func (s *Service) generateAnnotation(ctx context.Context, uid uint64, claim Anno
 		})
 	}
 	result, genErr := s.generateAnnotations(ctx, ai.AnnotationRequest{
-		ForceFake:      d.Practice,
+		ForceFake:      practiceForcesFake(ctx, s.generator, uid, d.Practice),
 		UserID:         uid,
 		Mode:           ai.Mode(d.Mode),
 		AIStyle:        ai.AIStyle(d.AIStyle),

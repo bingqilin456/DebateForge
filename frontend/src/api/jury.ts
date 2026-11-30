@@ -55,6 +55,10 @@ export function createJuryApi(client: ApiClient, debateId: string) {
     addModel: (body: PersonalModelInput) => client.request(`${catalog}/models`, {
       method: 'POST', body, expectedStatus: 201, validate: isModel,
     }),
+    testModel: (id: string) => client.request(`${catalog}/models/${encodeURIComponent(id)}/test`, {
+      method: 'POST', body: {}, expectedStatus: 200,
+      validate: (value): value is { ok: true } => isRecord(value) && value.ok === true,
+    }),
     removeModel: (id: string) => client.request(`${catalog}/models/${encodeURIComponent(id)}/remove`, {
       method: 'POST', body: {}, expectedStatus: 200,
       validate: (value): value is { ok: true } => isRecord(value) && value.ok === true,

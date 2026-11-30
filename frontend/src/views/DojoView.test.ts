@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick } from 'vue'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import DojoView from './DojoView.vue'
 import type { ApiClient } from '../api/client'
 
@@ -23,12 +23,24 @@ function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无
   return { host, request, ratingChanged }
 }
 
+beforeEach(() => { localStorage.clear() })
 afterEach(() => { cleanup?.(); vi.useRealTimers() })
 
 it('参考计时归零后仍可提交，并按服务端奖励刷新积分', async () => {
   vi.useFakeTimers()
   const { host, request, ratingChanged } = mountDojo()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.querySelector('[role="timer"]')?.getAttribute('aria-label')).toBe('剩余 30 秒')
   await vi.advanceTimersByTimeAsync(30000)
+  expect(host.querySelector('[role="timer"]')?.getAttribute('aria-label')).toBe('剩余 30 秒')
+  buttonByText(host, '开始计时').click()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(host.querySelector('[role="timer"]')?.getAttribute('aria-label')).toBe('剩余 25 秒')
+  buttonByText(host, '暂停').click()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(host.querySelector('[role="timer"]')?.getAttribute('aria-label')).toBe('剩余 25 秒')
+  buttonByText(host, '继续计时').click()
+  await vi.advanceTimersByTimeAsync(25000)
   expect(host.querySelector('[role="timer"]')?.getAttribute('aria-label')).toBe('剩余 0 秒')
   host.querySelector<HTMLButtonElement>('.option')!.click()
   await vi.advanceTimersByTimeAsync(0)
@@ -46,8 +58,25 @@ it('恢复已答进度和连胜，历史为空时保留题目并展示个性技�
   await vi.waitFor(() => expect(host.textContent).toContain('本人原句'))
   await nextTick()
   expect(host.textContent).toContain('暂无历史对局')
+  expect(host.textContent).toContain('我的历史原话')
+  expect(host.textContent).toContain('问题诊断')
+  expect(host.textContent).toContain('实战改进技法')
   expect(host.querySelector<HTMLButtonElement>('.option')?.disabled).toBe(false)
   expect(ratingChanged).not.toHaveBeenCalled()
+})
+
+it('薄弱技法追加到历史列表顶部，并支持单条删除', async () => {
+  const { host } = mountDojo()
+  await vi.waitFor(() => expect(host.textContent).toContain('one'))
+  const playbook = host.querySelector<HTMLButtonElement>('.playbook-button')!
+  playbook.click()
+  await vi.waitFor(() => expect(host.querySelectorAll('.weakness-card').length).toBe(1))
+  playbook.click()
+  await vi.waitFor(() => expect(host.querySelectorAll('.weakness-card').length).toBe(2))
+  expect(host.querySelector('.weakness-card')?.textContent).toContain('检验依据')
+  host.querySelector<HTMLButtonElement>('.weakness-delete')!.click()
+  await nextTick()
+  expect(host.querySelectorAll('.weakness-card').length).toBe(1)
 })
 
 it('已回答的历史题恢复解析，返回后继续原有内置题进度', async () => {

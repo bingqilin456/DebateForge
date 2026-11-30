@@ -174,7 +174,7 @@ func (s *Service) collectDojoEvidence(ctx context.Context, uid uint64) ([]dojoEv
 		if match.Status != "completed" {
 			continue
 		}
-		batches, err := s.GetAnnotations(ctx, uid, match.ID)
+		batches, err := s.store.ListAnnotations(ctx, uid, match.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -199,8 +199,12 @@ func (s *Service) collectDojoEvidence(ctx context.Context, uid uint64) ([]dojoEv
 				}
 			}
 		}
-		for _, batch := range batches.Items {
-			for _, item := range batch.Items {
+		for _, batch := range batches {
+			// 历史道场只依据真实模型批注；测试或演示产生的 fake 批注不得污染出题与薄弱技法。
+			if batch.Annotation != nil && batch.Annotation.ModelName != nil && *batch.Annotation.ModelName == "fake" {
+				continue
+			}
+			for _, item := range projectAnnotation(batch).Items {
 				quote := item.Anchor.Quote
 				if isBlankText(quote) || seen[quote] || !strings.Contains(own[item.Anchor.MessageID], quote) {
 					continue
@@ -247,8 +251,12 @@ type dojoModelOutput struct {
 }
 
 func parseDojoModelOutput(raw string) (dojoModelOutput, bool) {
+	object, ok := extractJSONObject(raw)
+	if !ok {
+		return dojoModelOutput{}, false
+	}
 	var result dojoModelOutput
-	d := json.NewDecoder(strings.NewReader(raw))
+	d := json.NewDecoder(strings.NewReader(object))
 	d.DisallowUnknownFields()
 	if d.Decode(&result) != nil || d.Decode(new(any)) != io.EOF {
 		return dojoModelOutput{}, false

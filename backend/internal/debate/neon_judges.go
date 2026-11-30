@@ -91,6 +91,7 @@ func (h *Handler) registerNeonJudgeRoutes(group *gin.RouterGroup, a *auth.Handle
 	catalog.POST("", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.createNeonJudge)
 	catalog.POST("/:id/visibility", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.setNeonJudgeVisibility)
 	catalog.POST("/models", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.addNeonJudgeModel)
+	catalog.POST("/models/:id/test", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.testNeonJudgeModel)
 	catalog.POST("/models/:id/remove", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.removeNeonJudgeModel)
 }
 
@@ -341,6 +342,41 @@ func (h *Handler) removeNeonJudgeModel(c *gin.Context) {
 	}
 	if result.RowsAffected == 0 {
 		serviceError(c, ErrNotFound)
+		return
+	}
+	writeData(c, 200, gin.H{"ok": true})
+}
+
+// testNeonJudgeModel 只验证附加裁判模型的认证与连通性，不发起文本生成，也不回传供应商原文。
+func (h *Handler) testNeonJudgeModel(c *gin.Context) {
+	p := h.personalModel()
+	if p == nil {
+		serviceError(c, ErrNotFound)
+		return
+	}
+	id, err := ParseID(c.Param("id"))
+	if err != nil {
+		serviceError(c, ErrNotFound)
+		return
+	}
+	current, _ := auth.CurrentUserFrom(c)
+	uid := current.User.ID
+	var row neonJudgeModelRow
+	if err = p.db.WithContext(c.Request.Context()).Where("id = ? AND user_id = ? AND expires_at > ?", id, uid, time.Now().UTC()).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			serviceError(c, ErrNotFound)
+			return
+		}
+		serviceError(c, dependency(err, false))
+		return
+	}
+	key, err := openPersonalKey(p.vault, uid, row.Ciphertext)
+	if err != nil {
+		serviceError(c, dependency(err, false))
+		return
+	}
+	if err = p.testProvider(c.Request.Context(), row.BaseURL, key); err != nil {
+		serviceError(c, err)
 		return
 	}
 	writeData(c, 200, gin.H{"ok": true})

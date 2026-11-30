@@ -17,10 +17,14 @@ func TestPersonalModelRepracticeResponse(t *testing.T) {
 	if err != nil || got.Change != "更明确" || got.BeforeScore == nil || got.AfterScore == nil || *got.BeforeScore != 60 || *got.AfterScore != 72 {
 		t.Fatal("valid feedback rejected")
 	}
-	for _, raw := range []string{valid + "{}", `{"change":"更明确","reason":"补充了证据"}`,
+	if _, err := parsePersonalRepractice("```json\n" + valid + "\n```\n以上是本次重评结果。"); err != nil {
+		t.Fatalf("fenced feedback rejected: %v", err)
+	}
+	for _, raw := range []string{`{"change":"更明确","reason":"补充了证据"}`,
 		`{"change":"更明确","reason":"有证据","new_problem":"注意范围"}`,
 		`{"change":"更明确","reason":"有证据","new_problem":"注意范围","before_score":60}`,
-		`{"change":"更明确","reason":"有证据","new_problem":"注意范围","score":99}`} {
+		`{"change":"更明确","reason":"有证据","new_problem":"注意范围","score":99}`,
+		`没有 JSON 对象`} {
 		if _, err := parsePersonalRepractice(raw); err == nil {
 			t.Fatal("invalid feedback accepted")
 		}

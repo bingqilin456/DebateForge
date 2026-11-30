@@ -425,7 +425,7 @@ func (s *Service) runSummaryGeneration(ctx context.Context, uid uint64, d Detail
 		})
 	}
 	result, genErr := s.generateSummary(ctx, ai.SummaryRequest{
-		ForceFake:  d.Debate.Practice || hasFakeArenaReply(d.Turns),
+		ForceFake:  hasFakeArenaReply(d.Turns) || practiceForcesFake(ctx, s.generator, uid, d.Debate.Practice),
 		UserID:     uid,
 		Mode:       mode,
 		Topic:      ai.Topic{Title: d.Debate.TopicTitleSnapshot, Description: d.Debate.TopicDescriptionSnapshot},
@@ -517,7 +517,7 @@ func (s *Service) runTurnGeneration(ctx context.Context, uid uint64, d Detail, s
 	result, genErr := s.generateTurn(ctx, ai.Request{
 		OpponentPersona: opponentPersona,
 		RequireReal:     hasRealArenaReply(d.Turns[:len(d.Turns)-1]),
-		ForceFake:       d.Debate.Practice || hasFakeArenaReply(d.Turns[:len(d.Turns)-1]),
+		ForceFake:       hasFakeArenaReply(d.Turns[:len(d.Turns)-1]) || practiceForcesFake(ctx, s.generator, uid, d.Debate.Practice),
 		UserID:          uid,
 		Mode:            ai.Mode(d.Debate.Mode),
 		AIStyle:         ai.AIStyle(d.Debate.AIStyle),

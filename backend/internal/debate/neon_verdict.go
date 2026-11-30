@@ -192,12 +192,16 @@ type neonJudgeOutput struct {
 }
 
 func parseNeonJudgeOutput(text string) (neonJudgeOutput, error) {
+	object, ok := extractJSONObject(text)
+	if !ok {
+		return neonJudgeOutput{}, ErrInvalidRequest
+	}
 	var raw struct {
 		User      []*float64 `json:"user"`
 		Assistant []*float64 `json:"assistant"`
 		Reason    string     `json:"reason"`
 	}
-	dec := json.NewDecoder(strings.NewReader(text))
+	dec := json.NewDecoder(strings.NewReader(object))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&raw) != nil || dec.Decode(new(any)) != io.EOF ||
 		len(raw.User) != 5 || len(raw.Assistant) != 5 || isBlankText(raw.Reason) || utf8.RuneCountInString(raw.Reason) > 300 {
@@ -321,7 +325,7 @@ func (h *Handler) postNeonVerdict(c *gin.Context) {
 				serviceError(c, err)
 				return
 			}
-			if model.Source == "ai" && (detail.Debate.Practice || hasFakeArenaReply(detail.Turns)) {
+			if model.Source == "ai" && hasFakeArenaReply(detail.Turns) {
 				serviceError(c, ErrRoundConflict)
 				return
 			}

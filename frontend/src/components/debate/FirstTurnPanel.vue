@@ -16,10 +16,10 @@ import ArenaProgress from './ArenaProgress.vue'
 import AnnotatedText from './AnnotatedText.vue'
 import AnnotationPanel from './AnnotationPanel.vue'
 import { createAnnotationApi } from '../../api/annotations'
-import type { AnnotationItem, MessageRole, Debate } from '../../types/api'
+import type { AnnotationItem, MessageRole, Debate, PersonalModelStatus } from '../../types/api'
 import { ANNOTATION_STYLES, annotationEntryKey, projectAnnotations } from '../../debate/annotations'
 
-const props = defineProps<{ auth: AuthState; route: string }>()
+const props = defineProps<{ auth: AuthState; route: string; modelStatus?: PersonalModelStatus }>()
 const emit = defineEmits<{
   'new-practice': []
   'open-history': []
@@ -45,6 +45,9 @@ const draftNotice = ref('')
 const frameworkDialog = ref(false)
 const timing = ref<{ round: number; start: number; first: number; elapsed: number }>()
 const streamLog = ref<string[]>([])
+const optimistic = ref<{ round: number; content: string; createdAt: string } | null>(null)
+let loadedSessionId = ''
+let lastAnnotationCount = 0
 const outputRate = computed(() => {
   const sample = timing.value
   if (!sample?.first || sample.elapsed <= sample.first) return null
@@ -69,6 +72,16 @@ let timer: ReturnType<typeof setInterval> | undefined
 const completedRounds = computed(() => detail.value?.debate.completed_rounds ?? 0)
 const { arena, current: momentum, hint, pending: arenaPending, arenaLoading, error: arenaError, assist } =
   useArena(props.auth.client, id, completedRounds, nextRound)
+const engineLabel = computed(() => {
+  const status = props.modelStatus
+  if (status?.enabled && status.configured) {
+    const provider = { deepseek: 'DeepSeek', openai: 'OpenAI', doubao: '豆包', custom: '自定义模型' }[status.provider ?? 'custom']
+    const model = status.alias || status.model
+    return model ? `${provider} · ${model}` : provider
+  }
+  if (arena.value.rounds.some(round => round.source === 'ai' || round.graph_source === 'ai')) return '服务端 AI 引擎'
+  return '本地演示引擎'
+})
 const speech = useArenaVoice(text => {
   if (canAdjustDraft.value) setDraft(input.value ? `${input.value}\n${text}` : text)
 })
@@ -141,12 +154,18 @@ const currentStage = computed(() => stageItems.value[currentStageIndex.value])
 const stageCompleted = (index: number) => detail.value?.debate.status === 'completed' || index < currentStageIndex.value
 const stageCurrent = (index: number) => detail.value?.debate.status !== 'completed' && index === currentStageIndex.value
 let active = true
+let lastFeedScrollTop = 0
 
 watch(id, value => {
-  if (value && active) history.replaceState(null, '', `${location.pathname}${location.search}#debate=${value}`)
+  if (value && active) {
+    history.replaceState(null, '', `${location.pathname}${location.search}#debate=${value}`)
+    addLog(`打开会话 #${value}`)
+  }
 })
 watch(draft, value => {
-  if (value) input.value = value
+  // 发送中的 draft 是服务端请求快照，不应把刚清空的输入框重新填回；
+  // 只有查询恢复出的待重发草稿才回填，避免用户误以为点击发送没有生效。
+  if (value && !busy.value && !streaming.value) input.value = value
 })
 watch(nextRound, () => {
   // 成功进入下一轮时才清空输入；429/400 等明确拒绝时 nextRound 不变，原文必须保留。
@@ -161,10 +180,31 @@ watch(streamText, value => {
   const elapsed = performance.now() - timing.value.start
   if (!timing.value.first) {
     timing.value.first = elapsed
-    streamLog.value.push(`+${Math.round(elapsed)} ms 收到首段 SSE 回复`)
+    addLog(`AI 流式响应开始：${Math.round(elapsed)} ms 收到首段`)
   }
   timing.value.elapsed = elapsed
 }, { flush: 'sync' })
+
+watch(detail, value => {
+  if (!value || value.debate.id === loadedSessionId) return
+  loadedSessionId = value.debate.id
+  addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
+}, { immediate: true })
+
+watch(annotationItems, items => {
+  let total = 0
+  for (const list of items.values()) total += list.length
+  if (total > lastAnnotationCount) addLog(`教练扫描：累计命中 ${total} 条批注`)
+  lastAnnotationCount = total
+})
+
+function stamp() {
+  return new Date().toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+function addLog(text: string) {
+  streamLog.value.push(`[${stamp()}] ${text}`)
+}
 
 async function submit() {
   if (!sendable.value) return
@@ -172,11 +212,28 @@ async function submit() {
   playArenaSound()
   const round = nextRound.value
   if (round === null) return
+  const content = draft.value || input.value
+  if (!hasNonWhitespace(content)) return
+  optimistic.value = { round, content, createdAt: new Date().toISOString() }
+  input.value = ''
+  followFeed.value = true
   timing.value = { round, start: performance.now(), first: 0, elapsed: 0 }
-  streamLog.value = [`第 ${round} 轮提交发言`]
-  await panel.submit(draft.value || input.value)
-  const completed = detail.value?.turns.some(turn => turn.round_no === round && turn.status === 'completed')
-  streamLog.value.push(completed ? '服务端已保存本轮' : '本轮状态待确认，可查询会话')
+  addLog(`第 ${round} 轮提交发言（${[...content].length} 字）`)
+  addLog('教练扫描：开始生成本轮批注与攻防建议')
+  await nextTick()
+  await scrollFeedToBottom()
+  await panel.submit(content)
+  const turn = detail.value?.turns.find(item => item.round_no === round)
+  if (!turn) {
+    // 服务端明确拒绝或尚未落库：撤回乐观气泡并把原文还给输入框，绝不丢字。
+    optimistic.value = null
+    input.value = content
+    addLog('本轮未确认落库，已恢复发言草稿')
+  } else {
+    optimistic.value = null
+    const completed = turn.status === 'completed'
+    addLog(completed ? `第 ${round} 轮已保存，AI 流式响应结束` : `第 ${round} 轮状态待确认，可查询会话`)
+  }
 }
 
 function submitShortcut(event: KeyboardEvent) {
@@ -275,19 +332,31 @@ function localTime(value: string) {
   return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 function feedAtBottom(element: HTMLElement) {
-  return element.scrollHeight - element.scrollTop - element.clientHeight <= 64
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= 12
 }
 function handleFeedScroll(event: Event) {
-  followFeed.value = feedAtBottom(event.currentTarget as HTMLElement)
+  const element = event.currentTarget as HTMLElement
+  if (element.scrollTop < lastFeedScrollTop) followFeed.value = false
+  else if (feedAtBottom(element)) followFeed.value = true
+  lastFeedScrollTop = element.scrollTop
+}
+function handleFeedWheel(event: WheelEvent) {
+  if (event.deltaY < 0) followFeed.value = false
+}
+function handleFeedTouch() {
+  followFeed.value = false
 }
 async function scrollFeedToBottom() {
   await nextTick()
-  if (feedRef.value) feedRef.value.scrollTop = feedRef.value.scrollHeight
+  if (feedRef.value) {
+    feedRef.value.scrollTop = feedRef.value.scrollHeight
+    lastFeedScrollTop = feedRef.value.scrollTop
+  }
   followFeed.value = true
 }
 async function keepFeedPosition() {
   const element = feedRef.value
-  if (!element || (!followFeed.value && !feedAtBottom(element))) return
+  if (!element || !followFeed.value) return
   await scrollFeedToBottom()
 }
 watch([() => detail.value?.turns.length, streamText], () => { void keepFeedPosition() })
@@ -395,7 +464,14 @@ onUnmounted(() => {
           <p v-if="notice" v-show="!routineNotice" class="notice-inline" role="status" aria-live="polite">{{ notice }}</p>
 
           <div class="feed-wrap">
-            <div id="debateFeed" ref="feedRef" class="speech-feed" @scroll="handleFeedScroll">
+            <div
+              id="debateFeed"
+              ref="feedRef"
+              class="speech-feed"
+              @scroll="handleFeedScroll"
+              @wheel.passive="handleFeedWheel"
+              @touchmove.passive="handleFeedTouch"
+            >
               <div v-for="turn in detail?.turns" :key="turn.id" class="turn-block" :data-round-no="turn.round_no">
                 <article
                   v-for="message in turn.messages"
@@ -440,6 +516,20 @@ onUnmounted(() => {
                   </Button>
                 </div>
               </div>
+              <article
+                v-if="optimistic && !detail?.turns.some(turn => turn.round_no === optimistic?.round)"
+                class="optimistic-bubble"
+                :data-optimistic-round="optimistic.round"
+              >
+                <div class="message-heading">
+                  <div>
+                    <span class="message-label">{{ messageLabel('user', optimistic.round) }}</span>
+                    <span class="message-stage">第 {{ optimistic.round }} 轮 · 已上屏，等待服务端确认</span>
+                  </div>
+                  <time :datetime="optimistic.createdAt">{{ localTime(optimistic.createdAt) }}</time>
+                </div>
+                <p data-message-content>{{ optimistic.content }}</p>
+              </article>
               <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="AI 实时回复" :aria-busy="streaming">
                 <div class="stream-heading">
                   <span class="message-label">AI 对手</span>
@@ -561,7 +651,7 @@ onUnmounted(() => {
             <div class="finish-banner">
               <span><ArenaIcon name="trophy" :size="20" /></span>
               <div><strong>本场交锋已完成</strong><p>查看发言原文、逐句诊断与结构化总结。</p></div>
-              <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 <ArenaIcon name="arrow-right" :size="14" /></a>
+              <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 →</a>
             </div>
           </div>
         </main>
@@ -632,8 +722,9 @@ onUnmounted(() => {
             <template v-else>
               <article v-for="(round, index) in arena.rounds" :key="round.round_no" class="graph-round">
                 <header class="graph-head">
-                  <strong>焦点 {{ index + 1 }}</strong>
+                  <strong>{{ round.clash_title || `焦点 ${index + 1}` }}</strong>
                   <span>第 {{ round.round_no }} 轮争点</span>
+                  <span v-if="round.clash_status" class="clash-status">{{ round.clash_status }}</span>
                   <small>源：本轮双方发言</small>
                 </header>
                 <button type="button" class="clash-side pro" @click="locateArenaMessage(round.user_message_id)">
@@ -652,7 +743,7 @@ onUnmounted(() => {
             </template>
           </div>
           <div v-else-if="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel">
-            <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog">
+            <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog" :engine-label="engineLabel">
               {{ notice || (streaming ? 'AI 正在生成回复…' : `已完成 ${detail?.debate.completed_rounds ?? 0} / ${detail?.debate.total_rounds ?? 0} 轮`) }}
             </ArenaProgress>
             <p class="muted">{{ streamStatus }}</p>

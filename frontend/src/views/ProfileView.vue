@@ -39,6 +39,9 @@ const selectedDebateId = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(history.value.total / history.value.page_size)))
 const profile = ref<Awaited<ReturnType<typeof getProfile>>>()
 const profileError = ref(false)
+const displayElo = ref(0)
+const displayWinRate = ref(0)
+let metricFrame = 0
 const leaderboard = ref<Awaited<ReturnType<typeof getLeaderboard>>>()
 const leaderboardOpen = ref(true)
 const rankPage = ref(1)
@@ -55,6 +58,42 @@ const editError = ref('')
 const notice = ref('')
 let imageRequest = 0
 let accountVersion = 0
+
+function animateMetrics(elo: number, winRate: number) {
+  if (metricFrame) cancelAnimationFrame(metricFrame)
+  const reduced = typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (reduced || typeof window.requestAnimationFrame !== 'function') {
+    displayElo.value = elo
+    displayWinRate.value = winRate
+    return
+  }
+  const fromElo = displayElo.value
+  const fromWinRate = displayWinRate.value
+  const started = performance.now()
+  const step = (now: number) => {
+    const progress = Math.min(1, (now - started) / 700)
+    const eased = 1 - Math.pow(1 - progress, 3)
+    displayElo.value = Math.round(fromElo + (elo - fromElo) * eased)
+    displayWinRate.value = fromWinRate + (winRate - fromWinRate) * eased
+    if (progress < 1) metricFrame = requestAnimationFrame(step)
+    else {
+      displayElo.value = elo
+      displayWinRate.value = winRate
+      metricFrame = 0
+    }
+  }
+  metricFrame = requestAnimationFrame(step)
+}
+
+watch(profile, value => {
+  if (value) animateMetrics(value.elo, value.win_rate)
+  else {
+    if (metricFrame) cancelAnimationFrame(metricFrame)
+    metricFrame = 0
+    displayElo.value = 0
+    displayWinRate.value = 0
+  }
+}, { immediate: true })
 
 async function loadProfile() {
   const request = accountVersion
@@ -346,7 +385,11 @@ watch([() => currentAuth.value, () => currentAuth.value.state.status, () => curr
   void loadPage(1)
 }, { immediate: true, flush: 'sync' })
 watch(blocked, value => { if (!value && !loaded.value && !loading.value) void loadPage(1) })
-onUnmounted(() => { disposed = true; version++ })
+onUnmounted(() => {
+  disposed = true
+  version++
+  if (metricFrame) cancelAnimationFrame(metricFrame)
+})
 </script>
 
 <template>
@@ -391,8 +434,8 @@ onUnmounted(() => { disposed = true; version++ })
           </div>
 
           <dl class="metric-grid" aria-label="竞技指标">
-            <div class="metric metric-elo"><dt>当前 ELO</dt><dd>{{ profile.elo }}</dd></div>
-            <div class="metric metric-win"><dt>历史胜率</dt><dd>{{ profile.win_rate.toFixed(1) }}%</dd></div>
+            <div class="metric metric-elo"><dt>当前 ELO</dt><dd>{{ displayElo }}</dd></div>
+            <div class="metric metric-win"><dt>历史胜率</dt><dd>{{ displayWinRate.toFixed(1) }}%</dd></div>
             <div class="metric metric-stage"><dt>最高杯赛阶段</dt><dd>{{ profile.cup_stage }}</dd></div>
           </dl>
 
@@ -500,7 +543,7 @@ onUnmounted(() => { disposed = true; version++ })
           </label>
         </div>
         <div v-if="draft.avatar_kind === 'seal' || draft.avatar_image" class="avatar-preview">
-          <ProfileAvatar :profile="draft" class="preview-portrait" />
+          <ProfileAvatar :profile="draft" class="preview-portrait" :seed="currentAuth.state.user?.id" />
           <span>{{ draft.avatar_kind === 'seal' ? `印章头像「${draft.avatar_seal || '未选'}」` : '本地图片头像预览' }}</span>
         </div>
         <p v-if="editError" class="form-error" role="alert">{{ editError }}</p>
@@ -771,11 +814,12 @@ onUnmounted(() => { disposed = true; version++ })
 .status.completed { color: var(--df-jade); background: var(--df-jade-light); }
 .mode-label { color: var(--df-amber-800); background: var(--df-gold-light); font-weight: 500; }
 .record-actions { display: flex; flex: none; align-items: center; gap: 12px; }
-.record-rounds { display: grid; text-align: right; }
+.record-rounds { display: flex; min-width: 96px; min-height: 34px; flex-direction: column; justify-content: center; text-align: right; }
 .record-rounds strong { color: var(--df-ink); font: 700 14px/20px var(--df-font-mono); }
 .record-rounds span { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; font-weight: 600; }
-.open-button { padding: 6px 12px; border: 0; background: var(--df-ink); color: var(--df-surface); font-weight: 600; }
-.open-button:enabled:hover { background: var(--df-stone-800); }
+.open-button { display: inline-flex; align-items: center; justify-content: center; min-width: 96px; height: 34px; padding: 0 12px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-pro-light); font-weight: 600; text-decoration: none; }
+.open-button:enabled:hover, a.open-button:hover { border-color: var(--df-red-400); color: var(--df-red-700); background: var(--df-red-100); }
+.open-button:disabled { color: var(--df-stone-500); border-color: var(--df-stone-200); background: var(--df-stone-50); }
 .pagination { flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--df-stone-100); color: var(--df-stone-500); font-size: 12px; line-height: 16px; }
 .pagination-actions { gap: 6px; }
 .page-button { padding-block: 4px; font-weight: 400; }

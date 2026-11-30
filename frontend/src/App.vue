@@ -232,7 +232,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
       <div class="masthead-actions">
         <div v-if="auth.state.status === 'authenticated'" class="account-capsule">
           <a v-if="identity" class="account-identity" href="#history" title="打开个人中心" @click.prevent="switchView('history')">
-            <ProfileAvatar :profile="identity" size="small" /><span>{{ identity.nickname }}</span>
+            <ProfileAvatar :profile="identity" size="small" :seed="auth.state.user?.id" /><span>{{ identity.nickname }}</span>
           </a>
           <span v-else class="account-identity">
             <span class="account-seal" aria-hidden="true">{{ accountInitial }}</span>
@@ -324,6 +324,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           v-else
           :key="`${auth.state.user?.id}:${lastDebateRoute}:${panelVersion}`"
           :auth="auth"
+          :model-status="modelStatus"
           :route="lastDebateRoute || (route === '#arena' ? '' : route)"
           @restarted="openDebate"
           @restart-pending="creating = $event"

@@ -23,14 +23,50 @@ interface ReportScore {
   source: 'ai' | 'local'
 }
 
+export type NeonReportCategory = 'strength' | 'fallacy' | 'evidence' | 'ai_weakness' | 'ai_threat'
+
+export interface PublicReportAnnotation {
+  round: number
+  side: 'user' | 'assistant'
+  label: string
+  quote: string
+  reason: string
+  suggestion: string
+  category?: NeonReportCategory | string
+}
+
+export interface PublicJudgeSeat {
+  name: string
+  role: string
+  user_total: number
+  assistant_total: number
+  outcome: string
+  reason: string
+  user?: number[]
+  assistant?: number[]
+}
+
+export interface PublicSummaryItem {
+  title: string
+  detail: string
+}
+
+export interface PublicSummaryGroups {
+  strengths: PublicSummaryItem[]
+  issues: PublicSummaryItem[]
+  suggestions: PublicSummaryItem[]
+}
+
 export interface PublicReport {
   title: string
   user_stance: 'pro' | 'con'
   ai_stance: 'pro' | 'con'
   rounds: { number: number; speeches: { side: 'user' | 'assistant'; content: string }[] }[]
-  annotations: { round: number; side: 'user' | 'assistant'; label: string; quote: string; reason: string; suggestion: string }[]
+  annotations: PublicReportAnnotation[]
   feedback: string[]
   judge_comments: string[]
+  judge_seats?: PublicJudgeSeat[]
+  summary_groups?: PublicSummaryGroups
   score?: ReportScore
 }
 
@@ -66,6 +102,25 @@ function isScore(value: unknown): value is ReportScore {
     && (value.source === 'ai' || value.source === 'local')
 }
 
+function isJudgeSeat(value: unknown): value is PublicJudgeSeat {
+  const isPoints = (points: unknown): boolean => points === undefined
+    || (Array.isArray(points) && points.every(Number.isFinite))
+  return isRecord(value) && typeof value.name === 'string' && typeof value.role === 'string'
+    && Number.isFinite(value.user_total) && Number.isFinite(value.assistant_total)
+    && typeof value.outcome === 'string' && typeof value.reason === 'string'
+    && isPoints(value.user) && isPoints(value.assistant)
+}
+
+function isSummaryItem(value: unknown): value is PublicSummaryItem {
+  return isRecord(value) && typeof value.title === 'string' && typeof value.detail === 'string'
+}
+
+function isSummaryGroups(value: unknown): value is PublicSummaryGroups {
+  if (!isRecord(value)) return false
+  return (['strengths', 'issues', 'suggestions'] as const).every(key =>
+    Array.isArray(value[key]) && value[key].every(isSummaryItem))
+}
+
 function isReport(value: unknown): value is PublicReport {
   const isSide = (side: unknown) => side === 'user' || side === 'assistant'
   const isStrings = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === 'string')
@@ -79,7 +134,10 @@ function isReport(value: unknown): value is PublicReport {
     && Array.isArray(value.annotations) && value.annotations.every(note => isRecord(note)
       && isSide(note.side) && Number.isSafeInteger(note.round)
       && typeof note.label === 'string' && typeof note.quote === 'string'
-      && typeof note.reason === 'string' && typeof note.suggestion === 'string')
+      && typeof note.reason === 'string' && typeof note.suggestion === 'string'
+      && (note.category === undefined || typeof note.category === 'string'))
+    && (value.judge_seats === undefined || (Array.isArray(value.judge_seats) && value.judge_seats.every(isJudgeSeat)))
+    && (value.summary_groups === undefined || isSummaryGroups(value.summary_groups))
     && (value.score === undefined || isScore(value.score))
 }
 

@@ -47,6 +47,7 @@ const saved = ref<Record<string, DojoFeedback>>({})
 const questionIndex = ref(0)
 const historyQuestion = ref<DojoQuestion>()
 const historyFeedback = ref<DojoFeedback>()
+const historySeenIds = ref<string[]>([])
 type TechniqueCard = {
   id: string
   title: string
@@ -167,14 +168,23 @@ async function loadHistoryQuestion() {
   loadingHistory.value = true
   quizNotice.value = ''
   try {
-    const result = await api.history()
+    // 后端单次最多接收 50 个排除 ID；道场证据池本身也以此为上限。
+    const result = await api.history(historySeenIds.value.slice(0, 50))
     if (result.question) {
       historyQuestion.value = result.question
       historyFeedback.value = result.feedback
+      if (!historySeenIds.value.includes(result.question.id)) {
+        historySeenIds.value = [...historySeenIds.value, result.question.id]
+      }
       timeLeft.value = questionSeconds
       timerRunning.value = false
+      quizNotice.value = result.notice ?? ''
+    } else if (historySeenIds.value.length) {
+      historySeenIds.value = []
+      quizNotice.value = `${result.notice ? `${result.notice} ` : ''}本轮历史题已全部看遍，出题范围已重置；再次点击即可从第一题重新轮换。`
+    } else {
+      quizNotice.value = result.notice ?? '暂无可用历史题目，请继续练习内置题。'
     }
-    quizNotice.value = result.notice ?? (result.question ? '' : '暂无可用历史题目，请继续练习内置题。')
   } catch {
     quizNotice.value = '历史出题失败，请重试或继续练习内置题。'
   } finally {
@@ -331,7 +341,10 @@ onUnmounted(() => {
         <div v-else-if="currentQuestion" id="dojoQuizCard" class="quiz-body">
           <div class="quote">
             <div class="quote-meta">
-              <span>{{ historyQuestion ? '历史对局 · 辩词摘录' : '内置题库 · 辩词摘录' }}</span>
+              <span v-if="historyQuestion" class="history-source-badge">
+                来源：<template v-if="historyQuestion.topic_title">《{{ historyQuestion.topic_title }}》</template><template v-else>历史对局</template><template v-if="historyQuestion.round_no"> · 第 {{ historyQuestion.round_no }} 轮</template>
+              </span>
+              <span v-else>内置题库 · 辩词摘录</span>
               <span>内置题答对 {{ correctCount }}/{{ questions.length }}</span>
             </div>
             <p>{{ currentQuestion.quote }}</p>
@@ -573,6 +586,7 @@ h1, h2, h4, p, blockquote { margin: 0; }
   line-height: 1.5;
   font-weight: 600;
 }
+.history-source-badge { padding: 2px 8px; border: 1px solid var(--df-amber-200); border-radius: 999px; color: var(--df-amber-800); background: var(--df-gold-light); }
 .quote p { color: var(--df-ink); font: 400 16px/1.625 var(--df-font-serif); }
 .quiz-notice { padding: 10px 12px; border: 1px solid rgb(253 230 138 / .85); border-radius: 10px; color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; line-height: 1.6; }
 .options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -622,14 +636,14 @@ h1, h2, h4, p, blockquote { margin: 0; }
 .finish-actions .ai-button { cursor: pointer; }
 .primary-button {
   padding: 6px 16px;
-  border: 0;
+  border: 1px solid var(--df-pro);
   border-radius: 8px;
   color: var(--df-surface);
-  background: var(--df-ink);
+  background: var(--df-pro);
   font-weight: 600;
   line-height: 16px;
 }
-.primary-button:hover { background: var(--df-stone-800); }
+.primary-button:hover { border-color: var(--df-red-700); background: var(--df-red-700); }
 .techniques-card { gap: 14px; }
 .techniques-head { flex-wrap: wrap; justify-content: space-between; }
 .techniques-head h2 { display: flex; align-items: center; gap: 6px; }

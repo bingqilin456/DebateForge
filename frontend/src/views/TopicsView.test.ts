@@ -275,4 +275,25 @@ describe('T08 辩题大厅与三步卡片', () => {
     pending.resolve(json(debate(), 201)); await new Promise(resolve => setTimeout(resolve, 0))
     expect(current.created).not.toHaveBeenCalled(); current.host.remove()
   })
+
+  it('超长辩题折叠后可在弹窗查看全文，超过单页时可翻页', async () => {
+    const longText = '长'.repeat(120)
+    const many = Array.from({ length: 8 }, (_, index) => ({
+      id: String(index + 1), title: `辩题 ${index + 1}`,
+      description: index === 0 ? longText : `说明 ${index + 1}`,
+    }))
+    const { host } = await mount(async () => json({ items: many }))
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-topic-id]')).toHaveLength(6))
+    expect(host.querySelector('[data-topic-id="1"] .description')?.classList.contains('clamped')).toBe(true)
+
+    button(host, '下一页').click()
+    await nextTick()
+    expect(host.querySelectorAll('[data-topic-id]')).toHaveLength(2)
+    button(host, '上一页').click()
+    await nextTick()
+
+    button(host, '查看全文').click()
+    await vi.waitFor(() => expect(document.body.querySelector('.text-dialog')).not.toBeNull())
+    expect(document.body.querySelector('.text-dialog')?.textContent).toContain(longText)
+  })
 })

@@ -9,7 +9,7 @@ const feedback = { question_id: 'one', choice: 0, correct: 0, explanation: '解�
 let cleanup: (() => void) | undefined
 
 function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无历史对局' }) {
-  const request = vi.fn(async (path: string) => {
+  const request = vi.fn(async (path: string, _init?: unknown) => {
     if (path.endsWith('/answer')) return { ...feedback, question_id: answers.length ? 'two' : 'one' }
     if (path.endsWith('/history-quiz')) return history
     if (path.endsWith('/techniques')) return { title: '检验依据', guide: '追问证据', quote: '本人原句', reason: '论据不足', source: 'history' }
@@ -92,6 +92,28 @@ it('已回答的历史题恢复解析，返回后继续原有内置题进度', a
   host.querySelector<HTMLButtonElement>('#dojoQuizCard > .primary-button')!.click()
   await nextTick()
   expect(host.querySelector('#dojoQuizCard .quote p')?.textContent).toBe('two')
+})
+
+it('历史出题携带排除列表，并展示来源辩题与轮次', async () => {
+  const historyQuestion = {
+    ...questions[0], id: 'history', quote: '历史原句', source: 'history',
+    topic_title: '开放考核', round_no: 2,
+  }
+  const { host, request } = mountDojo([], {
+    question: historyQuestion,
+    feedback: { ...feedback, question_id: 'history', elo_delta: 0 },
+  })
+  await vi.waitFor(() => expect(host.textContent).toContain('one'))
+  host.querySelector<HTMLButtonElement>('.history-button')!.click()
+  await vi.waitFor(() => expect(host.textContent).toContain('来源：《开放考核》 · 第 2 轮'))
+
+  const calls = request.mock.calls.filter(([path]) => String(path).endsWith('/history-quiz'))
+  expect(calls[0]?.[1]).toMatchObject({ body: { exclude_ids: [] } })
+  host.querySelector<HTMLButtonElement>('.history-button')!.click()
+  await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith('/history-quiz'))).toHaveLength(2))
+  expect(request.mock.calls.filter(([path]) => String(path).endsWith('/history-quiz'))[1]?.[1]).toMatchObject({
+    body: { exclude_ids: ['history'] },
+  })
 })
 
 it('选项带 A–D 圆标，全部答完后提供再练一轮与 AI 出题收尾', async () => {

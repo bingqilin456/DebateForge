@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
-import { Alert, Button } from '@arco-design/web-vue'
+import { Alert, Button, Modal } from '@arco-design/web-vue'
 import { IconBook, IconTrophy, IconUserGroup } from '@arco-design/web-vue/es/icon'
 import { authState, type AuthState } from '../auth/state'
 import { createDebate, listTopics } from '../api/debate'
@@ -49,7 +49,8 @@ const visibleTopics = computed<(Topic & { item?: NeonTopic })[]>(() => {
 })
 const selectedCatalogTopic = computed(() => catalogTopics.value?.find(item => neonTopicKey(item) === selectedTopicId.value))
 const availableOpponents = computed(() => opponents.value.filter(item => !item.official).sort((a, b) => b.heat - a.heat))
-const opponentCards = computed(() => {
+interface OpponentCard { value: string; name: string; item?: NeonOpponent }
+const opponentCards = computed<OpponentCard[]>(() => {
   const official = Object.entries(AI_STYLE_LABELS).map(([value, label]) => {
     const item = opponents.value.find(candidate => candidate.official && candidate.style === value)
     return { value, name: item?.name ?? label, item }
@@ -57,6 +58,17 @@ const opponentCards = computed(() => {
   return [...official, ...availableOpponents.value.map(item => ({ value: `custom-${item.id}`, name: item.name, item }))]
     .sort((a, b) => (b.item?.heat ?? 0) - (a.item?.heat ?? 0))
 })
+const OPPONENT_PAGE_SIZE = 8
+const TOPIC_PAGE_SIZE = 6
+const opponentPage = ref(1)
+const topicPage = ref(1)
+const opponentPageCount = computed(() => Math.max(1, Math.ceil(opponentCards.value.length / OPPONENT_PAGE_SIZE)))
+const topicPageCount = computed(() => Math.max(1, Math.ceil(visibleTopics.value.length / TOPIC_PAGE_SIZE)))
+const pagedOpponentCards = computed(() => opponentCards.value.slice(
+  (opponentPage.value - 1) * OPPONENT_PAGE_SIZE, opponentPage.value * OPPONENT_PAGE_SIZE))
+const pagedTopics = computed(() => visibleTopics.value.slice(
+  (topicPage.value - 1) * TOPIC_PAGE_SIZE, topicPage.value * TOPIC_PAGE_SIZE))
+const textDialog = ref<{ kind: 'persona' | 'topic'; title: string; body: string } | null>(null)
 const opponentChoice = computed({
   get: () => opponentId.value ? `custom-${opponentId.value}` : aiStyle.value,
   set(value: string) {
@@ -114,6 +126,13 @@ const id = useId()
 const formDisabled = computed(() => blocked.value || loading.value || creating.value || !!createdDebate.value || creationUncertain.value)
 const canSubmit = computed(() => !formDisabled.value && !!selectedTopicId.value && (catalogTopics.value
   ? !!selectedCatalogTopic.value : topics.value.some(topic => topic.id === selectedTopicId.value)))
+watch(topicFilter, () => { topicPage.value = 1 })
+watch(() => visibleTopics.value.length, () => {
+  if (topicPage.value > topicPageCount.value) topicPage.value = topicPageCount.value
+})
+watch(() => opponentCards.value.length, () => {
+  if (opponentPage.value > opponentPageCount.value) opponentPage.value = opponentPageCount.value
+})
 watch(creating, value => emit('creating', value), { flush: 'sync' })
 watch(creationUncertain, value => emit('uncertain', value), { flush: 'sync' })
 let version = 0
@@ -175,6 +194,47 @@ function useCreatedOpponent(opponent: NeonOpponent) {
   void loadCatalog()
 }
 
+function personaText(opponent: OpponentCard) {
+  return opponent.item?.persona || styleDescriptions[opponent.value as AIStyle] || ''
+}
+
+function chooseOpponent(value: string) {
+  if (formDisabled.value || selectedCupStage.value) return
+  opponentChoice.value = value
+}
+
+function isLongText(value: string, limit: number) {
+  return [...value].length > limit
+}
+
+function openPersonaDialog(opponent: OpponentCard) {
+  textDialog.value = { kind: 'persona', title: `${opponent.name} · 人设全文`, body: personaText(opponent) }
+}
+
+function openTopicDialog(topic: Topic & { item?: NeonTopic }) {
+  textDialog.value = { kind: 'topic', title: topic.title, body: topic.description }
+}
+
+function topicRank(topicId: string) {
+  return visibleTopics.value.findIndex(topic => topic.id === topicId) + 1
+}
+
+function previousOpponentPage() {
+  if (opponentPage.value > 1) opponentPage.value--
+}
+
+function nextOpponentPage() {
+  if (opponentPage.value < opponentPageCount.value) opponentPage.value++
+}
+
+function previousTopicPage() {
+  if (topicPage.value > 1) topicPage.value--
+}
+
+function nextTopicPage() {
+  if (topicPage.value < topicPageCount.value) topicPage.value++
+}
+
 function startTopic(topicId: string) {
   if (formDisabled.value) return
   selectedTopicId.value = topicId
@@ -214,6 +274,7 @@ watch([() => currentAuth.value, () => currentAuth.value.state.status, () => curr
   version++
   catalogAccount++
   catalogTopics.value = null; opponents.value = []; opponentId.value = ''; catalogLoading.value = false; topicFilter.value = 'all'
+  opponentPage.value = 1; topicPage.value = 1; textDialog.value = null
   topics.value = []; selectedTopicId.value = ''; stance.value = 'pro'; aiStyle.value = DEFAULT_AI_STYLE
   difficulty.value = 'beginner'
   practice.value = false
@@ -283,23 +344,37 @@ onUnmounted(() => { disposed = true; version++ })
           </div>
         </div>
         <div class="persona-grid" aria-label="AI 辩手卡片">
-          <button
-            v-for="opponent in opponentCards" :key="opponent.value" type="button" class="persona-card"
+          <article
+            v-for="opponent in pagedOpponentCards" :key="opponent.value" class="persona-card"
             :data-opponent-id="opponent.value"
-            :disabled="formDisabled || !!selectedCupStage"
-            :aria-pressed="opponentChoice === opponent.value" @click="opponentChoice = opponent.value"
+            :aria-pressed="opponentChoice === opponent.value"
+            :aria-disabled="formDisabled || !!selectedCupStage"
+            @click="chooseOpponent(opponent.value)"
           >
-            <span class="persona-heading">
-              <strong>{{ opponent.name }}</strong>
-              <span class="pill">{{ opponent.item ? cupDifficulty[opponent.item.difficulty] : '系统预设' }}</span>
-            </span>
-            <span v-if="opponent.item" class="persona-meta">
-              <span>{{ opponent.item.tag }}</span>
-              <span v-if="!opponent.item.official" class="heat">{{ opponent.item.public ? `热度 ${opponent.item.heat}` : '仅本人可见' }}</span>
-            </span>
-            <span class="muted">{{ opponent.item?.persona || styleDescriptions[opponent.value as AIStyle] }}</span>
-          </button>
+            <button
+              type="button"
+              class="persona-select"
+              :disabled="formDisabled || !!selectedCupStage"
+              @click.stop="chooseOpponent(opponent.value)"
+            >
+              <span class="persona-heading">
+                <strong>{{ opponent.name }}</strong>
+                <span class="pill">{{ opponent.item ? cupDifficulty[opponent.item.difficulty] : '系统预设' }}</span>
+              </span>
+              <span v-if="opponent.item" class="persona-meta">
+                <span>{{ opponent.item.tag }}</span>
+                <span v-if="!opponent.item.official" class="heat">{{ opponent.item.public ? `热度 ${opponent.item.heat}` : '仅本人可见' }}</span>
+              </span>
+              <span class="muted persona-description" :class="{ clamped: isLongText(personaText(opponent), 64) }">{{ personaText(opponent) }}</span>
+            </button>
+            <button v-if="isLongText(personaText(opponent), 64)" type="button" class="text-expand" @click.stop="openPersonaDialog(opponent)">查看全文</button>
+          </article>
         </div>
+        <nav v-if="opponentPageCount > 1" class="pager" aria-label="AI 辩手翻页">
+          <button type="button" :disabled="formDisabled || opponentPage <= 1" @click="previousOpponentPage">上一页</button>
+          <span>第 {{ opponentPage }} / {{ opponentPageCount }} 页 · 共 {{ opponentCards.length }} 位</span>
+          <button type="button" :disabled="formDisabled || opponentPage >= opponentPageCount" @click="nextOpponentPage">下一页</button>
+        </nav>
         <p class="auto-hint">
           <span>点选卡片即选定 AI 辩手，交锋难度自动跟随杯赛或流派带出。</span>
           <strong>{{ difficultyLabels[difficulty] }}</strong>
@@ -323,31 +398,52 @@ onUnmounted(() => { disposed = true; version++ })
         </div>
         <p v-if="catalogTopics && !visibleTopics.length">这个主题暂无辩题。</p>
         <div class="topic-grid">
-          <article v-for="(topic, index) in visibleTopics" :key="topic.id" class="topic-option" :class="{ selected: selectedTopicId === topic.id }" :data-topic-id="topic.id">
+          <article v-for="topic in pagedTopics" :key="topic.id" class="topic-option" :class="{ selected: selectedTopicId === topic.id }" :data-topic-id="topic.id">
             <label>
               <input v-model="selectedTopicId" type="radio" :name="`${id}-topic`" :value="topic.id">
               <span class="topic-content">
                 <span v-if="!topic.item" class="pill topic-label">辩题</span>
                 <span v-if="topic.item" class="topic-meta">
-                  <span v-if="topicFilter === 'hot'" class="pill topic-rank">TOP {{ index + 1 }}</span>
+                  <span v-if="topicFilter === 'hot'" class="pill topic-rank">TOP {{ topicRank(topic.id) }}</span>
                   <span class="pill">{{ neonCategoryLabels[topic.item.category] }}</span>
                   <span class="heat">{{ topic.item.public ? `${topic.item.heat} 人交锋` : '仅本人可见' }}</span>
                 </span>
                 <strong>{{ topic.title }}</strong>
-                <span class="description">{{ topic.description }}</span>
+                <span class="description" :class="{ clamped: isLongText(topic.description, 78) }">{{ topic.description }}</span>
               </span>
             </label>
+            <button v-if="isLongText(topic.description, 78)" type="button" class="text-expand topic-expand" @click="openTopicDialog(topic)">查看全文</button>
             <div class="topic-actions">
               <button type="button" class="start-debate" :disabled="formDisabled" @click="startTopic(topic.id)">立即开辩</button>
               <TopicPublicReports v-if="topic.item?.public" :topic-id="topic.id" :topic-title="topic.title" />
             </div>
           </article>
         </div>
+        <nav v-if="topicPageCount > 1" class="pager" aria-label="辩题翻页">
+          <button type="button" :disabled="formDisabled || topicPage <= 1" @click="previousTopicPage">上一页</button>
+          <span>第 {{ topicPage }} / {{ topicPageCount }} 页 · 共 {{ visibleTopics.length }} 题</span>
+          <button type="button" :disabled="formDisabled || topicPage >= topicPageCount" @click="nextTopicPage">下一页</button>
+        </nav>
         <Alert v-if="createError" type="error" :title="createError" role="alert" />
         <p v-if="creationUncertain" class="lobby-status" role="status">创建结果尚未确认。请先查看历史会话，核实是否已创建，避免重复创建。</p>
         <p v-if="createdDebate" class="lobby-status" role="status">会话已创建。</p>
       </section>
     </form>
+    <Modal
+      v-if="textDialog"
+      :visible="!!textDialog"
+      :title="textDialog?.title"
+      :footer="false"
+      :esc-to-close="true"
+      modal-class="neon-text-modal"
+      width="min(560px, calc(100vw - 32px))"
+      @cancel="textDialog = null"
+    >
+      <div class="text-dialog">
+        <span class="text-dialog-kind">{{ textDialog?.kind === 'persona' ? 'AI 辩手人设' : '辩题背景' }}</span>
+        <p>{{ textDialog?.body }}</p>
+      </div>
+    </Modal>
     <NeonCatalogEditor v-if="authenticated && (catalogTopics || editorKind)" :key="currentAuth.state.user?.id"
       v-model:editor-kind="editorKind" :client="currentAuth.client" :topics="catalogTopics ?? []" :opponents="opponents"
       :show-management="!!catalogTopics" :disabled="formDisabled || catalogLoading" @changed="loadCatalog"
@@ -377,11 +473,16 @@ onUnmounted(() => { disposed = true; version++ })
 .cup-stages button[aria-pressed='true'] { border-color: #d6a858; background: #fffbeb; box-shadow: 0 0 0 2px #fef3c7; }
 .cup-stages small { color: var(--app-text-muted); }
 .persona-grid, .topic-grid { display: grid; gap: 12px; }
-.persona-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--app-surface); text-align: left; overflow-wrap: anywhere; }
-.persona-card:hover:not(:disabled) { border-color: #d6d3d1; background: #fffdfb; }
+.persona-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; height: 100%; padding: 14px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--app-surface); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.persona-card:hover { border-color: #d6d3d1; background: #fffdfb; }
 .persona-card[aria-pressed='true'], .topic-option.selected { border-color: var(--app-pro); box-shadow: 0 0 0 2px var(--app-pro-pale); }
 .persona-card[aria-pressed='true'] { background: var(--app-pro-pale); }
-.persona-card:disabled { cursor: default; opacity: .7; }
+.persona-card[aria-disabled='true'] { opacity: .7; cursor: not-allowed; }
+.persona-select { display: grid; flex: 1; align-content: start; gap: 8px; width: 100%; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; font: inherit; overflow-wrap: anywhere; }
+.persona-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.persona-description:not(.clamped) { -webkit-line-clamp: unset; }
+.text-expand { align-self: flex-start; padding: 0; border: 0; color: var(--app-pro); background: transparent; font-size: 11px; font-weight: 600; line-height: 1.5; }
+.text-expand:hover { color: #b33125; text-decoration: underline; }
 .persona-heading, .persona-meta, .topic-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; }
 .persona-meta { color: var(--app-con); font-size: 11px; }
 .pill, .heat { font-size: 11px; }
@@ -403,6 +504,8 @@ onUnmounted(() => { disposed = true; version++ })
 .topic-actions :deep(.past-reports) { flex: 1; min-height: 38px; margin: 0; padding: 8px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--app-background); font: 600 12px/16px var(--df-font-body); }
 .topic-actions :deep(.past-reports:hover) { border-color: var(--app-pro); color: var(--app-pro); background: var(--app-pro-pale); }
 .description { display: block; white-space: pre-wrap; }
+.description.clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal; }
+.topic-expand { margin-top: -8px; }
 .lobby-status { margin: 0; color: var(--app-text-muted); font-size: 12px; line-height: 1.6; }
 .stance-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--app-border); border-radius: 999px; background: var(--app-background); }
 .stance-switch button { padding: 6px 14px; border: 0; border-radius: 999px; color: var(--app-text-muted); background: transparent; font: 600 12px/16px var(--df-font-body); }
@@ -413,6 +516,15 @@ onUnmounted(() => { disposed = true; version++ })
 .persona-note { flex-basis: 100%; color: var(--app-text-muted); }
 .practice-line { justify-self: start; display: inline-flex; align-items: center; gap: 6px; color: var(--app-text-muted); font-size: 11px; line-height: 1.5; cursor: pointer; }
 .practice-line input { accent-color: var(--app-pro); }
+.pager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; color: var(--app-text-muted); font-size: 11px; }
+.pager button { min-height: 30px; padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font-size: 11px; font-weight: 600; }
+.pager button:hover:not(:disabled) { border-color: var(--df-amber-200); color: var(--df-amber-800); background: var(--df-gold-light); }
+.pager button:disabled { opacity: .4; cursor: not-allowed; }
+.text-dialog { display: grid; gap: 8px; }
+.text-dialog-kind { justify-self: start; padding: 2px 8px; border: 1px solid var(--df-amber-200); border-radius: 999px; color: var(--df-amber-800); background: var(--df-gold-light); font-size: 10px; font-weight: 700; }
+.text-dialog p { margin: 0; color: var(--df-stone-700); font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+:global(.neon-text-modal) { max-height: calc(100vh - 32px); overflow: hidden auto; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); }
+:global(.neon-text-modal .arco-modal-header) { border-bottom: 1px solid var(--df-stone-100); }
 @media (min-width: 768px) {
   .persona-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .topic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

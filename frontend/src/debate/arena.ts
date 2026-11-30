@@ -2,7 +2,11 @@ import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import { ApiError, GENERATION_TIMEOUT_MS, isRecord, type ApiClient } from '../api/client'
 
 type Source = 'local' | 'ai'
-type Round = { round_no: number; pro_percent: number; source: Source; graph_source?: Source; user_message_id: string; assistant_message_id: string; user_point: string; assistant_point: string }
+type Round = {
+  round_no: number; pro_percent: number; source: Source; graph_source?: Source
+  user_message_id: string; assistant_message_id: string; user_point: string; assistant_point: string
+  clash_title?: string; clash_status?: string
+}
 type Hint = { round_no: number; text: string; source: Source }
 type Workspace = { rounds: Round[]; hints: Hint[]; practice?: boolean }
 type Action = 'hints' | 'teammate' | 'framework'
@@ -17,6 +21,8 @@ function isRound(value: unknown): value is Round {
     && typeof value.pro_percent === 'number' && value.pro_percent >= 0 && value.pro_percent <= 100
     && typeof value.user_message_id === 'string' && typeof value.assistant_message_id === 'string'
     && typeof value.user_point === 'string' && typeof value.assistant_point === 'string'
+    && (value.clash_title === undefined || typeof value.clash_title === 'string')
+    && (value.clash_status === undefined || typeof value.clash_status === 'string')
 }
 export function isArenaWorkspace(value: unknown): value is Workspace {
   return isRecord(value) && Array.isArray(value.rounds) && value.rounds.every(isRound)

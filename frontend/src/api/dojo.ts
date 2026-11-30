@@ -8,6 +8,8 @@ export interface DojoQuestion {
   options: string[]
   source: 'builtin' | 'history' | 'ai'
   prompt?: string
+  topic_title?: string
+  round_no?: number
 }
 
 export interface DojoFeedback {
@@ -48,6 +50,8 @@ function isQuestion(value: unknown): value is DojoQuestion {
     && Array.isArray(value.options) && value.options.length === 4 && value.options.every(option => typeof option === 'string')
     && (value.source === 'builtin' || value.source === 'history' || value.source === 'ai')
     && (value.prompt === undefined || typeof value.prompt === 'string')
+    && (value.topic_title === undefined || typeof value.topic_title === 'string')
+    && (value.round_no === undefined || (typeof value.round_no === 'number' && Number.isInteger(value.round_no) && value.round_no > 0))
 }
 
 function isFeedback(value: unknown): value is DojoFeedback {
@@ -80,8 +84,8 @@ export function createDojoApi(client: ApiClient) {
     answer: (questionId: string, choice: number) => client.request(path + '/answer', {
       method: 'POST', body: { question_id: questionId, choice }, expectedStatus: 200, validate: isFeedback,
     }),
-    history: () => client.request(path + '/history-quiz', {
-      method: 'POST', body: {}, expectedStatus: 200, timeoutMs: GENERATION_TIMEOUT_MS, validate: isHistory,
+    history: (excludeIds: string[] = []) => client.request(path + '/history-quiz', {
+      method: 'POST', body: { exclude_ids: excludeIds }, expectedStatus: 200, timeoutMs: GENERATION_TIMEOUT_MS, validate: isHistory,
     }),
     techniques: () => client.request(path + '/techniques', {
       method: 'POST', body: {}, expectedStatus: 200, timeoutMs: GENERATION_TIMEOUT_MS, validate: isTechnique,

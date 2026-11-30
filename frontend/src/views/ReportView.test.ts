@@ -117,6 +117,25 @@ describe('ReportView', () => {
     expect(host.textContent).toContain('可以继续补充可核验的证据。')
   })
 
+  it('进入复盘时默认选中第一条批注，右栏不再空白', async () => {
+    const first: ReportAnnotation = {
+      id: 'annotation-first',
+      message_id: '11',
+      category: 'strength',
+      label: '论证有效',
+      quote: '保留原文',
+      start_cp: 3,
+      end_cp: 7,
+      reason: '第一条批注应自动展开。',
+      improvement: '补充一条可核验的证据。',
+    }
+    const second: ReportAnnotation = { ...first, id: 'annotation-second', category: 'fallacy', label: '我方漏洞', reason: '第二条批注。' }
+    const { host } = mount({ detail: detail({ status: 'not_started', attempt_version: null }), annotations: { '11': [first, second] } })
+    await nextTick()
+    expect(host.querySelector('[data-report-inspector]')?.textContent).toContain('第一条批注应自动展开。')
+    expect(host.querySelector('[data-report-inspector]')?.textContent).not.toContain('等待一条可分析的原文')
+  })
+
   it('保留失败状态并转发总结重试事件', () => {
     const retry = vi.fn()
     const { host } = mount({
@@ -195,7 +214,7 @@ it('本场批注读取失败可重试，示例切换不会发起新的请求', a
   await nextTick()
   expect(host.querySelectorAll('[data-message-id]')).toHaveLength(8)
   expect(request).toHaveBeenCalledTimes(callCount)
-  clickText(host, '当前对局')
+  host.querySelector<HTMLButtonElement>('[data-report-toggle-source]')!.click()
   await nextTick()
   expect(host.textContent).toContain('保留原文')
 })
@@ -220,7 +239,7 @@ it('切换会话后丢弃旧会话迟到的批注错误', async () => {
   mounted.push({ app, host })
   await vi.waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/debates/123/annotations', expect.anything()))
   route.value = '#review=124'
-  await vi.waitFor(() => expect(host.textContent).toContain('会话 124'))
+  await vi.waitFor(() => expect(host.querySelector('[data-debate-id="124"]')).not.toBeNull())
   rejectFirst(new Error('old response'))
   await Promise.resolve()
   await nextTick()
@@ -256,13 +275,16 @@ it('裁判团发起裁决并支持单席重试，重评从本人原话提交', a
     throw new Error('Unexpected report request: ' + url)
   })
   const { host } = mount({ auth, route: '#review=123', onRatingChanged }, ReportPage)
-  await vi.waitFor(() => expect(host.querySelectorAll('[data-report-judge] input[type=checkbox]')).toHaveLength(3))
-  host.querySelector<HTMLInputElement>('[data-report-judge] input[type=checkbox]')!.click()
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-report-judge] [data-judge-chip]')).toHaveLength(3))
+  host.querySelector<HTMLButtonElement>('[data-report-judge] [data-judge-chip]')!.click()
   await nextTick()
-  const model = host.querySelector<HTMLSelectElement>('[data-report-judge] select')!
-  model.value = '7'
-  model.dispatchEvent(new Event('change', { bubbles: true }))
-  clickText(host, '启动裁决')
+  host.querySelector<HTMLButtonElement>('[data-jury-model-trigger="preset-0"]')!.click()
+  await nextTick()
+  const modelOption = [...host.querySelectorAll<HTMLButtonElement>('.model-menu button')].find(button => button.textContent?.includes('个人模型'))
+  expect(modelOption).toBeDefined()
+  modelOption!.click()
+  await nextTick()
+  clickText(host, '调用 AI 裁判团裁决')
   await vi.waitFor(() => expect(host.textContent).toContain('重试此席'))
   expect(request).toHaveBeenCalledWith(path + '/verdict', expect.objectContaining({ method: 'POST', body: { seats: [{ judge_id: 'preset-0', model_id: '7' }] } }))
   clickText(host, '重试此席')
@@ -311,26 +333,24 @@ it('本人完赛停留 12 秒询问公开，确认后可撤回并导出 Markdown
   vi.useFakeTimers()
   const { host } = mount({ auth, route: '#review=123' }, ReportPage)
   await vi.advanceTimersByTimeAsync(0)
-  const dialog = host.querySelector('dialog[aria-labelledby="share-confirm-title"]') as HTMLDialogElement
-  dialog.showModal = () => { dialog.open = true }
-  dialog.close = () => { dialog.open = false }
   await vi.advanceTimersByTimeAsync(11_999)
-  expect(dialog.open).toBe(false)
+  expect(host.querySelector('[data-share-confirm]')).toBeNull()
   expect(prompted).toBe(false)
   await vi.advanceTimersByTimeAsync(1)
-  expect(dialog.open).toBe(true)
+  const dialog = host.querySelector<HTMLElement>('[data-share-confirm]')
+  expect(dialog).not.toBeNull()
   expect(published).toBe(false)
 
-  clickText(dialog, '确认公开')
+  clickText(dialog!, '确认公开')
   await vi.advanceTimersByTimeAsync(0)
-  expect(dialog.open).toBe(false)
-  expect(host.querySelector('a[href="#report=' + shareId + '"]')).not.toBeNull()
+  expect(host.querySelector('[data-share-confirm]')).toBeNull()
+  expect(host.querySelector('[data-report-withdraw]')).not.toBeNull()
   expect(host.querySelector('[data-report-export]')?.getAttribute('href')).toBe(path + '/markdown')
   clickText(host, '撤回公开')
   await vi.advanceTimersByTimeAsync(0)
-  expect(host.querySelector('a[href="#report=' + shareId + '"]')).toBeNull()
+  expect(host.querySelector('[data-report-withdraw]')).toBeNull()
   await vi.advanceTimersByTimeAsync(12_000)
-  expect(dialog.open).toBe(false)
+  expect(host.querySelector('[data-share-confirm]')).toBeNull()
 })
 
 
@@ -348,17 +368,22 @@ it('自定义裁判以私密状态保存，公开前确认且可以撤回', asyn
     return { items: [] }
   })
   const { host } = mount({ auth, route: '#review=123' }, ReportPage)
-  await vi.waitFor(() => expect(host.querySelector('dialog[data-judge-pool]')).not.toBeNull())
-  const dialog = host.querySelector<HTMLDialogElement>('dialog[data-judge-pool]')!
-  dialog.showModal = () => { dialog.open = true }
+  await vi.waitFor(() => expect(host.querySelector('[data-report-judge]')).not.toBeNull())
   clickText(host, '自定义 AI 裁判风格')
-  expect(dialog.open).toBe(true)
+  await vi.waitFor(() => expect(host.querySelector('[data-judge-modal]')).not.toBeNull())
+  let dialog = host.querySelector<HTMLElement>('[data-judge-modal]')!
   for (const [node, value] of [[dialog.querySelector('input')!, judge.name], [dialog.querySelector('textarea')!, judge.role]] as const) {
     node.value = value
     node.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(dialog.textContent).toContain('交锋裁判私密'))
+  await nextTick()
+  clickText(dialog, '加入裁判团')
+  await vi.waitFor(() => expect(request.mock.calls.some(([path, options]) => path === '/api/v1/judges' && options.method === 'POST')).toBe(true))
+  clickText(host, '自定义 AI 裁判风格')
+  await vi.waitFor(() => expect(host.querySelector('[data-judge-modal]')).not.toBeNull())
+  dialog = host.querySelector<HTMLElement>('[data-judge-modal]')!
+  await vi.waitFor(() => expect(dialog.textContent).toContain('交锋裁判'))
+  expect(dialog.textContent).toContain('仅自己可见')
   clickText(dialog, '公开裁判')
   await nextTick()
   const visibilityCalls = () => request.mock.calls.filter(([path]) => path.endsWith('/visibility'))
@@ -366,6 +391,6 @@ it('自定义裁判以私密状态保存，公开前确认且可以撤回', asyn
   clickText(dialog, '确认公开裁判')
   await vi.waitFor(() => expect(dialog.textContent).toContain('撤回公开'))
   clickText(dialog, '撤回公开')
-  await vi.waitFor(() => expect(dialog.textContent).toContain('交锋裁判私密'))
+  await vi.waitFor(() => expect(dialog.textContent).toContain('仅自己可见'))
   expect(visibilityCalls().map(([, options]) => options.body)).toEqual([{ public: true }, { public: false }])
 })

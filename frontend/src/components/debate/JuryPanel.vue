@@ -1,39 +1,116 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Button, Modal } from '@arco-design/web-vue'
 import { ApiError, type ApiClient } from '../../api/client'
 import { createJuryApi, type Judge, type JuryModel, type SeatChoice, type Verdict } from '../../api/jury'
+import ArenaIcon from './ArenaIcon.vue'
 
-const props = defineProps<{ client: ApiClient; debateId: string; practice?: boolean; compact?: boolean }>()
+const props = defineProps<{
+  client?: ApiClient
+  debateId?: string
+  practice?: boolean
+  compact?: boolean
+  readOnly?: boolean
+  previewVerdict?: Verdict
+}>()
 const emit = defineEmits<{ settled: []; verdict: [value: Verdict] }>()
-const api = createJuryApi(props.client, props.debateId)
-const dimensions = ['逻辑严密性', '论据充分度', '临场反击力', '价值升华', '表达感染力']
+const api = computed(() => props.client && props.debateId ? createJuryApi(props.client, props.debateId) : null)
 const outcomes = { win: '我方胜出', loss: 'AI 胜出', draw: '平局' }
 const judges = ref<Judge[]>([])
 const models = ref<JuryModel[]>([])
 const choices = ref<SeatChoice[]>([])
-const verdict = ref<Verdict>()
+const verdict = ref<Verdict>(props.previewVerdict ?? { status: 'not_started', seats: [] })
 const name = ref('')
 const role = ref('')
+const publish = ref(false)
 const confirmPublish = ref<string>()
 const busy = ref(false)
 const notice = ref('')
-const judgeDialog = ref<HTMLDialogElement | null>(null)
+const customOpen = ref(false)
+const modelOpen = ref<string | null>(null)
 let active = true
-const canEdit = computed(() => !verdict.value || verdict.value.status === 'not_started')
+
+const canEdit = computed(() => !props.readOnly && verdict.value.status === 'not_started')
 const availableModels = computed(() => props.practice ? models.value.filter(model => model.id === 'demo') : models.value)
+const selectedJudgeIds = computed(() => {
+  const ids = verdict.value.seats.length ? verdict.value.seats.map(seat => seat.judge_id) : choices.value.map(choice => choice.judge_id)
+  return [...new Set(ids)]
+})
+const selectedCount = computed(() => Math.min(selectedJudgeIds.value.length, 3))
+const ownedCustomJudges = computed(() => judges.value.filter(judge => judge.owned && !judge.official))
+const voteBadge = computed(() => {
+  const completed = verdict.value.seats.filter(seat => seat.status === 'completed' && seat.user && seat.assistant)
+  if (completed.length) {
+    const wins = completed.filter(seat => total(seat.user!) > total(seat.assistant!)).length
+    const losses = completed.filter(seat => total(seat.user!) < total(seat.assistant!)).length
+    const draws = completed.length - wins - losses
+    const label = wins > losses ? '我方胜出' : losses > wins ? 'AI 胜出' : '平票'
+    return draws && wins === losses ? `${wins} : ${losses} ${label}` : `${wins} : ${losses} ${label}`
+  }
+  if (verdict.value.score) return outcomes[verdict.value.score.outcome]
+  return verdict.value.status === 'generating' ? '分票中' : '等待分票'
+})
+const seatCards = computed(() => {
+  if (verdict.value.seats.length) {
+    return verdict.value.seats.map(seat => {
+      const judge = judges.value.find(item => item.id === seat.judge_id)
+      return {
+        key: seat.id,
+        seat,
+        judgeId: seat.judge_id,
+        judgeName: seat.judge_name || judge?.name || 'AI 评委',
+        judgeRole: judge?.role ?? '',
+        official: judge?.official ?? false,
+        publicJudge: judge?.public ?? true,
+        modelAlias: seat.model_alias,
+        modelId: seat.model_id,
+        status: seat.status,
+        reason: seat.reason ?? '',
+        user: seat.user,
+        assistant: seat.assistant,
+      }
+    })
+  }
+  return choices.value.map((choice, index) => {
+    const judge = judges.value.find(item => item.id === choice.judge_id)
+    const model = models.value.find(item => item.id === choice.model_id)
+    return {
+      key: choice.judge_id,
+      seat: undefined,
+      judgeId: choice.judge_id,
+      judgeName: judge?.name ?? `第 ${index + 1} 席`,
+      judgeRole: judge?.role ?? '',
+      official: judge?.official ?? false,
+      publicJudge: judge?.public ?? true,
+      modelAlias: model?.alias ?? (choice.model_id === 'demo' ? '演示裁判' : '个人模型'),
+      modelId: choice.model_id,
+      status: 'pending',
+      reason: '',
+      user: undefined,
+      assistant: undefined,
+    }
+  })
+})
+
+function total(points: number[]) {
+  return points.reduce((sum, value) => sum + value, 0)
+}
 
 async function work(action: () => Promise<void>) {
-  if (busy.value) return
+  if (busy.value || props.readOnly) return
   busy.value = true
   notice.value = ''
   try { await action() }
-  catch (error) { notice.value = error instanceof ApiError ? error.message : '裁判操作未完成，请查询结果后重试。' }
+  catch (error) {
+    notice.value = error instanceof ApiError ? error.message : '裁判操作未完成，请稍后重试。'
+  }
   finally { busy.value = false }
 }
+
 function refresh() {
+  if (!api.value) return
   return work(async () => {
-    const [panel, options, result] = await Promise.allSettled([api.catalog(), api.models(), api.verdict()])
+    const [panel, options, result] = await Promise.allSettled([api.value!.catalog(), api.value!.models(), api.value!.verdict()])
     if (!active) return
     if (result.status === 'fulfilled') applyVerdict(result.value)
     if (panel.status === 'rejected') throw panel.reason
@@ -47,162 +124,361 @@ function refresh() {
     }
   })
 }
+
 function toggle(judge: Judge) {
+  if (!canEdit.value) return
   if (choices.value.some(choice => choice.judge_id === judge.id)) {
     choices.value = choices.value.filter(choice => choice.judge_id !== judge.id)
-  } else if (choices.value.length < 3) {
-    choices.value.push({ judge_id: judge.id, model_id: 'demo' })
+    return
   }
+  if (choices.value.length >= 3) {
+    notice.value = '裁判席最多 3 位，先取消一位再邀请新的评委。'
+    return
+  }
+  notice.value = ''
+  choices.value.push({ judge_id: judge.id, model_id: availableModels.value[0]?.id ?? 'demo' })
 }
+
+function isSelected(judgeId: string) {
+  return selectedJudgeIds.value.includes(judgeId)
+}
+
+function openCustomJudge() {
+  notice.value = ''
+  customOpen.value = true
+}
+
 function createJudge() {
-  if (!name.value.trim() || !role.value.trim()) return
+  if (!name.value.trim() || !role.value.trim() || !api.value) return
   return work(async () => {
-    judges.value.push(await api.add(name.value.trim(), role.value.trim()))
+    const created = await api.value!.add(name.value.trim(), role.value.trim())
+    judges.value.push(created)
+    if (publish.value) {
+      const saved = await api.value!.visibility(created, true)
+      judges.value = judges.value.map(item => item.id === saved.id ? saved : item)
+    }
+    if (canEdit.value && choices.value.length < 3) choices.value.push({ judge_id: created.id, model_id: availableModels.value[0]?.id ?? 'demo' })
     name.value = ''
     role.value = ''
+    publish.value = false
+    customOpen.value = false
   })
 }
+
 function changeVisibility(judge: Judge, visible: boolean) {
+  if (!api.value) return
   return work(async () => {
-    const saved = await api.visibility(judge, visible)
+    const saved = await api.value!.visibility(judge, visible)
     judges.value = judges.value.map(item => item.id === saved.id ? saved : item)
     confirmPublish.value = undefined
   })
 }
+
 function send() {
-  return work(async () => { applyVerdict(await api.judge(choices.value)) })
+  if (!api.value) return
+  return work(async () => { applyVerdict(await api.value!.judge(choices.value)) })
 }
+
 function retry(seat: string) {
-  return work(async () => { applyVerdict(await api.retry(seat)) })
+  if (!api.value) return
+  return work(async () => { applyVerdict(await api.value!.retry(seat)) })
 }
+
+function chooseModel(judgeId: string, modelId: string) {
+  const choice = choices.value.find(item => item.judge_id === judgeId)
+  if (choice) choice.model_id = modelId
+  modelOpen.value = null
+}
+
+function closeModelMenu(event: FocusEvent) {
+  const current = event.currentTarget as HTMLElement | null
+  const next = event.relatedTarget as Node | null
+  if (!next || !current?.contains(next)) modelOpen.value = null
+}
+
 function applyVerdict(value: Verdict) {
-  if (!active) return
-  if (value.elo_delta != null && verdict.value?.elo_delta == null) emit('settled')
+  if (!active || props.readOnly) return
+  if (value.elo_delta != null && verdict.value.elo_delta == null) emit('settled')
   verdict.value = value
   emit('verdict', value)
 }
-onMounted(refresh)
+
+function statusLabel(status: string) {
+  if (status === 'completed') return '已评阅'
+  if (status === 'failed') return '本席失败'
+  if (status === 'generating') return '评阅中'
+  return '待评阅'
+}
+
+watch(() => props.previewVerdict, value => {
+  if (value && props.readOnly) {
+    verdict.value = value
+    if (!judges.value.length) {
+      judges.value = value.seats.map(seat => ({
+        id: seat.judge_id, name: seat.judge_name, role: '示例评审视角', public: true, owned: false, official: true,
+      }))
+    }
+    if (!models.value.length) {
+      models.value = [...new Map(value.seats.map(seat => [seat.model_id, {
+        id: seat.model_id, alias: seat.model_alias, source: seat.source === 'ai' ? 'ai' as const : 'local' as const,
+      }])).values()]
+    }
+  }
+}, { immediate: true, deep: true })
+
+onMounted(() => { if (!props.readOnly) void refresh() })
 onBeforeUnmount(() => { active = false })
 </script>
 
 <template>
   <section class="jury" :class="{ 'jury-report': compact }" aria-label="AI 裁判团" :aria-busy="busy" data-report-judge>
-    <header>
-      <h3>{{ compact ? 'AI 裁判团分票与多视角评议' : 'AI 裁判团' }}</h3>
+    <header class="jury-header">
+      <div class="jury-title-block">
+        <h3>
+          <ArenaIcon name="scale" :size="16" />
+          {{ compact ? 'AI 裁判团分票与多视角评议' : 'AI 裁判团' }}
+          <span class="vote-badge" data-jury-vote>{{ voteBadge }}</span>
+        </h3>
+        <p>{{ compact ? '支持单 Key 三视角评委，也可用多个模型别名组建跨模型裁判团' : '选择 1–3 位评委，为每一席指定模型或本地演示' }}</p>
+      </div>
       <div class="jury-actions">
-        <Button size="small" :disabled="busy" @click="refresh">查询裁决状态</Button>
-        <Button v-if="compact && verdict" size="small" class="judge-gold" :disabled="busy" @click="judgeDialog?.showModal()">自定义 AI 裁判风格</Button>
-        <Button v-if="compact && verdict && canEdit" size="small" class="judge-primary" :disabled="busy || !choices.length" @click="send">启动裁决</Button>
+        <button v-if="verdict.status === 'generating' && !readOnly" type="button" class="jury-action judge-gold" :disabled="busy" @click="refresh">
+          <ArenaIcon name="refresh-cw" :size="13" />刷新进度
+        </button>
+        <button type="button" class="jury-action judge-gold" :disabled="busy || readOnly" @click="openCustomJudge">
+          <ArenaIcon name="plus-circle" :size="13" />自定义 AI 裁判风格
+        </button>
+        <button type="button" class="jury-action judge-primary" :disabled="busy || readOnly || !canEdit || !choices.length" @click="send">
+          <ArenaIcon name="gavel" :size="13" />调用 AI 裁判团裁决
+        </button>
       </div>
     </header>
-    <p v-if="notice" role="alert">{{ notice }}</p>
-    <template v-if="verdict">
-      <component :is="compact ? 'dialog' : 'details'" ref="judgeDialog" data-judge-pool :aria-label="compact ? '自定义 AI 裁判风格' : undefined">
-        <header v-if="compact"><h4>自定义 AI 裁判风格</h4><Button size="small" @click="judgeDialog?.close()">关闭</Button></header>
-        <summary v-else>管理裁判池</summary>
-        <p v-if="compact && notice" role="alert">{{ notice }}</p>
-        <form class="judge-form" @submit.prevent="createJudge">
-          <label>裁判名称<input v-model="name" required maxlength="40" /></label>
-          <label>评判风格<textarea v-model="role" required maxlength="300" rows="2" /></label>
-          <Button html-type="submit" :disabled="busy">新增私密裁判</Button>
-        </form>
-        <ul class="pool">
-          <li v-for="judge in judges" :key="judge.id">
-            <strong>{{ judge.name }}</strong>
-            <span>{{ judge.official ? '官方' : judge.public ? '公开' : '私密' }}</span>
-            <p>{{ judge.role }}</p>
-            <template v-if="judge.owned && !judge.official">
-              <Button v-if="judge.public" size="small" :disabled="busy" @click="changeVisibility(judge, false)">撤回公开</Button>
-              <template v-else-if="confirmPublish === judge.id">
-                <Button size="small" :disabled="busy" @click="changeVisibility(judge, true)">确认公开裁判</Button>
-                <Button size="small" @click="confirmPublish = undefined">取消公开</Button>
-              </template>
-              <Button v-else size="small" :disabled="busy" @click="confirmPublish = judge.id">公开裁判</Button>
-            </template>
-          </li>
-        </ul>
-      </component>
-      <template v-if="canEdit">
-        <p>选择 1～3 位裁判，每席可选已保存的模型别名或本地演示。</p>
-        <fieldset :disabled="busy">
-          <legend>{{ compact ? '选择上场评委（已选 ' + choices.length + ' / 3）' : '裁判席位' }}</legend>
-          <label v-for="judge in judges" :key="judge.id" class="judge-choice">
-            <input type="checkbox" :checked="choices.some(seat => seat.judge_id === judge.id)"
-              :disabled="choices.length >= 3 && !choices.some(seat => seat.judge_id === judge.id)" @change="toggle(judge)" />
-            {{ judge.name }}
-          </label>
-        </fieldset>
-        <div class="model-grid">
-        <label v-for="(seat, i) in choices" :key="seat.judge_id" class="model-choice">
-          第 {{ i + 1 }} 席 · {{ judges.find(judge => judge.id === seat.judge_id)?.name }}
-          <select v-model="seat.model_id" :disabled="busy">
-            <option v-for="model in availableModels" :key="model.id" :value="model.id">{{ model.alias }}</option>
-          </select>
-        </label>
-        </div>
-        <Button v-if="!compact" type="primary" :disabled="busy || !choices.length" @click="send">启动裁决</Button>
-      </template>
-      <p v-else-if="verdict.status === 'generating'" role="status">裁判正在评阅。可查询当前结果。</p>
-      <div v-if="verdict.score && !compact" class="jury-score">
-        <h4>{{ outcomes[verdict.score.outcome] }} <span>{{ verdict.score.user_total }} : {{ verdict.score.assistant_total }}</span></h4>
-        <p>{{ verdict.score.source === 'ai' ? '模型裁决' : '本地演示评分' }}</p>
-        <p v-if="verdict.elo_delta != null">ELO {{ verdict.elo_delta > 0 ? '+' : '' }}{{ verdict.elo_delta }}</p>
-        <p v-else>本场暂无正式积分结算</p>
-        <table aria-label="五维评分">
-          <thead><tr><th>维度</th><th>我方</th><th>AI</th></tr></thead>
-          <tbody><tr v-for="(dimension, i) in dimensions" :key="dimension">
-            <th scope="row">{{ dimension }}</th>
-            <td><meter min="0" max="100" :value="verdict.score.user[i] ?? 0" /> {{ verdict.score.user[i] }}</td>
-            <td><meter min="0" max="100" :value="verdict.score.assistant[i] ?? 0" /> {{ verdict.score.assistant[i] }}</td>
-          </tr></tbody>
-        </table>
+
+    <p v-if="notice" class="jury-notice" role="alert">{{ notice }}</p>
+
+    <section class="judge-pool" aria-label="选择上场评委">
+      <div class="pool-heading">
+        <span>选择上场评委 · 最多 3 位</span>
+        <strong>已选 {{ selectedCount }} / 3</strong>
       </div>
-      <ul v-if="verdict.seats.length" class="pool seat-results" aria-label="各席裁判意见">
-        <li v-for="seat in verdict.seats" :key="seat.id" data-jury-seat>
-          <strong>{{ seat.judge_name }}</strong><span>{{ seat.model_alias }}</span>
-          <p v-if="seat.source === 'local' || seat.source === 'demo'">本地演示</p>
-          <p v-else>个人模型</p>
-          <p v-if="seat.user && seat.assistant">我方 {{ seat.user.join(' / ') }} · AI {{ seat.assistant.join(' / ') }}</p>
-          <p v-if="seat.reason">{{ seat.reason }}</p>
-          <template v-if="seat.status === 'failed'">
-            <p>此席裁决失败，其他席位结果仍可查看。</p>
-            <Button size="small" :disabled="busy" @click="retry(seat.id)">重试此席</Button>
-          </template>
-        </li>
-      </ul>
-    </template>
+      <div class="judge-chips">
+        <button
+          v-for="judge in judges"
+          :key="judge.id"
+          type="button"
+          class="judge-chip"
+          :class="{ selected: isSelected(judge.id) }"
+          :disabled="busy || !canEdit"
+          :aria-pressed="isSelected(judge.id)"
+          data-judge-chip
+          @click="toggle(judge)"
+        >
+          {{ judge.name }}
+          <span v-if="judge.official">官方</span>
+          <span v-else-if="judge.public">公开</span>
+        </button>
+        <span v-if="!judges.length" class="pool-empty">正在读取裁判池…</span>
+      </div>
+    </section>
+
+    <div class="seat-grid">
+      <article v-for="card in seatCards" :key="card.key" class="seat-card" :class="`is-${card.status}`" data-jury-seat>
+        <header>
+          <div>
+            <strong>{{ card.judgeName }}</strong>
+            <span class="seat-meta">{{ card.judgeRole || (card.official ? '官方评审视角' : '自定义评审视角') }}</span>
+          </div>
+          <span class="seat-state">{{ statusLabel(card.status) }}</span>
+        </header>
+        <div class="seat-source">
+          <span>{{ card.official ? '官方' : card.publicJudge ? '公开' : '私密' }}</span>
+          <span>{{ card.seat?.source === 'ai' ? '个人模型' : '演示评分' }}</span>
+        </div>
+        <div v-if="canEdit && card.seat === undefined" class="model-picker" :class="{ open: modelOpen === card.judgeId }" @focusout="closeModelMenu" @keydown.esc="modelOpen = null">
+          <button type="button" class="model-trigger" :data-jury-model-trigger="card.judgeId" :disabled="busy" @click="modelOpen = modelOpen === card.judgeId ? null : card.judgeId">
+            <span>{{ card.modelAlias }}</span>
+            <ArenaIcon name="chevron-down" :size="14" />
+          </button>
+          <div v-if="modelOpen === card.judgeId" class="model-menu" role="listbox" aria-label="选择模型">
+            <button v-for="model in availableModels" :key="model.id" type="button" role="option" :aria-selected="model.id === card.modelId" :class="{ active: model.id === card.modelId }" @click="chooseModel(card.judgeId, model.id)">
+              {{ model.alias }}
+              <small>{{ model.source === 'ai' ? '个人模型' : '演示裁判' }}</small>
+            </button>
+          </div>
+        </div>
+        <div v-else class="model-static">{{ card.modelAlias }}</div>
+
+        <div v-if="card.user && card.assistant" class="seat-score">
+          <div><small>我方</small><strong>{{ card.user.map(value => Math.round(value)).join(' · ') }}</strong></div>
+          <div><small>AI 对手</small><strong>{{ card.assistant.map(value => Math.round(value)).join(' · ') }}</strong></div>
+        </div>
+        <p v-else-if="card.status === 'failed'" class="seat-reason failed">此席未完成，其他评委结果仍可查看。</p>
+        <p v-else class="seat-reason">{{ card.status === 'pending' ? '等待调用后显示五维评分与评语' : '评阅完成后显示五维评分与评语' }}</p>
+        <p v-if="card.reason" class="seat-reason">{{ card.reason }}</p>
+        <button v-if="card.seat && card.status === 'failed' && !readOnly" type="button" class="seat-retry" :disabled="busy" @click="retry(card.seat.id)">
+          <ArenaIcon name="rotate-ccw" :size="13" />重试此席
+        </button>
+      </article>
+      <div v-if="!seatCards.length" class="seat-empty">
+        <ArenaIcon name="users" :size="22" />
+        <span>先选择评委，席位卡会在这里排开。</span>
+      </div>
+    </div>
+
+    <Modal
+      :visible="customOpen"
+      :render-to-body="false"
+      :footer="false"
+      :closable="!busy"
+      align-center
+      width="min(560px, calc(100vw - 24px))"
+      modal-class="neon-judge-modal"
+      @cancel="customOpen = false"
+    >
+      <template #title>
+        <span class="modal-title"><ArenaIcon name="scale" :size="17" />自定义 AI 裁判风格</span>
+      </template>
+      <div class="judge-form" data-judge-modal>
+        <label>
+          <span>裁判名称</span>
+          <input v-model="name" maxlength="40" placeholder="例如：严苛逻辑学家 / 温和引导导师" />
+        </label>
+        <label>
+          <span>评判侧重与打分风格</span>
+          <textarea v-model="role" maxlength="300" rows="4" placeholder="例如：对滑坡谬误与偷换概念零容忍，优先把票投给前提界定更清晰、反驳更直接的一方。" />
+        </label>
+        <div class="visibility-block">
+          <div>
+            <strong>裁判库可见性</strong>
+            <p>默认只对自己可见；公开后其他用户也能在裁判池中选用。</p>
+          </div>
+          <div class="segmented" role="group" aria-label="裁判库可见性">
+            <button type="button" :class="{ active: !publish }" :aria-pressed="!publish" @click="publish = false">私密保存</button>
+            <button type="button" :class="{ active: publish }" :aria-pressed="publish" @click="publish = true">公开到裁判库</button>
+          </div>
+        </div>
+
+        <section v-if="ownedCustomJudges.length" class="custom-manage" aria-label="我的自定义裁判">
+          <h4>我的自定义裁判</h4>
+          <div class="manage-list">
+            <div v-for="judge in ownedCustomJudges" :key="judge.id" class="manage-row">
+              <div><strong>{{ judge.name }}</strong><span>{{ judge.public ? '已公开' : '仅自己可见' }}</span></div>
+              <template v-if="judge.public">
+                <Button size="mini" :disabled="busy" @click="changeVisibility(judge, false)">撤回公开</Button>
+              </template>
+              <template v-else-if="confirmPublish === judge.id">
+                <Button size="mini" type="primary" :disabled="busy" @click="changeVisibility(judge, true)">确认公开裁判</Button>
+                <Button size="mini" @click="confirmPublish = undefined">取消公开</Button>
+              </template>
+              <Button v-else size="mini" :disabled="busy" @click="confirmPublish = judge.id">公开裁判</Button>
+            </div>
+          </div>
+        </section>
+        <p v-if="notice" class="judge-modal-notice" role="alert">{{ notice }}</p>
+        <div class="judge-modal-actions">
+          <button type="button" class="judge-cancel" :disabled="busy" @click="customOpen = false">取消</button>
+          <button type="button" class="judge-save" :disabled="busy || !name.trim() || !role.trim()" @click="createJudge">
+            <ArenaIcon name="plus-circle" :size="13" />{{ busy ? '正在保存…' : '加入裁判团' }}
+          </button>
+        </div>
+      </div>
+    </Modal>
   </section>
 </template>
 
 <style scoped>
 .jury { margin-block: 22px; border: 1px solid var(--app-border); border-radius: var(--app-radius-panel); padding: 16px; }
-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-h3, h4 { margin: 0; font-family: var(--app-serif); }
-details { margin-block: 12px; }
-summary { cursor: pointer; }
-.judge-form { display: grid; gap: 10px; margin-block: 10px; }
-.judge-form input, .judge-form textarea, select { display: block; width: 100%; padding: 6px; border: 1px solid var(--app-input-border); border-radius: 8px; background: var(--app-surface); color: inherit; }
-.pool { list-style: none; padding: 0; }
-.pool li { padding-block: 8px; border-bottom: 1px solid var(--app-border); overflow-wrap: anywhere; }
-.pool span { margin-inline-start: 10px; color: var(--app-text-muted); }
-.pool p { margin-block: 4px; }
-.judge-choice { display: inline-flex; align-items: center; gap: 5px; margin: 4px 10px 4px 0; }
-.model-choice { display: block; margin-block: 8px; }
-.jury-score { margin-block: 15px; }
-.jury-score span { margin-inline-start: 8px; font-variant-numeric: tabular-nums; }
-table { width: 100%; text-align: left; }
-th, td { padding: 4px; }
-meter { width: min(60%, 110px); }
-.jury-report { margin: 0; min-width: 0; padding: 20px; border-color: var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
-.jury-report h3 { font-size: 16px; }
-.jury-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.jury-report .judge-gold { color: var(--df-amber-900); background: var(--df-gold-light); }
-.jury-report .judge-primary { color: var(--df-surface); background: var(--df-pro); }
-.jury-report fieldset { min-width: 0; padding: 8px 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
-.jury-report .judge-choice { padding: 5px 8px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-lg); background: var(--df-surface); }
-.jury-report .judge-choice:has(input:checked) { border-color: var(--df-pro); color: var(--df-pro); }
-.jury-report .model-grid, .jury-report .seat-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
-.jury-report .model-choice, .jury-report .seat-results li { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
-dialog { box-sizing: border-box; width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 20px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); color: var(--df-ink); background: var(--df-surface); }
-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.jury-report { display: grid; gap: 14px; margin: 0; min-width: 0; padding: 20px; border-color: var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.jury-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.jury-title-block { min-width: 0; flex: 1 1 420px; }
+.jury-title-block h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; color: var(--df-ink); font-size: 14px; font-weight: 700; }
+.jury-title-block h3 .arena-icon { color: var(--df-pro); }
+.jury-title-block > p { margin: 4px 0 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.6; }
+.vote-badge { padding: 2px 10px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-pill); color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; font-weight: 700; }
+.jury-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.jury-action { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 6px 11px; border: 1px solid transparent; border-radius: var(--df-radius-xl); font-size: 12px; font-weight: 600; }
+.jury-action:disabled { opacity: .55; }
+.judge-gold { border-color: var(--df-amber-200); color: var(--df-amber-900); background: var(--df-gold-light); }
+.judge-primary { color: var(--df-surface); background: var(--df-pro); box-shadow: var(--df-shadow-sm); }
+.judge-primary:enabled:hover { background: var(--df-red-700); }
+.jury-notice { margin: 0; padding: 8px 11px; border: 1px solid var(--df-amber-200); border-radius: var(--df-radius-xl); color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; }
+.judge-pool { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: rgb(247 246 242 / .72); }
+.pool-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--df-stone-700); font-size: 11px; font-weight: 600; }
+.pool-heading strong { color: var(--df-pro); font-size: 11px; }
+.judge-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.judge-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 5px 11px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-pill); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; transition: background-color .15s, color .15s, border-color .15s; }
+.judge-chip span { padding: 1px 5px; border-radius: 999px; color: var(--df-stone-500); background: var(--df-stone-100); font-size: 9px; }
+.judge-chip.selected { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
+.judge-chip.selected span { color: var(--df-ink); background: var(--df-stone-100); }
+.judge-chip:disabled { cursor: not-allowed; }
+.pool-empty { color: var(--df-stone-400); font-size: 12px; }
+.seat-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.seat-card { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-surface); }
+.seat-card.is-failed { border-color: var(--df-red-200); background: rgb(253 242 240 / .38); }
+.seat-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.seat-card header div { display: grid; gap: 3px; min-width: 0; }
+.seat-card header strong { color: var(--df-ink); font-size: 13px; overflow-wrap: anywhere; }
+.seat-meta { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.seat-state { flex: none; padding: 2px 7px; border-radius: var(--df-radius-pill); color: var(--df-stone-600); background: var(--df-stone-100); font-size: 10px; font-weight: 600; }
+.seat-card.is-completed .seat-state { color: var(--df-jade); background: var(--df-jade-light); }
+.seat-card.is-failed .seat-state { color: var(--df-pro); background: var(--df-pro-light); }
+.seat-source { display: flex; flex-wrap: wrap; gap: 6px; color: var(--df-stone-500); font-size: 10px; }
+.seat-source span { padding: 2px 7px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-md); background: var(--df-stone-50); }
+.model-picker { position: relative; }
+.model-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 7px 10px; border: 1px solid var(--df-stone-300); border-radius: 10px; color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; }
+.model-trigger:hover { border-color: var(--df-pro); }
+.model-picker.open .model-trigger { border-color: var(--df-pro); box-shadow: 0 0 0 2px rgb(201 59 43 / .12); }
+.model-static { min-height: 34px; padding: 8px 10px; border-radius: 10px; color: var(--df-stone-600); background: var(--df-stone-50); font-size: 12px; }
+.model-menu { position: absolute; top: calc(100% + 5px); right: 0; left: 0; z-index: 12; display: grid; padding: 5px; border: 1px solid var(--df-stone-200); border-radius: 11px; background: var(--df-surface); box-shadow: var(--df-shadow-lg); }
+.model-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 9px; border: 0; border-radius: 7px; color: var(--df-stone-700); background: transparent; text-align: left; font-size: 12px; }
+.model-menu button:hover, .model-menu button.active { color: var(--df-ink); background: var(--df-stone-100); }
+.model-menu small { color: var(--df-stone-400); font-size: 10px; }
+.seat-score { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.seat-score div { padding: 9px; border-radius: 9px; background: var(--df-paper); }
+.seat-score small { display: block; color: var(--df-stone-500); font-size: 10px; }
+.seat-score strong { display: block; margin-top: 3px; color: var(--df-ink); font: 700 11px/1.5 var(--df-font-mono); }
+.seat-reason { margin: 0; color: var(--df-stone-600); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.seat-reason.failed { color: var(--df-pro); }
+.seat-retry { display: inline-flex; align-items: center; justify-content: center; gap: 5px; justify-self: start; padding: 6px 10px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-surface); font-size: 11px; font-weight: 600; }
+.seat-empty { display: grid; justify-items: center; gap: 8px; padding: 20px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); font-size: 12px; }
+.modal-title { display: inline-flex; align-items: center; gap: 7px; color: var(--df-ink); font: 700 18px/1.4 var(--df-font-serif); }
+.modal-title .arena-icon { color: var(--df-pro); }
+.judge-form { display: grid; gap: 14px; }
+.judge-form > label { display: grid; gap: 6px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
+.judge-form input, .judge-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--df-stone-300); border-radius: 11px; color: var(--df-ink); background: var(--df-surface); font: 400 13px/1.6 var(--df-font-body); outline: 0; }
+.judge-form textarea { resize: vertical; }
+.judge-form input:focus, .judge-form textarea:focus { border-color: var(--df-pro); box-shadow: 0 0 0 2px rgb(201 59 43 / .16); }
+.visibility-block { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px; border: 1px solid var(--df-stone-200); border-radius: 11px; background: var(--df-paper); }
+.visibility-block strong { color: var(--df-ink); font-size: 12px; }
+.visibility-block p { margin: 3px 0 0; color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.segmented { display: flex; padding: 3px; border: 1px solid var(--df-stone-200); border-radius: 9px; background: var(--df-surface); }
+.segmented button { padding: 5px 8px; border: 0; border-radius: 6px; color: var(--df-stone-600); background: transparent; font-size: 10px; font-weight: 600; }
+.segmented button.active { color: var(--df-surface); background: var(--df-ink); }
+.custom-manage { display: grid; gap: 8px; padding-top: 4px; }
+.custom-manage h4 { margin: 0; color: var(--df-ink); font-size: 12px; }
+.manage-list { display: grid; gap: 6px; }
+.manage-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding: 8px 10px; border: 1px solid var(--df-stone-200); border-radius: 9px; }
+.manage-row > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; }
+.manage-row strong { color: var(--df-ink); font-size: 12px; }
+.manage-row span { color: var(--df-stone-500); font-size: 10px; }
+.judge-modal-notice { margin: 0; color: var(--df-pro); font-size: 12px; }
+.judge-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.judge-cancel, .judge-save { min-height: 34px; padding: 7px 13px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+.judge-cancel { border: 1px solid var(--df-stone-200); color: var(--df-stone-600); background: var(--df-surface); }
+.judge-save { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--df-amber-700); color: var(--df-surface); background: var(--df-gold); }
+.judge-save:disabled { opacity: .55; }
+
+@media (min-width: 768px) {
+  .seat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  .jury-actions, .jury-action { width: 100%; }
+  .jury-action { flex: 1 1 100%; }
+}
+</style>
+
+<style>
+.neon-judge-modal { border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); box-shadow: var(--df-shadow-xl); }
+.neon-judge-modal .arco-modal-header { border-bottom: 1px solid var(--df-stone-100); }
+.neon-judge-modal .arco-modal-content { padding: 18px 20px 20px; }
 </style>

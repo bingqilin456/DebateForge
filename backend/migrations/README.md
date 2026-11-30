@@ -1,8 +1,8 @@
 # T02 版本化数据库迁移
 
-RC1 包含 30 个迁移文件（`00001`–`00027`、`00029`–`00031`），共创建 26 张业务表。`00028` 在现有历史中没有对应文件，后续版本应在当前最大编号之后新增。原文批注沿用 `00015` 的 `turn_annotations.content_json`，`00018` 用于创建训练分析表。通过迁移 CLI 显式执行迁移和播种。T02 的验收见 [Phase 2 最终验收](../../docs/acceptance/PHASE2_FINAL_ACCEPTANCE.md) 和 [种子与持久化验收](../../docs/acceptance/T02_SEEDS_PERSISTENCE_ACCEPTANCE.md)。
+RC1 包含 30 个迁移文件（`00001`–`00027`、`00029`–`00031`），共创建 26 张业务表。`00028` 在现有历史中没有对应文件，后续版本应在当前最大编号之后新增。原文批注沿用 `00015` 的 `turn_annotations.content_json`，`00018` 用于创建训练分析表。通过迁移 CLI 显式执行迁移和播种。T02 的验收见 [Phase 2 最终验收](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/PHASE2_FINAL_ACCEPTANCE.md) 和 [种子与持久化验收](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T02_SEEDS_PERSISTENCE_ACCEPTANCE.md)。
 
-2026 年 11 月 8 日最终独立技术审查及项目负责人人工验收通过，完整 T02 已结项。00007–00010、测试及重启持久化验证已验收，M01/M02 关闭；M03 受控诊断及已接受的验证/恢复边界继续延期，详见 [风险登记](../../docs/planning/TASKS.md#t02-迁移延期问题登记)。原六份 SQL 保持不变；负责人仅授权本轮提交/推送，不创建 PR、不合并或推进后续开发。
+2026 年 11 月 8 日最终独立技术审查及项目负责人人工验收通过，完整 T02 已结项。00007–00010、测试及重启持久化验证已验收，M01/M02 关闭；M03 受控诊断及已接受的验证/恢复边界继续延期，详见 [风险登记](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/planning/TASKS.md#t02-迁移延期问题登记)。原六份 SQL 保持不变；负责人仅授权本轮提交/推送，不创建 PR、不合并或推进后续开发。
 
 ## 入口与执行顺序
 
@@ -138,7 +138,7 @@ Goose 根库运行时只引入其所需的少量通用包。`go mod tidy` 还会
 
 在固定 `127.0.0.1:13307/siyige_test`、`siyige_test_migrator` 实际从 12 升到 13，输出 `applied=1`；隔离迁移测试重跑 `applied=0`，历史共 0–13、八张业务表、七条外键。CI 空库预期同步为 `applied=13`，旧迁移文件保持原样。未迁移开发或生产库。后续下一候选编号为 00015，实施前再次核对远程分支。
 
-业务专项证据、测试环境与启动见 [后端验收记录](../../docs/acceptance/T14_STYLE_BACKEND_ACCEPTANCE.md)。
+业务专项证据、测试环境与启动见 [后端验收记录](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T14_STYLE_BACKEND_ACCEPTANCE.md)。
 
 ## V2-03 / 00014 自定义辩题可空
 
@@ -150,7 +150,7 @@ Goose 根库运行时只引入其所需的少量通用包。`go mod tidy` 还会
 
 迁移集成测试已补充可空性与两条语义的断言（NULL 可写入、非 NULL 的非法 ID 仍被外键拒绝），空库预期版本计数同步为 `applied=14`、历史 0–14。
 
-2026-11-18，已获授权在固定隔离库执行 `00014`。首次 `up` 输出 `applied=1`，重跑 `applied=0`，专项用例验证列可空及外键约束。证据见 [V2-03 验证记录](../../docs/planning/V2_03_PRIVATE_TOPIC_DESIGN.md#隔离-mysql-验证记录2026-11-18)。下一候选编号为 00015，实施前再次核对远程分支。
+2026-11-18，已获授权在固定隔离库执行 `00014`。首次 `up` 输出 `applied=1`，重跑 `applied=0`，专项用例验证列可空及外键约束。证据见 [V2-03 验证记录](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/planning/V2_03_PRIVATE_TOPIC_DESIGN.md#隔离-mysql-验证记录2026-11-18)。下一候选编号为 00015，实施前再次核对远程分支。
 
 ## V2-04 / 00015 原文批注
 

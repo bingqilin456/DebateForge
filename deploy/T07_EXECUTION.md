@@ -1,6 +1,6 @@
 # T07 收尾执行包
 
-当前状态见 [T07 验收](../docs/acceptance/T07_DEPLOYMENT_PREPARATION_ACCEPTANCE.md)。以下探针只操作负责人已授权的实验项目。所有现场输出只回传 PASS/BLOCKED、状态码、脱敏请求 ID、计数、完整镜像 ID 与清理结果。
+当前状态见 [T07 验收](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T07_DEPLOYMENT_PREPARATION_ACCEPTANCE.md)。以下探针只操作负责人已授权的实验项目。所有现场输出只回传 PASS/BLOCKED、状态码、脱敏请求 ID、计数、完整镜像 ID 与清理结果。
 
 ## 实验项目 Go 413 透传
 

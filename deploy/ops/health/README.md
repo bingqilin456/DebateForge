@@ -87,4 +87,4 @@ python -B -m unittest discover -s deploy/ops/health -p 'test_*.py'
 - **应用回退**在 A2-R 已完成本地同卷验证。目标环境仍待核对回退镜像、数据卷及 Schema 兼容。
 - 未在真实 Compose 项目、真实容器或目标主机上运行；未连接任何生产数据库、证书或模型。
 - 备份状态文件格式仍是本地约定；A 工作线已交付备份/恢复工具，但其输出尚未生成该状态文件，对接时须按其真实输出对齐字段。
-- 单测、CLI 冒烟与目标环境待办见 [T16 验证记录](../../../docs/acceptance/T16_OPERATIONS_VALIDATION.md)。
+- 单测、CLI 冒烟与目标环境待办见 [T16 验证记录](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T16_OPERATIONS_VALIDATION.md)。

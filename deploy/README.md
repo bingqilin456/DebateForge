@@ -2,7 +2,7 @@
 
 本配置用于后续获准的 Linux 单机隔离实跑和首次受控发布。默认只有 Nginx 通过宿主机回环 80/443 可达。Go 位于专用代理网与数据库网，MySQL 和迁移容器只在数据库网。两个后端网络均为内部网络。应用只允许 `disabled` 或 `fake`，配置不提供供应商密钥或模型出网。先获准在隔离环境使用 Fake 验证部署与 HTTPS。真实 DeepSeek 调用和公网开放分别审查并授权。真实模型公网试运行须先通过 [T07-COST-01](../docs/planning/TASKS.md#t07-cost-01-供应商硬预算缺失) 的费用控制验收及独立审查，审查网络与模型配置，取得负责人单独授权。
 
-Compose、Nginx、MySQL 沿用 [ADR-008](../docs/decisions/DECISIONS.md#adr-008-单机-compose-部署与基本运维)。Go 与 Node 构建镜像沿用项目工具链版本。Go 运行镜像使用固定版本的 Alpine 和自带 BusyBox 提供最小运行环境及健康探针；也可在后续评估较大的 Debian slim。官方镜像许可随内容分发，Nginx 为 BSD-2-Clause，MySQL Community 为 GPLv2，Go 为 BSD-3-Clause，Node.js 为 MIT，Alpine 基础组件按包授权（含 BusyBox GPLv2）。无新增应用依赖。 [Docker 官方镜像](https://hub.docker.com/search?image_filter=official) · [Alpine 组件许可](https://pkgs.alpinelinux.org/)
+Compose、Nginx、MySQL 沿用 [ADR-008](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/decisions/DECISIONS.md#adr-008-单机-compose-部署与基本运维)。Go 与 Node 构建镜像沿用项目工具链版本。Go 运行镜像使用固定版本的 Alpine 和自带 BusyBox 提供最小运行环境及健康探针；也可在后续评估较大的 Debian slim。官方镜像许可随内容分发，Nginx 为 BSD-2-Clause，MySQL Community 为 GPLv2，Go 为 BSD-3-Clause，Node.js 为 MIT，Alpine 基础组件按包授权（含 BusyBox GPLv2）。无新增应用依赖。 [Docker 官方镜像](https://hub.docker.com/search?image_filter=official) · [Alpine 组件许可](https://pkgs.alpinelinux.org/)
 
 ## 1. 获准后准备隔离环境
 
@@ -156,4 +156,4 @@ done
 - 用独立获准的隔离 Fake 夹具验证超时、失败后不计完成轮及不重复落库，禁止靠真实模型刷限额。核对模型 45 秒、首轮请求 60 秒、Go socket 65 秒、Nginx 读取间隔 68 秒、浏览器 70 秒。Fake 冒烟覆盖代理和应用链路，真实 AI 回复、费用控制及公网 HTTPS 证据后续单列。
 - **AC07 重启子集。** 记下首轮会话 ID、完成轮数与消息数，刷新后再退出重登，按原会话 hash 读取本人详情。依次重启 `app`、`mysql`，每次先等 ready 恢复，再确认同一会话仍为 1 轮、2 条消息且没有重新生成。核对 Compose 项目命名卷未更换。另对 Go 做一次受控重建，验证 Nginx 能重新解析 Go 容器地址。
 
-完整三轮、总结和历史由后续业务阶段验收，独立备份恢复演练归 T16。实际授权、静态证据和待执行项见 [T07 验收记录](../docs/acceptance/T07_DEPLOYMENT_PREPARATION_ACCEPTANCE.md)。
+完整三轮、总结和历史由后续业务阶段验收，独立备份恢复演练归 T16。实际授权、静态证据和待执行项见 [T07 验收记录](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T07_DEPLOYMENT_PREPARATION_ACCEPTANCE.md)。

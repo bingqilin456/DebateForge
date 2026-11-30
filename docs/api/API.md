@@ -13,7 +13,7 @@
 
 产品 V2 的整体开发与验收待安排。V2-03 已按本地隔离 MySQL、Fake 联调和前端 Mock 的证据范围签收。
 
-**T03 当前增量（2026 年 11 月 8 日）：四条认证接口已通过有条件独立审查与人工验收，原延期风险保留；T05 四接口无收费实现、累计验证与新会话独立复审 PASS，三关人工验收通过，无收费范围正式结项；真实模型链路仍待另行授权验证。** 当前 Cookie 名、配置及验证边界见下文和 [认证记录](../acceptance/T03_AUTH_ACCEPTANCE.md)。T01 业务字段、状态码、错误码和参数保持不变；历史“全部业务未实现”说明保留当时语境。
+**T03 当前增量（2026 年 11 月 8 日）：四条认证接口已通过有条件独立审查与人工验收，原延期风险保留；T05 四接口无收费实现、累计验证与新会话独立复审 PASS，三关人工验收通过，无收费范围正式结项；真实模型链路仍待另行授权验证。** 当前 Cookie 名、配置及验证边界见下文和 认证记录。T01 业务字段、状态码、错误码和参数保持不变；历史“全部业务未实现”说明保留当时语境。
 
 2026 年 11 月 6 日，T01 固定 Phase 1 的 8 个业务接口；11 月 7 日项目负责人确认契约设计通过人工验收，T01 已结项。仅代表接口契约设计完成，不代表业务代码已实现。业务实现按 [TASKS](../planning/TASKS.md) 分批交付。历史分页、完整三轮、显式重试与总结仍以 [架构草案](../architecture/ARCHITECTURE.md#phase-2-api-草案) 为设计参考。
 
@@ -21,7 +21,7 @@
 
 ## 接口清单与实现状态
 
-**2026-11-14 T14-STYLE 后端增量：** 创建支持自主选择 `ai_style`，策略 GET/POST 已按 A1 定稿契约实现并使用 Fake 与隔离 MySQL 验证，见 [专项记录](../acceptance/T14_STYLE_BACKEND_ACCEPTANCE.md)。2026-11-15 A3 已交付 SSE 后端和本地代理；完整浏览器 AC12/AC16 待 B1/B2 交付后联调，真实体验未执行。
+**2026-11-14 T14-STYLE 后端增量：** 创建支持自主选择 `ai_style`，策略 GET/POST 已按 A1 定稿契约实现并使用 Fake 与隔离 MySQL 验证，见 专项记录。2026-11-15 A3 已交付 SSE 后端和本地代理；完整浏览器 AC12/AC16 待 B1/B2 交付后联调，真实体验未执行。
 
 以下按当前工作区源码核对。真实启动入口向 [NewBusinessRouter](../../backend/internal/platform/business.go) 注入认证、辩题、辩论 Handler，注册 2 个健康接口、4 个认证接口、1 个辩题接口和 12 个辩论/历史/总结/策略/批注/流式接口，共 19 个；V2-13 复盘另新增 2 个独立接口（见 §16），默认关闭。**当前有效健康契约为 `/api/health/live`、`/api/health/ready`**。历史 `/health/live`、`/health/ready` 未注册，返回 `404 not_found`，不提供兼容别名。未注入认证 Handler 的两参构造只保留健康测试用途。
 
@@ -47,7 +47,7 @@
 | GET | `/api/v1/debates/{id}/annotations` | 只读本场原文批注批次 | 已实现（V2-04 切片，仅 Fake 与显式本地测试配置） | 200 |
 | POST | `/api/v1/debates/{id}/turns/{turn_id}/annotations/retry` | 手动补做未启动或已失败的批注 | 已实现（V2-04 切片，仅 Fake 与显式本地测试配置） | 201、200、202 |
 
-本文与 OpenAPI `paths` 记录 **19 个已实现操作**（其中 17 个为 V1 冻结契约，2 个为 V2-04 批注增量，后者仅在显式本地测试配置下启用）。T05 无收费范围独立复审 PASS、人工验收通过并正式结项；T09 轮次状态机、显式重试、租约恢复、T10 结构化总结与重试及 T11 本人历史分页接口已在后端实现；赛制驱动（`quick_3`/`standard_4`）已实现，默认四轮。真实模型验收仍待另行授权，未部署。首批契约与验收矩阵见 [Phase 3 A 整合 Spec](../planning/PHASE3_A_INTEGRATION_SPEC.md)。
+本文与 OpenAPI `paths` 记录 **19 个已实现操作**（其中 17 个为 V1 冻结契约，2 个为 V2-04 批注增量，后者仅在显式本地测试配置下启用）。T05 无收费范围独立复审 PASS、人工验收通过并正式结项；T09 轮次状态机、显式重试、租约恢复、T10 结构化总结与重试及 T11 本人历史分页接口已在后端实现；赛制驱动（`quick_3`/`standard_4`）已实现，默认四轮。真实模型验收仍待另行授权，未部署。首批契约与验收矩阵见 Phase 3 A 整合 Spec。
 
 **V2-13 复盘另有 2 个已在代码中实现、默认关闭的接口**（见 §16）；本轮**未**把它们登记进 OpenAPI `paths`，登记属于整合事项，避免与并行分支争写同一份机器规范。
 
@@ -67,7 +67,7 @@
 
 `GET /api/health/ready` 归 T02。数据库短超时连通且必要配置就绪时返回 `200` 与 `{"status":"ready"}`，否则为 `503` 与 `{"status":"not_ready"}`。路径不带业务版本 `/v1`，无认证，固定 JSON，无模型调用。
 
-T02 当前已实现 [ready Handler](../../backend/internal/platform/health.go)，最多使用 3 秒请求 Context 调用数据库 Ping，响应包含 `X-Request-ID` 和 `Cache-Control: no-store`。缺失或非法启动配置会直接启动失败；配置有效但数据库不可达时，live 返回 200、ready 返回 503。`503 {"status":"not_ready"}` 是健康响应，不套业务错误信封。此前 [接入记录](../acceptance/T02_DATABASE_CONNECTION_ACCEPTANCE.md) 和 [dotenv 记录](../acceptance/T02_DOTENV_ACCEPTANCE.md) 保留各自日期的历史证据，其中旧健康路径不再作为当前调用地址。
+T02 当前已实现 [ready Handler](../../backend/internal/platform/health.go)，最多使用 3 秒请求 Context 调用数据库 Ping，响应包含 `X-Request-ID` 和 `Cache-Control: no-store`。缺失或非法启动配置会直接启动失败；配置有效但数据库不可达时，live 返回 200、ready 返回 503。`503 {"status":"not_ready"}` 是健康响应，不套业务错误信封。此前 接入记录 和 dotenv 记录 保留各自日期的历史证据，其中旧健康路径不再作为当前调用地址。
 
 未知路由返回 404，已知路径不支持的方法返回 405，意外 panic 返回受控 500。错误 JSON：
 
@@ -110,7 +110,7 @@ T02 当前已实现 [ready Handler](../../backend/internal/platform/health.go)�
 
 OpenAPI 用 Cookie `apiKey` 表达 Session，用 Header `apiKey` 表达 CSRF；要求二者的 POST 放在同一个安全要求对象中，语义为同时满足。T03 已替换 Cookie 名占位符：机器规范对应当前本地服务器，`SessionCookie.name` 为 `siyige_session_dev`，`x-https-cookie-name` 记录 `__Host-siyige_session`；HTTPS 客户端须按该名称替换，不能沿用开发 Cookie。不添加 JWT、Bearer 或 Authorization Header。
 
-`AUTH_ORIGIN` 默认为 `http://127.0.0.1:5173`，配置可规范化协议默认端口；请求中的 Origin 必须与规范形式精确匹配且只有一个头值。重复/合并 Origin 或 CSRF 头失败为 403；重复同名 Session Cookie 为 401。HTTP 配置仅回环 IP；HTTPS 可域名/IP，Cookie 自动开启 Secure。本机 dev/test 保持回环，T07 的 deploy 模式要求 HTTPS Origin 和固定内部数据库，隔离实跑及部署待另行授权。 [T03 记录](../acceptance/T03_AUTH_ACCEPTANCE.md) · [T07 部署准备](../../deploy/README.md)
+`AUTH_ORIGIN` 默认为 `http://127.0.0.1:5173`，配置可规范化协议默认端口；请求中的 Origin 必须与规范形式精确匹配且只有一个头值。重复/合并 Origin 或 CSRF 头失败为 403；重复同名 Session Cookie 为 401。HTTP 配置仅回环 IP；HTTPS 可域名/IP，Cookie 自动开启 Secure。本机 dev/test 保持回环，T07 的 deploy 模式要求 HTTPS Origin 和固定内部数据库，隔离实跑及部署待另行授权。 T03 记录 · [T07 部署准备](../../deploy/README.md)
 
 ### 请求字段
 
@@ -563,7 +563,7 @@ Schema 不推定数据库内部字段都是 HTTP 字段：例如 `user_id`、`pa
 - **复用同一认领内核**：`client_request_id` 幂等、`attempt_version` 版本检查、90 秒租约、并发配额与普通发送共用。禁止为流式另建幂等键。
 - 鉴权、限流、请求校验、并发配额**在发送任何事件之前**完成；这些阶段失败仍返回普通 HTTP JSON（信封同其余接口）。
 - `generating` 期间的重复请求按约定返回 `202` JSON，不进入事件流。
-- completed 同键重放为 200 SSE `start` → `done`，复用已存结果，不调用模型或发送 delta；start 的 request_id 对应本次 HTTP。202 完整信封与普通发送一致；事件前错误包括 400/401/403/404/409/413/429/500/503，保持 JSON。可复制的完整四事件、202、普通错误及恢复 fixture 见 [跨成员样例](../planning/PHASE3_A_INTEGRATION_SPEC.md#t15-core-冻结契约与可复制样例)。
+- completed 同键重放为 200 SSE `start` → `done`，复用已存结果，不调用模型或发送 delta；start 的 request_id 对应本次 HTTP。202 完整信封与普通发送一致；事件前错误包括 400/401/403/404/409/413/429/500/503，保持 JSON。可复制的完整四事件、202、普通错误及恢复 fixture 见 跨成员样例。
 
 事件序列固定四个，名称不得改为 `chunk` 等别名：
 
@@ -648,21 +648,21 @@ data: {"turn":{...},"completed_rounds":3,"status":"active"}
 
 八个辩论与辩题业务接口已装配到真实 main。HTTP 入口对轮次生成、轮次重试与总结生成请求使用 60 秒预算、模型 45 秒、数据库短事务 3 秒；普通查询接口保留 5 秒短预算。并发“全局 2”仅指单个 Go 进程内所有用户合计，不提供跨实例协调。分钟防刷 6 次也适用于重放，每日 20 次只计新认领（含显式重试与总结生成成功认领），失败也计入；内存计数重启会丢失。
 
-AI_MODE 默认 disabled，显式 fake 仅用于无收费联调；真实 deepseek 模式目前装配 T07 单次 trialGenerator，仅 Linux/内部中继可用，尚不具备完整 Demo 所需总结与流式能力；最小改造方案见 [首批 Spec](../planning/PHASE3_A_INTEGRATION_SPEC.md#本地完整-demo-与-5-场评测的最小方案)，真实调用仍需独立授权。技术证据见 [T05 记录](../acceptance/T05_FIRST_TURN_ACCEPTANCE.md)，Fake 成功不代表真实模型已验收。
+AI_MODE 默认 disabled，显式 fake 仅用于无收费联调；真实 deepseek 模式目前装配 T07 单次 trialGenerator，仅 Linux/内部中继可用，尚不具备完整 Demo 所需总结与流式能力；最小改造方案见 首批 Spec，真实调用仍需独立授权。技术证据见 T05 记录，Fake 成功不代表真实模型已验收。
 
 ## Phase 2 接口晋升说明
 
-原 [架构草案](../architecture/ARCHITECTURE.md#phase-2-api-草案) 中的 4 个 Phase 2 接口（`GET /api/v1/debates`、`POST /api/v1/debates/{id}/turns/{turn_id}/retry`、`POST /api/v1/debates/{id}/summary`、`GET /api/v1/debates/{id}/summary`）均已落地并晋升至本文与 OpenAPI `paths`。SSE 已是 Phase 3 必要 P0，后端与本地代理已实现并验证，完整浏览器 AC12 仍待 B 联调，见 [专项记录](../acceptance/T15_CORE_BACKEND_ACCEPTANCE.md)；自主流派选择和策略 GET/POST 已按 T14-STYLE 实现。
+原 [架构草案](../architecture/ARCHITECTURE.md#phase-2-api-草案) 中的 4 个 Phase 2 接口（`GET /api/v1/debates`、`POST /api/v1/debates/{id}/turns/{turn_id}/retry`、`POST /api/v1/debates/{id}/summary`、`GET /api/v1/debates/{id}/summary`）均已落地并晋升至本文与 OpenAPI `paths`。SSE 已是 Phase 3 必要 P0，后端与本地代理已实现并验证，完整浏览器 AC12 仍待 B 联调，见 专项记录；自主流派选择和策略 GET/POST 已按 T14-STYLE 实现。
 
 ## 核对差异与待确认问题
 
 1. **健康路径差异已裁定**：2026 年 11 月 8 日负责人明确以 `/api/health/live`、`/api/health/ready` 为准；本轮同步前端、测试和当前运行文档。历史验收及学习笔记中的旧路径保留历史语境，不作为新契约，也不提供兼容别名。
 2. **Session Cookie 名已在 T03 具体化**：HTTP 开发为 `siyige_session_dev`，HTTPS 策略为 `__Host-siyige_session`；OpenAPI 占位符已替换，安全属性与 T01 一致。
-3. **当前契约与实现边界**：Phase 2 的赛制驱动轮次、显式重试、总结和分页已实现；T14-STYLE 自主流派选择与策略卡后端已实现；SSE 和总结 V2 等增量尚未实现。策略卡契约已在下节及 [T14 Spec](../planning/T14_STYLE_SPEC.md) 定稿；P1 谬误存储/API 仍待其子项细化。
+3. **当前契约与实现边界**：Phase 2 的赛制驱动轮次、显式重试、总结和分页已实现；T14-STYLE 自主流派选择与策略卡后端已实现；SSE 和总结 V2 等增量尚未实现。策略卡契约已在下节及 T14 Spec 定稿；P1 谬误存储/API 仍待其子项细化。
 
 ## 14. GET/POST /api/v1/debates/{id}/strategy（T14-STYLE）
 
-策略是会话下的单份资源，帮助用户自身立场破题，结合已保存的对手 ai_style；不会成为正式消息或计轮。创建会话不调用模型；仅用户点击「生成赛前策略」才 POST。页面进入、刷新、历史及重登只 GET，未开始不自动生成。完整行为和验收见 [T14-STYLE Spec](../planning/T14_STYLE_SPEC.md)。
+策略是会话下的单份资源，帮助用户自身立场破题，结合已保存的对手 ai_style；不会成为正式消息或计轮。创建会话不调用模型；仅用户点击「生成赛前策略」才 POST。页面进入、刷新、历史及重登只 GET，未开始不自动生成。完整行为和验收见 T14-STYLE Spec。
 
 GET 要求 Session/所有权；POST 额外要求精确 Origin/CSRF。不存在和越权统一 404。首次生成与失败重试仅在会话尚无任何 turn 时认领，否则 409 round_conflict；已完成重放和在途查询不受此新认领条件限制。
 
@@ -684,7 +684,7 @@ generating 仅含 status/attempt_version；failed 增加受控 error_code（mode
 
 ## 15. GET /api/v1/debates/{id}/annotations 与 POST .../turns/{turn_id}/annotations/retry（V2-04）
 
-原文批注是 V2-04 的独立分析能力：在正式轮次提交成功之后，对本次双方新增原文生成 **0–3 条**带原句锚点的训练反馈。它与轮次、总结、策略各自拥有独立的状态、版本与表，**不改变** `debates.completed_rounds`、`debates.status`、轮次状态机、SSE 事件契约或任何既有响应字段。设计与锚点契约见 [V2-04 设计](../planning/V2_04_ANNOTATION_ANCHOR_DESIGN.md)。
+原文批注是 V2-04 的独立分析能力：在正式轮次提交成功之后，对本次双方新增原文生成 **0–3 条**带原句锚点的训练反馈。它与轮次、总结、策略各自拥有独立的状态、版本与表，**不改变** `debates.completed_rounds`、`debates.status`、轮次状态机、SSE 事件契约或任何既有响应字段。设计与锚点契约见 V2-04 设计。
 
 新生成批注分五类。用户发言使用 `strength`（我方亮点）、`fallacy`（我方漏洞）或 `evidence`（论据补强），陪练发言使用 `ai_weakness`（敌方破绽）或 `ai_threat`（敌方杀招）。读取接口保留历史记录中的 `possible_logic_gap`、`insufficient_support`、`unclear_scope`、`opponent_weakness` 和 `opponent_strength`。
 
@@ -846,39 +846,3 @@ generating 仅含 status/attempt_version；failed 增加受控 error_code（mode
 | `GET /debates` | 保留本人历史分页，列表行增加 `review_status`，取值为 `pending`、`completed` 或 `failed`。示例和他人的公开复盘没有本人的对局行。 |
 
 写入沿用同源、Session 与 CSRF 校验。公开查询及导出均禁用缓存，导出只读已保存内容。道场每题首次答对才增加 5 ELO，且与积分变更一并提交。
-
-## T01 文档任务的历史验证记录
-
-2026 年 11 月 8 日完成技术自查，待项目负责人最终验收；不替代完整 T02、T03 或 T05 的业务验收。
-
-| 检查 | 实际结果 |
-| --- | --- |
-| YAML 语法及 OpenAPI 规范 | 无重复 YAML 键；`openapi-spec-validator 0.9.0` 验证 OpenAPI 3.1.1 通过。 |
-| 引用及 Schema | 200 个本地 `$ref` 全部可解析，28 个共享 Schema 通过 JSON Schema 结构检查。 |
-| 示例与字段 | 原有 13 个 Markdown JSON 示例全部保留且通过对应 Schema；21 个 OpenAPI 请求、响应及参数示例通过类型、格式和已定义字段检查。 |
-| Markdown/OpenAPI 一致性 | 10 个方法/路径完全对应；8 个业务接口的成功/失败 HTTP 状态及错误码逐项一致。 |
-| 安全及实现边界 | 路径参数、Origin、Session/CSRF 的同时满足关系、204 无正文、2 个 implemented / 8 个 planned 和 4 个 Phase 2 草案索引通过核对。 |
-| 当前路由与调用方 | OpenAPI 已实现路径与 Gin `/api` 路由组一致；前端默认请求和页面提示同步为 `/api/health/live`。 |
-| 文档链接 | 84 个本地链接及锚点检查通过。 |
-| 后端回归 | `go test ./...`、`go vet ./...`、`go build ./...` 通过；`gofmt -l cmd internal tests` 无输出。默认 MySQL 集成测试跳过，不计为真实数据库验证。 |
-| 前端回归 | `npm test` 的 10 个测试全部通过；`npm run typecheck`、`npm run build` 通过。 |
-| 变更范围 | 与开始时未提交工作区比对，本次仅变更下列 15 个交付文件；未改 Handler、Gin 路由实现、后端启动实现、依赖锁文件或历史验收记录。`git diff --check` 通过。 |
-
-本次文件范围：
-
-- API 交付：`docs/api/API.md`、`docs/api/openapi.yaml`。
-- 路径说明与决定：`README.md`、`AGENTS.md`、`docs/architecture/ARCHITECTURE.md`、`docs/decisions/DECISIONS.md`、`docs/planning/PLAN.md`、`docs/planning/TASKS.md`。
-- 相关调用和测试：`frontend/src/api/health.ts`、`frontend/src/api/health.test.ts`、`frontend/src/App.vue`、`backend/internal/platform/router_test.go`、`backend/internal/platform/health_test.go`、`backend/cmd/server/main_test.go`、`backend/tests/integration/database_test.go`。
-
-验证器仅安装在 Git 忽略的 `.cache/api-docs/python-deps`，没有加入 Go/npm 产品依赖。该工具是持续维护的开源 OpenAPI 验证 CLI，采用 Apache-2.0；替代方案是使用官方 OpenAPI Schema 配合 JSON Schema 验证器。本次选择和用法依据其 [官方文档](https://openapi-spec-validator.readthedocs.io/en/latest/)。临时生成、检查脚本和开始时的文件哈希保存在 `.cache/api-docs/`，不作为仓库交付文件。
-
-从仓库根目录复核规范的实际命令：
-
-```powershell
-$env:PYTHONPATH = Join-Path (Get-Location) '.cache/api-docs/python-deps'
-python -m openapi_spec_validator docs/api/openapi.yaml
-```
-
-路径修正遵循测试先行：新增前端默认请求用例在修正前因 HTTP 404 失败，修正后全套通过；旧后端路径用例在同步前也观测到 404。本机受限沙箱无法连接临时回环 HTTP 服务，最初前端测试因此出现网络失败；在允许回环访问的执行环境重跑通过，未把沙箱失败计为通过。
-
-本次未显式启用真实 MySQL 集成测试，未执行浏览器/Vite 端到端冒烟、真实模型调用或部署；没有 Git 提交、推送或任务结项操作。后续认证客户端联调前需确认并替换 Cookie 名占位符；进入其他业务任务仍按各自授权和前置验收执行。

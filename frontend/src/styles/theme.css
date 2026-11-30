@@ -131,6 +131,15 @@
   --df-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
   --df-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
   --df-shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
+  /* 双层宣纸卡片：一级纯白主卡，二级暖灰内嵌块。 */
+  --df-card-bg: #ffffff;
+  --df-card-border: #e7e5e4;
+  --df-card-radius: 16px;
+  --df-card-shadow: 0 1px 3px rgb(24 24 27 / 0.05);
+  --df-inset-bg: #fafaf9;
+  --df-inset-paper: #f7f6f2;
+  --df-inset-border: #e7e5e4;
+  --df-inset-radius: 12px;
   --df-z-local: 10;
   --df-z-header: 30;
   --df-z-overlay: 50;
@@ -182,6 +191,22 @@ body {
   outline: 2px solid var(--app-accent);
   outline-offset: 3px;
   border-radius: var(--app-radius-control);
+}
+
+/* 全站双层卡片：一级主卡只允许这一套白底、细边、16px 圆角与轻投影。 */
+.df-card {
+  background: var(--df-card-bg);
+  border: 1px solid var(--df-card-border);
+  border-radius: var(--df-card-radius);
+  box-shadow: var(--df-card-shadow);
+}
+
+/* 二级内嵌块使用暖灰纸色，不加阴影，避免大卡套小卡。 */
+.df-inset {
+  background: var(--df-inset-bg);
+  border: 1px solid var(--df-inset-border);
+  border-radius: var(--df-inset-radius);
+  box-shadow: none;
 }
 
 /* 全站链接统一为墨黑文字、hover 印章红，彻底清掉浏览器默认蓝/紫。

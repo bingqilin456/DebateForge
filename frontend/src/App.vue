@@ -379,7 +379,16 @@ main { width: min(880px, calc(100% - 32px)); margin: 28px auto 48px; }
 main.wide-main { width: min(1280px, calc(100% - 32px)); margin-top: 24px; }
 main.guest-main { width: min(440px, calc(100% - 32px)); margin-top: clamp(24px, 8vh, 80px); }
 .guest-main .intro { text-align: center; margin-bottom: 22px; }
-.neon-model-dialog { overflow: hidden; border-radius: var(--app-radius-panel); box-shadow: 0 16px 48px #29252430; }
+.neon-model-dialog {
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--df-card-border);
+  border-radius: var(--app-radius-panel);
+  box-shadow: 0 16px 48px #29252430;
+}
+.neon-model-dialog .arco-modal-header { position: sticky; top: 0; z-index: 2; background: #fff; }
 /* Arco 锁滚动时写入打开瞬间的 body 像素宽度，保留随视口变化的宽度。 */
 body:has(.neon-model-dialog) { width: auto !important; }
 .showcase-actions { margin-bottom: 12px; }
@@ -388,7 +397,7 @@ h1 { margin: 12px 0; font: 700 clamp(26px, 4vw, 36px)/1.4 var(--app-serif); }
 h2 { margin-top: 0; font-size: 21px; }
 p { line-height: 1.8; }
 .intro > p:last-child, .scope-note { color: var(--app-text-muted); }
-.card { padding: 28px; border: 1px solid #e5e1d9; border-radius: var(--app-radius-panel); background: #fff; box-shadow: 0 2px 10px rgba(55,45,33,.035); margin-bottom: 24px; }
+.card { padding: 28px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); margin-bottom: 24px; }
 .page-feedback { color: var(--app-error-text); padding: 12px 16px; background: var(--app-error-bg); border-radius: var(--app-radius-control); overflow-wrap: anywhere; }
 .scope-note { display: flex; align-items: flex-start; gap: 7px; margin-top: 26px; padding: 13px 15px; border-top: 1px solid #e7e5e4; color: #78716c; font-size: 11px; line-height: 1.65; }
 .scope-note .arena-icon { flex: none; margin-top: 2px; color: #b48a3e; }

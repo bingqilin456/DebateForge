@@ -115,7 +115,7 @@ async function submit() {
 
 <style scoped>
 .auth-shell { display: grid; gap: 12px; width: 100%; max-width: 440px; margin-inline: auto; }
-.auth-card { position: relative; width: 100%; padding: 26px 28px 24px; overflow: hidden; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); color: var(--df-ink); background: var(--df-surface); box-shadow: 0 12px 34px rgb(41 37 36 / .08); }
+.auth-card { position: relative; width: 100%; padding: 26px 28px 24px; overflow: hidden; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); color: var(--df-ink); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); }
 .auth-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 5px; background: linear-gradient(90deg, var(--df-pro), var(--df-amber-500), var(--df-jade)); }
 .auth-brand { display: flex; align-items: center; gap: 11px; padding-bottom: 18px; border-bottom: 1px solid var(--df-stone-100); }
 .brand-seal { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px; color: var(--df-surface); background: var(--df-pro); box-shadow: var(--df-shadow-sm); font: 700 19px var(--df-font-serif); }
@@ -139,8 +139,8 @@ async function submit() {
 .auth-switch { display: block; margin: 8px auto 0; color: var(--df-stone-600); font-size: 11px; }
 .auth-divider { display: flex; align-items: center; gap: 9px; margin: 18px 0 11px; color: var(--df-stone-400); font-size: 9px; }
 .auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--df-stone-100); }
-.auth-example { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--df-teal-200); border-radius: 12px; color: var(--df-jade); background: var(--df-jade-light); text-decoration: none; transition: background-color .15s, transform .15s; }
-.auth-example:hover { background: var(--df-teal-100); transform: translateY(-1px); }
+.auth-example { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); color: var(--df-jade); background: var(--df-inset-bg); box-shadow: none; text-decoration: none; transition: background-color .15s, border-color .15s; }
+.auth-example:hover { border-color: var(--df-teal-200); background: var(--df-card-bg); }
 .example-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; color: var(--df-surface); background: var(--df-jade); }
 .auth-example > span:nth-child(2) { display: grid; gap: 3px; min-width: 0; }
 .auth-example strong { color: var(--df-jade); font-size: 12px; }

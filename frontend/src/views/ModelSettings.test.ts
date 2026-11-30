@@ -30,30 +30,29 @@ function mountSettings() {
 
 afterEach(() => { cleanup?.() })
 
-it('统一展示主模型与附加裁判席，并支持裁判模型测试连接', async () => {
+it('统一展示主模型与裁判席内嵌条，裁判席只保留移除操作', async () => {
   const { host, request } = mountSettings()
   await vi.waitFor(() => expect(host.textContent).toContain('已配置模型'))
   await vi.waitFor(() => expect(host.textContent).toContain('裁判二号'))
   expect(host.textContent).toContain('用于对辩、教练批注、队友/框架/锦囊、修订重评、道场 AI 与默认裁判')
   expect(host.textContent).toContain('用于多模型裁判团分票')
-  expect(host.querySelectorAll('.model-card').length).toBe(2)
+  expect(host.querySelectorAll('.model-row').length).toBe(2)
 
-  const judgeCard = host.querySelectorAll('.model-card')[1] as HTMLElement
-  const testButton = [...judgeCard.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('测试连接'))
-  expect(testButton).toBeTruthy()
-  testButton!.click()
-  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/judges/models/7/test', expect.anything()))
-  await vi.waitFor(() => expect(judgeCard.textContent).toContain('连接正常'))
+  const [mainRow, judgeRow] = [...host.querySelectorAll<HTMLElement>('.model-row')]
+  expect(mainRow!.textContent).toContain('主模型')
+  expect([...mainRow!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['测试', '移除'])
+  expect(judgeRow!.textContent).toContain('裁判席')
+  expect([...judgeRow!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['移除'])
+  expect(request).not.toHaveBeenCalledWith('/api/v1/judges/models/7/test', expect.anything())
 })
 
-it('切换服务商时填充模型预设并展示对应官方教程', async () => {
+it('点击服务商卡时填充模型预设并展示对应官方教程', async () => {
   const { host } = mountSettings()
   await vi.waitFor(() => expect(host.textContent).toContain('已配置模型'))
+  expect(host.querySelector('select')).toBeNull()
 
-  const select = host.querySelector<HTMLSelectElement>('#neon-provider')!
   const modelInput = host.querySelector<HTMLInputElement>('#neon-model-id')!
-  select.value = 'openai'
-  select.dispatchEvent(new Event('change'))
+  host.querySelector<HTMLButtonElement>('[data-provider="openai"]')!.click()
   await nextTick()
   expect(modelInput.value).toBe('gpt-4o-mini')
   expect(modelInput.placeholder).toBe('gpt-4o-mini')
@@ -62,8 +61,7 @@ it('切换服务商时填充模型预设并展示对应官方教程', async () =
   expect(docs.target).toBe('_blank')
   expect(docs.rel).toBe('noopener noreferrer')
 
-  select.value = 'doubao'
-  select.dispatchEvent(new Event('change'))
+  host.querySelector<HTMLButtonElement>('[data-provider="doubao"]')!.click()
   await nextTick()
   expect(modelInput.value).toBe('')
   expect(modelInput.placeholder).toContain('ep-')

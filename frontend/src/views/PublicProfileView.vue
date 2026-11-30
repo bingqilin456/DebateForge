@@ -98,8 +98,8 @@ onMounted(async () => {
 .public-profile { display: grid; gap: 16px; margin: 4px auto 42px; font-family: var(--df-font-body); }
 .back-button { display: inline-flex; align-items: center; gap: 7px; justify-self: start; min-height: 34px; padding: 7px 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-lg); color: var(--df-stone-600); background: var(--df-surface); font-size: 12px; font-weight: 600; text-decoration: none; box-shadow: var(--df-shadow-sm); }
 .back-button:hover { color: var(--df-ink); background: var(--df-stone-50); }
-.neon-card { min-width: 0; padding: 20px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
-.profile-hero { display: grid; gap: 20px; background: linear-gradient(135deg, var(--df-surface) 0%, rgb(254 249 236 / .72) 100%); }
+.neon-card { min-width: 0; padding: 20px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); }
+.profile-hero { display: grid; gap: 20px; background: var(--df-card-bg); }
 .hero-identity { display: flex; align-items: center; gap: 15px; min-width: 0; }
 .hero-avatar { width: 66px; height: 66px; border-radius: 18px; background: linear-gradient(to bottom right, var(--df-pro), var(--df-amber-600)); box-shadow: var(--df-shadow-sm); font-size: 30px; }
 .hero-identity > div { min-width: 0; }
@@ -107,7 +107,7 @@ onMounted(async () => {
 .hero-identity h1 { margin: 4px 0 3px; color: var(--df-ink); font: 700 clamp(24px, 3vw, 32px)/1.3 var(--df-font-serif); overflow-wrap: anywhere; }
 .hero-identity p { margin: 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.6; }
 .profile-hero :deep(.profile-stats) { margin-top: 0; }
-.profile-hero :deep(.profile-stats div) { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-surface); }
+.profile-hero :deep(.profile-stats div) { padding: 12px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); box-shadow: none; }
 .profile-hero :deep(dt) { color: var(--df-stone-500); font-size: 10px; }
 .profile-hero :deep(dd) { margin-top: 4px; color: var(--df-ink); font-size: 17px; font-weight: 700; }
 .reports-section { display: grid; gap: 15px; }
@@ -116,8 +116,8 @@ onMounted(async () => {
 .section-heading p { margin: 4px 0 0; color: var(--df-stone-500); font-size: 11px; line-height: 1.6; }
 .report-count { padding: 3px 9px; border-radius: var(--df-radius-pill); color: var(--df-amber-800); background: var(--df-gold-light); font-size: 10px; font-weight: 600; }
 .report-grid { display: grid; gap: 9px; }
-.report-card { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-ink); background: var(--df-paper); text-decoration: none; transition: background-color .15s, border-color .15s, transform .15s; }
-.report-card:hover { border-color: var(--df-amber-200); background: var(--df-surface); transform: translateY(-1px); }
+.report-card { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 12px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); color: var(--df-ink); background: var(--df-inset-bg); box-shadow: none; text-decoration: none; transition: background-color .15s, border-color .15s; }
+.report-card:hover { border-color: var(--df-amber-200); background: var(--df-card-bg); }
 .report-mark { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; color: var(--df-pro); background: var(--df-pro-light); }
 .report-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
 .report-copy strong { color: var(--df-ink); font: 700 13px/1.5 var(--df-font-serif); overflow-wrap: anywhere; }

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Modal } from '@arco-design/web-vue'
 import { createNeonCatalogApi, neonCategoryLabels } from '../../api/neonCatalog'
 import type { ApiClient } from '../../api/client'
-import type { DebateDifficulty, NeonOpponent, NeonOpponentDraft, NeonTopic, NeonTopicDraft } from '../../types/api'
+import type { DebateDifficulty, NeonOpponent, NeonOpponentDraft, NeonTopic, NeonTopicCategory, NeonTopicDraft } from '../../types/api'
 import { CUSTOM_TOPIC_BACKGROUND_MAX_CHARS, CUSTOM_TOPIC_TITLE_MAX_CHARS } from '../../shared/limits'
 
 const props = defineProps<{ client: ApiClient; topics: NeonTopic[]; opponents: NeonOpponent[]; disabled: boolean; showManagement: boolean }>()
@@ -37,6 +37,12 @@ const topicDraft = ref<NeonTopicDraft>(emptyTopic())
 const opponentDraft = ref<NeonOpponentDraft>(emptyOpponent())
 const ownTopics = computed(() => props.topics.filter(item => item.owned))
 const ownOpponents = computed(() => props.opponents.filter(item => item.owned))
+const topicCategories = Object.entries(neonCategoryLabels) as [NeonTopicCategory, string][]
+const difficultyOptions: { value: DebateDifficulty; label: string }[] = [
+  { value: 'beginner', label: '入门' },
+  { value: 'varsity', label: '校队' },
+  { value: 'national', label: '国赛级' },
+]
 const canSaveTopic = computed(() => !!topicDraft.value.title.trim() && [...topicDraft.value.title].length <= CUSTOM_TOPIC_TITLE_MAX_CHARS
   && [...topicDraft.value.background].length <= CUSTOM_TOPIC_BACKGROUND_MAX_CHARS)
 function validField(value: string, max: number) { return !!value.trim() && [...value].length <= max }
@@ -163,18 +169,52 @@ function confirmVisibility() {
     <form v-if="editorKind" @submit.prevent="save">
       <fieldset :disabled="pending || disabled || !!savedItem">
         <template v-if="editorKind === 'topics'">
-          <label>辩题 <input v-model="topicDraft.title" required /></label>
-          <label>分类 <select v-model="topicDraft.category"><option v-for="(label, category) in neonCategoryLabels" :key="category" :value="category">{{ label }}</option></select></label>
-          <label>辩题背景 <textarea v-model="topicDraft.background" rows="3"></textarea></label>
-          <label v-if="!editTopicId">交锋难度
-            <select v-model="topicDifficulty"><option value="beginner">入门</option><option value="varsity">校队</option><option value="national">国赛级</option></select>
-          </label>
+          <div class="field">
+            <label for="topic-title">辩题</label>
+            <input id="topic-title" v-model="topicDraft.title" required />
+          </div>
+          <div class="field">
+            <span id="topic-category-label" class="field-label">分类</span>
+            <div class="chip-group" role="radiogroup" aria-labelledby="topic-category-label">
+              <button v-for="[value, label] in topicCategories" :key="value" type="button" class="chip"
+                :class="{ active: topicDraft.category === value }" role="radio"
+                :aria-checked="topicDraft.category === value" @click="topicDraft.category = value">{{ label }}</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="topic-background">辩题背景</label>
+            <textarea id="topic-background" v-model="topicDraft.background" rows="3"></textarea>
+          </div>
+          <div v-if="!editTopicId" class="field">
+            <span id="topic-difficulty-label" class="field-label">交锋难度</span>
+            <div class="chip-group" role="radiogroup" aria-labelledby="topic-difficulty-label">
+              <button v-for="option in difficultyOptions" :key="option.value" type="button" class="chip"
+                :class="{ active: topicDifficulty === option.value }" role="radio"
+                :aria-checked="topicDifficulty === option.value" @click="topicDifficulty = option.value">{{ option.label }}</button>
+            </div>
+          </div>
         </template>
         <template v-else>
-          <label>辩手名称 <input v-model="opponentDraft.name" required /></label>
-          <label>风格标签 <input v-model="opponentDraft.tag" required /></label>
-          <label>难度 <select v-model="opponentDraft.difficulty"><option value="beginner">入门</option><option value="varsity">校队</option><option value="national">国赛级</option></select></label>
-          <label>辩手人设 <textarea v-model="opponentDraft.persona" rows="3" required></textarea></label>
+          <div class="field">
+            <label for="opponent-name">辩手名称</label>
+            <input id="opponent-name" v-model="opponentDraft.name" required />
+          </div>
+          <div class="field">
+            <label for="opponent-tag">风格标签</label>
+            <input id="opponent-tag" v-model="opponentDraft.tag" required />
+          </div>
+          <div class="field">
+            <span id="opponent-difficulty-label" class="field-label">难度</span>
+            <div class="chip-group" role="radiogroup" aria-labelledby="opponent-difficulty-label">
+              <button v-for="option in difficultyOptions" :key="option.value" type="button" class="chip"
+                :class="{ active: opponentDraft.difficulty === option.value }" role="radio"
+                :aria-checked="opponentDraft.difficulty === option.value" @click="opponentDraft.difficulty = option.value">{{ option.label }}</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="opponent-persona">辩手人设</label>
+            <textarea id="opponent-persona" v-model="opponentDraft.persona" rows="3" required></textarea>
+          </div>
         </template>
       </fieldset>
       <label class="visibility"><input v-model="published" type="checkbox" :disabled="pending || disabled" /> 公开给其他用户选用</label>
@@ -200,7 +240,7 @@ function confirmVisibility() {
 </template>
 
 <style scoped>
-.catalog-editor { margin: 1rem 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: 14px; background: white; }
+.catalog-editor { margin: 1rem 0; padding: 14px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); }
 summary { cursor: pointer; color: var(--df-ink); font: 600 13px/1.5 var(--df-font-body); }
 .editor-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; padding: 3px; border-radius: 999px; background: var(--df-stone-100); }
 button { padding: 6px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--df-stone-700); font: 600 12px/16px var(--df-font-body); cursor: pointer; }
@@ -216,13 +256,18 @@ fieldset { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0; border
 .editor-actions button { padding: 8px 14px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: white; }
 .editor-actions .submit { border-color: var(--df-pro); color: white; background: var(--df-pro); }
 .editor-actions .submit:hover:not(:disabled) { background: var(--df-red-700); }
-label { display: grid; gap: 5px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
-input, select, textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: white; color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); transition: border-color .15s, box-shadow .15s; }
-input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
+.field { display: grid; gap: 6px; min-width: 0; }
+.field label, .field-label { color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
+.chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 6px 12px; border: 1px solid var(--df-stone-200); border-radius: 999px; background: var(--df-card-bg); color: var(--df-stone-600); font: 600 12px/16px var(--df-font-body); }
+.chip:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); }
+.chip.active { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+input, textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: var(--df-card-bg); color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); transition: border-color .15s, box-shadow .15s; }
+input:focus, textarea:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
 .visibility-confirm { display: grid; gap: 6px; color: var(--df-stone-600); font-size: 13px; line-height: 1.7; }
 .visibility-confirm p { margin: 0; }
 .management-error { margin: 0; padding: 8px 10px; border-radius: 9px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; }
-:global(.neon-catalog-modal .arco-modal) { border-radius: 16px; border: 1px solid var(--df-stone-200); box-shadow: var(--df-shadow-xl); }
+:global(.neon-catalog-modal .arco-modal) { border-radius: var(--df-card-radius); border: 1px solid var(--df-card-border); box-shadow: var(--df-card-shadow); }
 :global(.neon-catalog-modal .arco-modal-header) { padding: 18px 20px 8px; }
 :global(.neon-catalog-modal .arco-modal-content) { padding: 12px 20px 20px; }
 </style>

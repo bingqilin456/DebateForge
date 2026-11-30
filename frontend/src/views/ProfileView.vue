@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { Alert, Modal } from '@arco-design/web-vue'
 import { getLeaderboard, getProfile, saveProfile, type ProfileIdentity } from '../api/profile'
 import ProfileAvatar from '../components/ProfileAvatar.vue'
@@ -40,7 +40,7 @@ const pageCount = computed(() => Math.max(1, Math.ceil(history.value.total / his
 const profile = ref<Awaited<ReturnType<typeof getProfile>>>()
 const profileError = ref(false)
 const leaderboard = ref<Awaited<ReturnType<typeof getLeaderboard>>>()
-const leaderboardOpen = ref(false)
+const leaderboardOpen = ref(true)
 const rankPage = ref(1)
 const rankPages = computed(() => leaderboard.value ? Math.max(1, Math.ceil(leaderboard.value.total / leaderboard.value.page_size)) : 1)
 const loadingRanks = ref(false)
@@ -121,19 +121,41 @@ async function toggleRanks(event: Event) {
   else void findMyRank()
 }
 
+const chartGradientId = useId()
+const CHART = { left: 52, right: 456, top: 16, bottom: 150 }
 const points = computed(() => {
   const history = profile.value?.elo_history ?? []
+  if (!history.length) return []
   const lowest = Math.min(...history.map(event => event.elo))
   const highest = Math.max(...history.map(event => event.elo))
   const spread = Math.max(highest - lowest, 1)
   return history.map((event, i) => ({
-    x: 12 + i / Math.max(history.length - 1, 1) * 456,
-    y: highest === lowest ? 48 : 84 - (event.elo - lowest) / spread * 72,
+    x: CHART.left + i / Math.max(history.length - 1, 1) * (CHART.right - CHART.left),
+    y: highest === lowest ? (CHART.top + CHART.bottom) / 2
+      : CHART.bottom - (event.elo - lowest) / spread * (CHART.bottom - CHART.top),
     elo: event.elo,
     timestamp: event.created_at,
   }))
 })
 const trend = computed(() => points.value.map(point => `${point.x},${point.y}`).join(' '))
+const areaPath = computed(() => {
+  const values = points.value
+  if (!values.length) return ''
+  return `M ${values[0]!.x},${CHART.bottom} L ${values.map(point => `${point.x},${point.y}`).join(' L ')} L ${values.at(-1)!.x},${CHART.bottom} Z`
+})
+const chartTicks = computed(() => {
+  const history = profile.value?.elo_history ?? []
+  if (!history.length) return []
+  const values = history.map(event => event.elo)
+  const highest = Math.max(...values)
+  const lowest = Math.min(...values)
+  if (highest === lowest) return [{ y: (CHART.top + CHART.bottom) / 2, value: highest }]
+  return [
+    { y: CHART.top, value: highest },
+    { y: (CHART.top + CHART.bottom) / 2, value: Math.round((highest + lowest) / 2) },
+    { y: CHART.bottom, value: lowest },
+  ]
+})
 
 function beginEdit() {
   if (!profile.value || blocked.value) return
@@ -147,12 +169,17 @@ function cancelEdit() {
   draft.value = undefined
   editError.value = ''
 }
-function selectKind(kind: ProfileIdentity['avatar_kind']) {
-  if (!draft.value || draft.value.avatar_kind === kind) return
+function chooseSeal(seal: string) {
+  if (!draft.value) return
   imageRequest++
   readingImage.value = false
   editError.value = ''
-  draft.value = { nickname: draft.value.nickname, avatar_kind: kind, avatar_seal: kind === 'seal' ? '辩' : '', avatar_image: '' }
+  draft.value = { nickname: draft.value.nickname, avatar_kind: 'seal', avatar_seal: seal, avatar_image: '' }
+}
+function customSeal(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (!draft.value) return
+  chooseSeal([...value][0] ?? '')
 }
 async function chooseImage(event: Event) {
   const input = event.target as HTMLInputElement
@@ -164,6 +191,7 @@ async function chooseImage(event: Event) {
     editError.value = '请选择不超过 5 MB 的 JPG、PNG 或 WebP 图片。'
     return
   }
+  draft.value = { nickname: draft.value.nickname, avatar_kind: 'image', avatar_seal: '', avatar_image: '' }
   const version = ++imageRequest
   readingImage.value = true
   try {
@@ -269,7 +297,10 @@ watch([currentAuth, authenticated, () => currentAuth.value.state.user?.id], () =
   saving.value = false
   notice.value = ''
   cancelEdit()
-  if (authenticated.value) void loadProfile()
+  if (authenticated.value) {
+    void loadProfile()
+    if (leaderboardOpen.value) void loadRanks(rankPage.value)
+  }
 }, { immediate: true })
 
 watch([() => currentAuth.value, () => currentAuth.value.state.status, () => currentAuth.value.state.user?.id, () => props.pageSize], () => {
@@ -343,14 +374,24 @@ onUnmounted(() => { disposed = true; version++ })
             <h3 id="profile-trend-title">ELO 思辨成长曲线</h3>
           </div>
           <figure v-if="points.length" class="elo-chart">
-            <svg viewBox="0 0 480 96" role="img" :aria-label="`ELO 从 ${points[0]?.elo} 变为 ${points.at(-1)?.elo}`">
-              <path d="M12 48H468 M12 84H468" class="chart-lines" />
+            <svg viewBox="0 0 480 180" role="img" :aria-label="`ELO 从 ${points[0]?.elo} 变为 ${points.at(-1)?.elo}`">
+              <defs>
+                <linearGradient :id="chartGradientId" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#0f766e" stop-opacity=".22" />
+                  <stop offset="100%" stop-color="#0f766e" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <line v-for="tick in chartTicks" :key="tick.y" x1="52" :y1="tick.y" x2="456" :y2="tick.y" class="chart-lines" />
+              <text v-for="tick in chartTicks" :key="`label-${tick.y}`" x="44" :y="tick.y" class="chart-axis-label" text-anchor="end" dominant-baseline="middle">{{ tick.value }}</text>
+              <text x="52" y="172" class="chart-axis-label" text-anchor="start">起点</text>
+              <text x="456" y="172" class="chart-axis-label" text-anchor="end">现在</text>
+              <path :d="areaPath" class="chart-area" :fill="`url(#${chartGradientId})`" />
               <polyline :points="trend" class="chart-trend" />
               <circle v-for="point in points" :key="point.x" :cx="point.x" :cy="point.y" r="3" class="chart-point">
                 <title>{{ new Date(point.timestamp).toLocaleDateString('zh-CN') }} · ELO {{ point.elo }}</title>
               </circle>
             </svg>
-            <figcaption>{{ points[0]?.elo }} → {{ points.at(-1)?.elo }}</figcaption>
+            <figcaption>起始 {{ points[0]?.elo }} → 当前 {{ points.at(-1)?.elo }}</figcaption>
           </figure>
 
           <div v-else class="trend-placeholder" data-elo-trend-placeholder>当前暂无 ELO 成长数据</div>
@@ -360,35 +401,66 @@ onUnmounted(() => { disposed = true; version++ })
       <p v-else-if="profileError" class="profile-state" role="alert">个人资料读取失败。 <button class="profile-button secondary-button" type="button" @click="loadProfile">重试</button></p>
       <p v-else class="profile-state" role="status">正在读取个人资料…</p>
       <p v-if="notice" role="status">{{ notice }}</p>
-      <Modal :visible="!!draft" title="改昵称/头像" :footer="false" :closable="!saving"
-        :mask-closable="false" :esc-to-close="!saving" width="min(420px, calc(100vw - 32px))" @cancel="cancelEdit">
+      <Modal :visible="!!draft" title="修改个人昵称与头像" modal-class="neon-profile-modal" :footer="false" :closable="!saving"
+        :mask-closable="false" :esc-to-close="!saving" width="min(440px, calc(100vw - 32px))" @cancel="cancelEdit">
       <form v-if="draft" id="profile-edit-form" class="profile-form" @submit.prevent="submit">
-        <label>昵称 <input v-model.trim="draft.nickname" maxlength="24" required :disabled="saving" /></label>
-        <fieldset :disabled="saving">
-          <legend>头像</legend>
-          <label><input type="radio" name="avatar-kind" :checked="draft.avatar_kind === 'seal'" @change="selectKind('seal')" /> 印章</label>
-          <label><input type="radio" name="avatar-kind" :checked="draft.avatar_kind === 'image'" @change="selectKind('image')" /> 图片</label>
-        </fieldset>
-        <label v-if="draft.avatar_kind === 'seal'">印章文字 <input v-model.trim="draft.avatar_seal" required maxlength="2" :disabled="saving" aria-describedby="profile-seal-help" /></label>
-        <label v-else>头像图片 <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="saving" @change="chooseImage" /></label>
-        <small v-if="draft.avatar_kind === 'seal'" id="profile-seal-help">印章限 1 个字。</small>
-        <ProfileAvatar v-if="draft.avatar_kind === 'seal' || draft.avatar_image" :profile="draft" />
-        <p v-if="editError" role="alert">{{ editError }}</p>
+        <label class="profile-field">个人昵称
+          <input v-model.trim="draft.nickname" maxlength="24" required :disabled="saving" placeholder="输入你的辩手昵称" />
+        </label>
+        <div class="seal-field">
+          <span class="field-label">选择印章文字头像</span>
+          <div class="seal-choices" role="group" aria-label="印章文字头像">
+            <button
+              v-for="seal in ['辩', '思', '弈', '言', '理', '明', '锋', '策']"
+              :key="seal"
+              type="button"
+              class="seal-choice"
+              :class="{ selected: draft.avatar_kind === 'seal' && draft.avatar_seal === seal }"
+              :disabled="saving"
+              :aria-pressed="draft.avatar_kind === 'seal' && draft.avatar_seal === seal"
+              @click="chooseSeal(seal)"
+            >{{ seal }}</button>
+            <input
+              class="seal-custom"
+              :value="draft.avatar_kind === 'seal' ? draft.avatar_seal : ''"
+              maxlength="1"
+              :disabled="saving"
+              aria-label="自定义印章文字（1 字）"
+              placeholder="自定"
+              @input="customSeal"
+            />
+          </div>
+        </div>
+        <div class="avatar-upload">
+          <span class="field-label">或上传本地图片头像</span>
+          <label class="upload-button">
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+            </svg>
+            {{ readingImage ? '正在读取…' : '选择本地图片' }}
+            <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="saving || readingImage" @change="chooseImage" />
+          </label>
+        </div>
+        <div v-if="draft.avatar_kind === 'seal' || draft.avatar_image" class="avatar-preview">
+          <ProfileAvatar :profile="draft" class="preview-portrait" />
+          <span>{{ draft.avatar_kind === 'seal' ? `印章头像「${draft.avatar_seal || '未选'}」` : '本地图片头像预览' }}</span>
+        </div>
+        <p v-if="editError" class="form-error" role="alert">{{ editError }}</p>
         <div class="profile-controls">
-          <button class="profile-button start-button" type="submit" :disabled="saving || readingImage || (draft.avatar_kind === 'seal' && [...draft.avatar_seal.trim()].length !== 1)">保存资料</button>
           <button class="profile-button" type="button" :disabled="saving" @click="cancelEdit">取消</button>
+          <button class="profile-button start-button save-button" type="submit" :disabled="saving || readingImage || (draft.avatar_kind === 'seal' && [...draft.avatar_seal.trim()].length !== 1) || (draft.avatar_kind === 'image' && !draft.avatar_image)">{{ saving ? '保存中…' : '保存资料' }}</button>
         </div>
       </form>
       </Modal>
 
-      <details class="leaderboard-card profile-card" id="eloLeaderboardDetails" @toggle="toggleRanks">
+      <details class="leaderboard-card profile-card" id="eloLeaderboardDetails" :open="leaderboardOpen" @toggle="toggleRanks">
         <summary>
           <div>
             <h3>
               <svg class="profile-icon crown-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294zM5 21h14" />
               </svg>
-              全站 ELO 思辨排行榜 <span class="fold-hint">（点击可折叠/展开）</span>
+              全站 ELO 思辨排行榜 <span class="fold-hint">（默认展开，点击可折叠）</span>
             </h3>
             <p>按 ELO 积分排名</p>
           </div>
@@ -402,8 +474,10 @@ onUnmounted(() => { disposed = true; version++ })
             <p v-if="loadingRanks" role="status">正在读取排行榜…</p>
             <p v-else-if="rankError" role="alert">排行榜读取失败。 <button class="profile-button secondary-button" type="button" @click="loadRanks(rankPage)">重试</button></p>
             <template v-else-if="leaderboard">
-              <article v-for="ranked in leaderboard.items" :key="ranked.user_id" class="rank-entry">
-                <strong>#{{ ranked.rank }}</strong>
+              <article v-for="ranked in leaderboard.items" :key="ranked.user_id" class="rank-entry"
+                :class="{ own: ranked.user_id === currentAuth.state.user?.id, podium: ranked.rank <= 3 }">
+                <span v-if="ranked.rank <= 3" class="rank-medal" :class="`rank-${ranked.rank}`" :aria-label="`第 ${ranked.rank} 名`">{{ ranked.rank }}</span>
+                <strong v-else class="rank-number">#{{ ranked.rank }}</strong>
                 <ProfileAvatar :profile="ranked" size="small" />
                 <div class="rank-identity">
                   <a :href="`#profile=${ranked.user_id}`">{{ ranked.nickname }}</a>
@@ -669,19 +743,49 @@ onUnmounted(() => { disposed = true; version++ })
   .identity-header { flex-wrap: wrap; }
 }
 .weakness-tags { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; list-style: none; }
-.elo-chart { margin: 20px 0 0; text-align: center; color: var(--df-stone-600); }
-.elo-chart svg { display: block; width: 100%; height: auto; min-height: 120px; }
-.chart-lines { fill: none; stroke: var(--df-stone-200); }
-.chart-trend { fill: none; stroke: var(--df-jade); stroke-width: 2; }
-.chart-point { fill: var(--df-jade); }
-.rank-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 10px; }
+.elo-chart { margin: 16px 0 0; text-align: center; color: var(--df-stone-600); }
+.elo-chart svg { display: block; width: 100%; height: 205px; overflow: visible; }
+.chart-lines { stroke: var(--df-stone-200); stroke-width: 1; stroke-dasharray: 3 5; }
+.chart-axis-label { fill: var(--df-stone-400); font: 500 10px var(--df-font-mono); }
+.chart-area { stroke: none; }
+.chart-trend { fill: none; stroke: var(--df-jade); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart-point { fill: white; stroke: var(--df-jade); stroke-width: 2; }
+.elo-chart figcaption { margin-top: 4px; color: var(--df-stone-500); font-size: 11px; }
+.rank-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 12px; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.rank-entry.podium { background: linear-gradient(to right, #fffdf7, white); }
+.rank-entry.own { border-color: #d6a858; background: #fffaf0; box-shadow: 0 0 0 1px rgb(214 168 88 / .35); }
+.rank-number { flex: none; width: 34px; color: var(--df-stone-500); font: 700 12px/1 var(--df-font-mono); }
+.rank-medal { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 999px; color: white; font: 700 12px/1 var(--df-font-mono); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35); }
+.rank-1 { background: linear-gradient(135deg, #d4a72c, #b48a3e); }
+.rank-2 { background: linear-gradient(135deg, #b8bcc2, #8f959d); }
+.rank-3 { background: linear-gradient(135deg, #c98a55, #a9663a); }
 .rank-identity { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .rank-identity small { display: block; color: var(--df-stone-600); }
 .rank-entry a, .record-actions a { text-decoration: none; }
 .profile-form { display: grid; gap: 12px; color: var(--df-ink); }
-.profile-form > label { display: grid; gap: 4px; }
-.profile-form input:not([type='radio']) { min-width: 0; padding: 8px; border: 1px solid var(--df-stone-200); border-radius: 8px; background: var(--df-paper); }
-.profile-form fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 1px solid var(--df-stone-200); border-radius: 8px; }
-.profile-controls { display: flex; justify-content: flex-end; gap: 8px; }
+.profile-field { display: grid; gap: 5px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
+.profile-field input { min-width: 0; padding: 9px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: white; color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); }
+.profile-field input:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
+.seal-field, .avatar-upload { display: grid; gap: 6px; }
+.field-label { color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
+.seal-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.seal-choice { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--df-stone-200); border-radius: 9px; color: var(--df-stone-700); background: var(--df-paper); font: 700 17px/1 var(--df-font-serif); }
+.seal-choice:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); }
+.seal-choice.selected { border-color: var(--df-pro); color: white; background: var(--df-pro); box-shadow: 0 0 0 3px var(--df-pro-light); }
+.seal-custom { width: 54px; height: 36px; padding: 0 4px; border: 1px dashed var(--df-stone-300); border-radius: 9px; background: white; color: var(--df-ink); text-align: center; font: 700 16px/1 var(--df-font-serif); }
+.seal-custom:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
+.upload-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; padding: 8px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; color: var(--df-stone-700); background: var(--df-stone-50); font: 600 12px/16px var(--df-font-body); cursor: pointer; }
+.upload-button:hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.upload-button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.upload-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+.avatar-preview { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--df-stone-200); border-radius: 12px; color: var(--df-stone-500); background: var(--df-paper); font-size: 11px; }
+.preview-portrait { width: 42px !important; height: 42px !important; border-radius: 12px !important; font-size: 20px !important; }
+.form-error { margin: 0; padding: 8px 10px; border-radius: 8px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; }
+.profile-controls { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }
+.save-button { background: var(--df-pro); }
+.save-button:enabled:hover { background: var(--df-red-700); }
+:global(.neon-profile-modal .arco-modal) { border-radius: 16px; border: 1px solid var(--df-stone-200); box-shadow: var(--df-shadow-xl); }
+:global(.neon-profile-modal .arco-modal-header) { padding: 18px 20px 10px; border-bottom: 1px solid var(--df-stone-100); }
+:global(.neon-profile-modal .arco-modal-content) { padding: 14px 20px 20px; }
 .status.failed { color: var(--df-amber-900); background: var(--df-gold-light); }
 </style>

@@ -7,6 +7,21 @@ export function feedback(error: unknown): string {
   return error instanceof ApiError ? error.message : '操作失败，请稍后手动重试。'
 }
 
+// 这些状态在服务端建轮/鉴权之前即明确拒绝，请求没有落库；
+// 允许用户原地修改后再次发送，不能进入“结果不明”查询轮询。
+const DEFINITE_REJECTIONS = new Set([400, 401, 403, 404, 429])
+function isDefiniteRejection(error: unknown): boolean {
+  return error instanceof ApiError && error.kind === 'http' && DEFINITE_REJECTIONS.has(error.status ?? 0)
+}
+
+function rejectionNotice(error: ApiError): string {
+  const wait = error.retryAfterSeconds
+  if (error.status === 429 && wait !== undefined && !/\d+\s*秒/.test(error.message)) {
+    return `${error.message}（约 ${wait} 秒后可重试）`
+  }
+  return error.message
+}
+
 function mergeTurn(turns: Turn[], incoming: Turn): Turn[] {
   const next = turns.filter(turn => turn.round_no !== incoming.round_no)
   next.push(incoming)
@@ -234,9 +249,18 @@ export function createFirstTurnState(api: DebateApi) {
       }
     } catch (error) {
       if (current()) {
-        uncertain.value = true; sendFailure = feedback(error); notice.value = sendFailure
-        // 认证失效/无权读取时受控结束；其余错误、断线、EOF 无 done 均只能先 GET。
-        needsQuery = !(error instanceof ApiError && (error.status === 401 || error.status === 404))
+        if (isDefiniteRejection(error)) {
+          // 明确拒绝：清理本次 attempt 与 draft 锁（保留输入框文字），绝不查询或锁死输入。
+          attempt = null
+          draft.value = ''
+          uncertain.value = false
+          sendFailure = ''
+          notice.value = rejectionNotice(error as ApiError)
+        } else {
+          uncertain.value = true; sendFailure = feedback(error); notice.value = sendFailure
+          // 网络异常、超时、5xx 与断线无 done 均只能先 GET 已保存状态。
+          needsQuery = true
+        }
       }
     } finally {
       if (current()) { busy.value = false; clearStream() }

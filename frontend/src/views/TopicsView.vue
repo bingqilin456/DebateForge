@@ -10,7 +10,7 @@ import { createNeonCatalogApi, neonCategoryLabels, neonTopicKey } from '../api/n
 import NeonCatalogEditor from '../components/debate/NeonCatalogEditor.vue'
 import TopicPublicReports from '../components/debate/TopicPublicReports.vue'
 import { AI_STYLE_LABELS, DEFAULT_AI_STYLE } from '../debate/styles'
-import type { AIStyle, Debate, DebateDifficulty, DebateTopic, NeonOpponent, NeonTopic, NeonTopicCategory, Stance, Topic } from '../types/api'
+import type { AIStyle, Debate, DebateDifficulty, NeonOpponent, NeonTopic, NeonTopicCategory, Stance, Topic } from '../types/api'
 
 export interface TopicsViewProps {
   auth?: AuthState
@@ -112,8 +112,6 @@ const createdDebate = ref<Debate | null>(null)
 const creationUncertain = ref(false)
 const id = useId()
 const formDisabled = computed(() => blocked.value || loading.value || creating.value || !!createdDebate.value || creationUncertain.value)
-const navigationDisabled = computed(() => blocked.value || creating.value || !!createdDebate.value)
-
 const canSubmit = computed(() => !formDisabled.value && !!selectedTopicId.value && (catalogTopics.value
   ? !!selectedCatalogTopic.value : topics.value.some(topic => topic.id === selectedTopicId.value)))
 watch(creating, value => emit('creating', value), { flush: 'sync' })
@@ -211,17 +209,6 @@ async function create() {
     if (creationUncertain.value) createError.value = '未能确认创建结果，请先查看历史会话，避免重复创建。'
   } finally { if (current(request)) creating.value = false }
 }
-function openHistory() { if (!navigationDisabled.value) emit('open-history') }
-function back() { if (!navigationDisabled.value) emit('back-to-debate') }
-
-// 当前来源下用于展示的题目预览：预设题与自定义题共用同一套会话快照文本。
-const previewTopic = computed<DebateTopic | null>(() => {
-  const selected = selectedCatalogTopic.value
-  if (selected) return { id: selectedTopicId.value, title: selected.title, description: selected.background }
-  const preset = topics.value.find(topic => topic.id === selectedTopicId.value)
-  return preset ?? null
-})
-
 watch([() => currentAuth.value, () => currentAuth.value.state.status, () => currentAuth.value.state.user?.id], () => {
   // 账号变化立即作废在途响应，旧用户的结果不能回填到新视图；草稿随账号清理。
   version++
@@ -249,8 +236,6 @@ onUnmounted(() => { disposed = true; version++ })
       </div>
       <div class="heading-actions">
         <Button :disabled="formDisabled" @click="loadTopics">{{ loading ? '加载中…' : loadError ? '重试加载辩题' : '刷新辩题' }}</Button>
-        <Button v-if="authenticated" type="primary" class="custom-entry" :disabled="formDisabled || catalogLoading"
-          @click="editorKind = 'topics'">自定义新辩题</Button>
       </div>
     </div>
     <section v-if="cup" class="lobby-panel cup-preview" aria-label="思弈杯">
@@ -291,16 +276,17 @@ onUnmounted(() => { disposed = true; version++ })
           <h3 :id="`${id}-opponents-title`"><IconUserGroup aria-hidden="true" />第一步：选择 AI 辩手与持方</h3>
           <div class="persona-actions">
             <Button class="catalog-entry" :disabled="formDisabled || catalogLoading" @click="editorKind = 'opponents'">自定义 AI 辩手</Button>
-          <fieldset :disabled="formDisabled" class="stance-options">
-            <legend>选择你的立场</legend>
-            <label><input v-model="stance" type="radio" :name="`${id}-stance`" value="pro">正方（支持）</label>
-            <label><input v-model="stance" type="radio" :name="`${id}-stance`" value="con">反方（反对）</label>
-          </fieldset>
+            <div class="stance-switch" role="group" aria-label="选择你的立场">
+              <button type="button" :aria-pressed="stance === 'pro'" :disabled="formDisabled" @click="stance = 'pro'">我持正方</button>
+              <button type="button" :aria-pressed="stance === 'con'" :disabled="formDisabled" @click="stance = 'con'">我持反方</button>
+            </div>
           </div>
         </div>
-        <fieldset class="persona-grid" :disabled="formDisabled || !!selectedCupStage" aria-label="AI 辩手卡片">
+        <div class="persona-grid" aria-label="AI 辩手卡片">
           <button
             v-for="opponent in opponentCards" :key="opponent.value" type="button" class="persona-card"
+            :data-opponent-id="opponent.value"
+            :disabled="formDisabled || !!selectedCupStage"
             :aria-pressed="opponentChoice === opponent.value" @click="opponentChoice = opponent.value"
           >
             <span class="persona-heading">
@@ -313,31 +299,22 @@ onUnmounted(() => { disposed = true; version++ })
             </span>
             <span class="muted">{{ opponent.item?.persona || styleDescriptions[opponent.value as AIStyle] }}</span>
           </button>
-        </fieldset>
-        <div class="opponent-settings">
-          <div class="style-field">
-            <label :for="`${id}-ai-style`">AI 陪练流派</label>
-            <select :id="`${id}-ai-style`" v-model="opponentChoice" name="ai_style" :disabled="formDisabled || !!selectedCupStage">
-              <option v-for="(label, value) in AI_STYLE_LABELS" :key="value" :value="value">{{ opponents.find(item => item.official && item.style === value)?.name ?? label }}</option>
-              <option v-for="opponent in availableOpponents" :key="opponent.id" :value="`custom-${opponent.id}`">{{ opponent.name }} · {{ opponent.tag }}</option>
-            </select>
-            <p v-if="selectedOpponent" class="muted">{{ selectedOpponent.persona }}</p>
-          </div>
-          <div class="style-field">
-            <label :for="`${id}-difficulty`">交锋难度</label>
-            <select :id="`${id}-difficulty`" v-model="difficulty" name="difficulty" :disabled="formDisabled || !!selectedCupStage || !!selectedOpponent">
-              <option v-for="(label, value) in difficultyLabels" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </div>
         </div>
-        <label class="practice-option" :for="`${id}-practice`">
+        <p class="auto-hint">
+          <span>点选卡片即选定 AI 辩手，交锋难度自动跟随杯赛或流派带出。</span>
+          <strong>{{ difficultyLabels[difficulty] }}</strong>
+          <span v-if="selectedOpponent" class="persona-note">{{ selectedOpponent.persona }}</span>
+        </p>
+        <label class="practice-line" :for="`${id}-practice`">
           <input :id="`${id}-practice`" v-model="practice" type="checkbox" :disabled="formDisabled" />
-          使用本地演示开练习局（不计正式积分）
+          <span>本地演示练习局（不计正式积分）</span>
         </label>
       </section>
-      <div class="section-heading topic-heading"><h3><IconBook aria-hidden="true" />第二步：选择辩题并进入竞技场</h3></div>
-      <fieldset :disabled="formDisabled" class="topic-options">
-        <legend>选择辩题</legend>
+      <section class="lobby-panel step-panel">
+        <div class="section-heading topic-heading">
+          <h3><IconBook aria-hidden="true" />第二步：选择辩题并进入竞技场</h3>
+          <Button class="custom-entry" :disabled="formDisabled || catalogLoading" @click="editorKind = 'topics'">自定义新辩题</Button>
+        </div>
         <div v-if="catalogTopics" class="topic-filters" aria-label="辩题主题">
           <button type="button" :aria-pressed="topicFilter === 'hot'" @click="topicFilter = 'hot'">热门榜</button>
           <button type="button" :aria-pressed="topicFilter === 'all'" @click="topicFilter = 'all'">全部</button>
@@ -361,66 +338,50 @@ onUnmounted(() => { disposed = true; version++ })
               </span>
             </label>
             <div class="topic-actions">
-              <Button type="secondary" html-type="button" :disabled="formDisabled" @click="startTopic(topic.id)">立即开辩</Button>
+              <button type="button" class="start-debate" :disabled="formDisabled" @click="startTopic(topic.id)">立即开辩</button>
               <TopicPublicReports v-if="topic.item?.public" :topic-id="topic.id" :topic-title="topic.title" />
             </div>
           </article>
         </div>
-      </fieldset>
-      <div v-if="previewTopic" class="topic-preview" data-topic-preview>
-        <p class="muted">本场题目预览（按纯文本展示，创建后保存为快照）</p>
-        <h3>{{ previewTopic.title }}</h3>
-        <p v-if="previewTopic.description" class="description">{{ previewTopic.description }}</p>
-      </div>
-      <p class="muted">你将持{{ stance === 'pro' ? '正方' : '反方' }}，AI 持{{ stance === 'pro' ? '反方' : '正方' }}。请选择一个辩题后创建会话。</p>
-      <Alert v-if="createError" type="error" :title="createError" role="alert" />
-      <p v-if="creationUncertain" role="status">创建结果尚未确认。请先查看历史会话，核实是否已创建，避免重复创建。</p>
-      <p v-if="createdDebate" role="status">会话已创建。</p>
-      <Button type="primary" html-type="submit" :loading="creating" :disabled="!canSubmit">{{ creating ? '创建中…' : '创建会话' }}</Button>
+        <Alert v-if="createError" type="error" :title="createError" role="alert" />
+        <p v-if="creationUncertain" class="lobby-status" role="status">创建结果尚未确认。请先查看历史会话，核实是否已创建，避免重复创建。</p>
+        <p v-if="createdDebate" class="lobby-status" role="status">会话已创建。</p>
+      </section>
     </form>
     <NeonCatalogEditor v-if="authenticated && (catalogTopics || editorKind)" :key="currentAuth.state.user?.id"
       v-model:editor-kind="editorKind" :client="currentAuth.client" :topics="catalogTopics ?? []" :opponents="opponents"
       :show-management="!!catalogTopics" :disabled="formDisabled || catalogLoading" @changed="loadCatalog"
       @topic-created="useCreatedTopic" @opponent-created="useCreatedOpponent" />
-    <div class="view-actions">
-      <Button type="outline" data-nav-debate :disabled="navigationDisabled" @click="back">返回辩论主视图</Button>
-      <Button type="outline" data-nav-history :disabled="navigationDisabled" @click="openHistory">查看历史会话</Button>
-    </div>
   </section>
 </template>
 
 <style scoped>
 .topics-view { display: grid; gap: 24px; min-width: 0; }
-.topics-view form { display: grid; gap: 14px; }
-.view-header, .view-actions, .section-heading, .cup-heading { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.topics-view form { display: grid; gap: 24px; }
+.view-header, .section-heading, .cup-heading { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .view-header { align-items: flex-end; }
 .view-header h2 { margin: 0; color: var(--app-text); font: 700 24px/1.3 var(--app-serif); }
 .view-header p, .cup-heading p { margin: 4px 0 0; }
 .section-heading h3, .cup-heading h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .lobby-panel, .topic-option {
   border: 1px solid var(--app-border);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--app-surface);
   box-shadow: 0 1px 3px rgba(28, 25, 23, .06);
 }
-.lobby-panel { display: grid; gap: 14px; padding: 16px; min-width: 0; }
+.lobby-panel { display: grid; gap: 16px; padding: 20px; min-width: 0; }
 .cup-heading > .arco-btn { color: #78350f; border: 1px solid #fde68a; border-radius: 12px; background: #fffbeb; }
 .cup-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cup-stages button { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--app-surface); text-align: left; }
-.cup-stages button[aria-pressed='true'] { border-color: #d6a858; background: #fffbeb; }
+.cup-stages button { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: #faf9f6; text-align: left; }
+.cup-stages button:hover { border-color: #d6a858; }
+.cup-stages button[aria-pressed='true'] { border-color: #d6a858; background: #fffbeb; box-shadow: 0 0 0 2px #fef3c7; }
 .cup-stages small { color: var(--app-text-muted); }
-fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
-legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
-.stance-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.stance-options label, .practice-option { display: inline-flex; gap: 6px; align-items: center; }
-.stance-options { padding: 4px; border-radius: 12px; background: var(--app-background); }
-.stance-options legend { float: left; margin: 0 4px; align-self: center; }
-.stance-options label { padding: 4px 8px; border-radius: 8px; font-size: 12px; }
-.stance-options label:has(:checked) { background: var(--app-surface); box-shadow: 0 1px 2px rgba(28, 25, 23, .12); }
-.persona-grid, .topic-grid, .opponent-settings { display: grid; gap: 12px; }
+.persona-grid, .topic-grid { display: grid; gap: 12px; }
 .persona-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--app-surface); text-align: left; overflow-wrap: anywhere; }
+.persona-card:hover:not(:disabled) { border-color: #d6d3d1; background: #fffdfb; }
 .persona-card[aria-pressed='true'], .topic-option.selected { border-color: var(--app-pro); box-shadow: 0 0 0 2px var(--app-pro-pale); }
 .persona-card[aria-pressed='true'] { background: var(--app-pro-pale); }
+.persona-card:disabled { cursor: default; opacity: .7; }
 .persona-heading, .persona-meta, .topic-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; }
 .persona-meta { color: var(--app-con); font-size: 11px; }
 .pill, .heat { font-size: 11px; }
@@ -428,41 +389,30 @@ legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
 .topic-rank { background: var(--app-pro-pale); color: var(--app-pro); }
 .heat { color: #92400e; }
 .muted, .description { color: var(--app-text-muted); font-size: 12px; line-height: 1.7; }
-.topic-options { display: grid; gap: 12px; }
 .topic-filters, .topic-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.topic-filters button { padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 8px; color: var(--app-text); background: var(--app-surface); font-size: 12px; }
+.topic-filters button { padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font-size: 12px; }
 .topic-filters button[aria-pressed='true'] { border-color: #1c1917; color: #fff; background: #1c1917; }
-.topic-option { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 16px; overflow-wrap: anywhere; }
+.topic-option { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 16px; overflow-wrap: anywhere; border-radius: 14px; }
 .topic-option label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .topic-content { display: grid; gap: 8px; flex: 1; min-width: 0; }
 .topic-label { width: fit-content; }
 .topic-content strong { font: 700 16px/1.4 var(--app-serif); }
-.topic-actions > .arco-btn { flex: 1; }
-.topic-actions > .arco-btn,
-.topics-view form > .arco-btn-primary { border-radius: var(--app-radius-sm); font-weight: 650; }
-.topic-actions > .arco-btn { color: var(--app-pro); background: var(--app-pro-pale); }
-.topics-view form > .arco-btn-primary:not([disabled]) { color: #fff; background: #c9362b; }
-.topics-view form > .arco-btn-primary:not([disabled]):hover { background: var(--app-pro); }
+.start-debate { flex: 1; min-height: 38px; padding: 8px 14px; border: 0; border-radius: 10px; color: #fff; background: var(--app-pro); box-shadow: 0 1px 2px rgba(28, 25, 23, .12); font: 650 12px/16px var(--df-font-body); }
+.start-debate:hover:not(:disabled) { background: #b33125; }
+.start-debate:disabled { color: #fff; background: var(--df-stone-300); opacity: 1; }
+.topic-actions :deep(.past-reports) { flex: 1; min-height: 38px; margin: 0; padding: 8px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--app-background); font: 600 12px/16px var(--df-font-body); }
+.topic-actions :deep(.past-reports:hover) { border-color: var(--app-pro); color: var(--app-pro); background: var(--app-pro-pale); }
 .description { display: block; white-space: pre-wrap; }
-.view-actions { justify-content: flex-start; }
-.style-field label { display: block; margin-bottom: 8px; font-weight: 600; }
-.style-field select {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--app-input-border);
-  border-radius: var(--app-radius-control);
-  background: var(--app-surface);
-  color: var(--app-text);
-  font: inherit;
-}
-.counter { margin: 6px 0 0; font-size: 12px; color: var(--app-text-muted); }
-.counter.invalid { color: var(--app-danger-text, #cb2634); }
-.topic-preview { padding: 16px; border: 1px dashed var(--app-border); border-radius: var(--app-radius-control); overflow-wrap: anywhere; }
-.topic-preview h3 { margin: 8px 0; white-space: pre-wrap; }
-@media (min-width: 640px) {
-  .lobby-panel { padding: 20px; }
-  .opponent-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+.lobby-status { margin: 0; color: var(--app-text-muted); font-size: 12px; line-height: 1.6; }
+.stance-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--app-border); border-radius: 999px; background: var(--app-background); }
+.stance-switch button { padding: 6px 14px; border: 0; border-radius: 999px; color: var(--app-text-muted); background: transparent; font: 600 12px/16px var(--df-font-body); }
+.stance-switch button[aria-pressed='true'] { color: var(--app-text); background: #fff; box-shadow: 0 1px 3px rgba(28, 25, 23, .14); }
+.stance-switch button:disabled { opacity: .55; }
+.auto-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: #faf9f6; font-size: 11px; line-height: 1.5; }
+.auto-hint strong { color: var(--app-text); font-weight: 650; }
+.persona-note { flex-basis: 100%; color: var(--app-text-muted); }
+.practice-line { justify-self: start; display: inline-flex; align-items: center; gap: 6px; color: var(--app-text-muted); font-size: 11px; line-height: 1.5; cursor: pointer; }
+.practice-line input { accent-color: var(--app-pro); }
 @media (min-width: 768px) {
   .persona-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .topic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -473,21 +423,21 @@ legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
 }
 .heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .heading-actions .arco-btn { min-height: 36px; border-radius: 12px; font-weight: 600; }
-.heading-actions .custom-entry:not([disabled]) { color: white; background: var(--app-text); }
+.custom-entry:not([disabled]) { min-height: 34px; border-radius: 10px; color: white; background: var(--app-text); }
+.custom-entry:not([disabled]):hover { background: var(--df-stone-800); }
 .cup-heading h3, .section-heading h3 { display: flex; align-items: center; gap: 8px; }
 .cup-heading h3 svg { color: #9a671e; }
 .section-heading svg { color: var(--app-con); }
 .topic-heading svg { color: var(--app-pro); }
 .persona-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .catalog-entry:not([disabled]) { min-height: 32px; border-radius: 12px; color: var(--app-con); }
-.opponent-settings select { min-height: 36px; padding-block: 6px; }
-.cup-stages button { background: #faf9f6; }
 .stage-description { color: var(--app-text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .topic-option label { position: relative; }
 .topic-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .topic-option label:has(:focus-visible) { outline: 2px solid var(--app-accent); outline-offset: 3px; border-radius: 4px; }
 .topic-option:hover { box-shadow: 0 4px 6px -1px #18181b19; }
-.topic-option.selected .topic-actions > .arco-btn:not([disabled]) { color: white; background: var(--app-pro); }
+.topics-view :deep(.arco-btn-primary:not([disabled])) { border-color: var(--app-pro); background-color: var(--app-pro); }
+.topics-view :deep(.arco-btn-primary:not([disabled]):hover) { border-color: #b33125; background-color: #b33125; }
 @media (min-width: 1024px) {
   .persona-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

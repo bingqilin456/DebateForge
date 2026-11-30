@@ -2,7 +2,7 @@
 import { ApiError } from '../../api/client'
 import { USER_CONTENT_MAX_CHARS } from '../../shared/limits'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Modal } from '@arco-design/web-vue'
 import { AI_STYLE_LABELS } from '../../debate/styles'
 import type { AuthState } from '../../auth/state'
 import { createDebate, createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
@@ -11,7 +11,6 @@ import { locateAnnotationMarker, locateQuoteText } from '../../shared/locateQuot
 import { localFramework, sampleArguments, useArena } from '../../debate/arena'
 import { useArenaVoice } from '../../debate/arenaVoice'
 import { playArenaSound } from '../../debate/arenaSound'
-import StrategyPanel from './StrategyPanel.vue'
 import ArenaIcon from './ArenaIcon.vue'
 import ArenaProgress from './ArenaProgress.vue'
 import AnnotatedText from './AnnotatedText.vue'
@@ -144,9 +143,10 @@ watch(id, value => {
 })
 watch(draft, value => {
   if (value) input.value = value
-  else if (detail.value?.turns.length) input.value = ''
 })
 watch(nextRound, () => {
+  // 成功进入下一轮时才清空输入；429/400 等明确拒绝时 nextRound 不变，原文必须保留。
+  input.value = ''
   resetTimer()
   frameworkDialog.value = false
   draftNotice.value = ''
@@ -302,15 +302,15 @@ onUnmounted(() => {
 <template>
   <section v-if="invalidRoute" class="card">
     <h2>会话地址无效</h2>
-    <Button @click="newPractice">返回选题</Button>
+    <button type="button" class="empty-secondary" @click="newPractice">返回选题</button>
   </section>
   <template v-else>
     <section v-if="!id" class="card">
       <h2>开始一次辩论练习</h2>
       <p>请前往辩题列表选择辩题、立场和流派。</p>
       <div class="heading-actions">
-        <Button type="primary" :disabled="locked" @click="newPractice">开始新的练习</Button>
-        <Button data-open-history :disabled="locked" @click="emit('open-history')">查看历史会话</Button>
+        <button type="button" class="empty-start" :disabled="locked" @click="newPractice">开始新的练习</button>
+        <button type="button" class="empty-secondary" data-open-history :disabled="locked" @click="emit('open-history')">查看历史会话</button>
       </div>
     </section>
 
@@ -436,16 +436,22 @@ onUnmounted(() => {
                   </Button>
                 </div>
               </div>
-              <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="实时回复预览" :aria-busy="streaming">
-                <h3>第 {{ streamRound }} 轮 · 正在接收回复</h3>
-                <p class="muted">以下为临时片段，尚未确认保存；提交确认后才计入正式消息和完成轮数。</p>
-                <p class="stream-text" data-stream-text aria-live="polite">{{ streamText || '正在等待首个回复片段…' }}</p>
-                <Button data-stop-stream :disabled="props.auth.state.pending" @click="panel.cancelStream">停止等待并查询</Button>
-                <p class="muted">断线或停止等待后先查询已保存状态，不自动重新生成。</p>
+              <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="AI 实时回复" :aria-busy="streaming">
+                <div class="stream-heading">
+                  <span class="message-label">AI 对手</span>
+                  <span class="stream-stage">第 {{ streamRound }} 轮 · 正在回应</span>
+                  <button type="button" class="stream-stop" data-stop-stream :disabled="props.auth.state.pending" @click="panel.cancelStream">
+                    停止
+                  </button>
+                </div>
+                <p class="stream-text" data-stream-text aria-live="polite">{{ streamText || '正在组织回应…' }}</p>
               </section>
               <div v-if="!detail?.turns.length && !streaming" class="feed-system-guide">
-                <ArenaIcon name="gavel" :size="16" />
-                <div><strong>主席台 · 赛制引导</strong>请开始第一轮一辩立论，可直接输入观点。</div>
+                <span class="guide-seal"><ArenaIcon name="gavel" :size="18" /></span>
+                <div>
+                  <strong>本场你持{{ detail?.debate.user_stance === 'pro' ? '正方' : '反方' }} · 一辩立论</strong>
+                  <p>先确立核心定义、价值判准与 2 个主论点，再进入攻辩。发完首轮后，本引导会自动收起。</p>
+                </div>
               </div>
             </div>
             <button v-if="!followFeed" type="button" class="jump-latest" data-jump-latest @click="scrollFeedToBottom"><ArenaIcon name="arrow-down" :size="14" />回到底部</button>
@@ -475,15 +481,28 @@ onUnmounted(() => {
                 <ArenaIcon name="bug" :size="12" />预设漏洞辩词（测排雷）
               </button>
             </div>
-            <fieldset v-if="frameworkDialog" class="framework-options">
-              <legend>生成当前轮的三段论框架？</legend>
-              <p>确认后可能调用已配置的模型。本地框架无需调用模型。</p>
-              <div>
-                <Button size="mini" @click="frameworkDialog = false">取消</Button>
-                <Button size="mini" @click="frameworkDialog = false; setDraft(localFramework)">用本地框架</Button>
-                <Button size="mini" :disabled="Boolean(arenaPending) || !canAdjustDraft" @click="requestDraft('framework')">确认生成</Button>
+            <Modal
+              :visible="frameworkDialog"
+              :footer="false"
+              :hide-title="true"
+              modal-class="neon-framework-modal"
+              width="min(420px, calc(100vw - 24px))"
+              :esc-to-close="true"
+              @cancel="frameworkDialog = false"
+            >
+              <div class="framework-dialog">
+                <div class="framework-dialog-title">
+                  <span class="framework-dialog-icon"><ArenaIcon name="sparkles" :size="16" /></span>
+                  <strong>确认调用大模型生成三段论框架？</strong>
+                </div>
+                <p>将结合本场辩题与对手上轮观点，生成带留空槽位的三段论脚手架，可能消耗少量 API Token。本地模板无需调用模型。</p>
+                <div class="framework-dialog-actions">
+                  <button type="button" class="dialog-button" @click="frameworkDialog = false">取消</button>
+                  <button type="button" class="dialog-button" @click="frameworkDialog = false; setDraft(localFramework)">用本地模板</button>
+                  <button type="button" class="dialog-button primary" :disabled="Boolean(arenaPending) || !canAdjustDraft" @click="requestDraft('framework')">确认调用 AI</button>
+                </div>
               </div>
-            </fieldset>
+            </Modal>
             <p v-if="draftNotice || voiceNotice || arenaError" class="muted composer-notice" role="status">{{ draftNotice || voiceNotice || arenaError }}</p>
             <label for="first-content">{{ nextRound === 1 ? '第一轮发言' : `第 ${nextRound} 轮发言` }}</label>
             <div class="composer-row">
@@ -501,28 +520,36 @@ onUnmounted(() => {
                     @keydown.enter="submitShortcut"
                   />
                   <div class="textarea-footer">
-                    <button
-                      type="button"
-                      class="voice-input-placeholder"
-                      :disabled="!canAdjustDraft && !listening"
-                      :aria-pressed="listening"
-                      @click="toggleVoice"
-                    ><ArenaIcon name="mic" :size="12" />{{ listening ? '停止语音输入' : '语音输入' }}</button>
+                    <span class="composer-shortcut">Ctrl + Enter 发送</span>
                     <span class="char-count">{{ count }} 字</span>
                   </div>
                 </div>
                 <p id="content-help" class="sr-only">{{ count }} / {{ USER_CONTENT_MAX_CHARS }} 个 Unicode 字符；请围绕辩题表达你的论点。</p>
               </div>
-              <Button
-                type="primary"
-                html-type="submit"
-                :class="{ 'send-normal': !draft }"
-                :disabled="!sendable"
-                :loading="busy"
-              >
-                <ArenaIcon name="send" :size="16" />
-                {{ busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
-              </Button>
+              <div class="composer-actions">
+                <button
+                  type="button"
+                  class="composer-voice"
+                  :class="{ listening }"
+                  :disabled="!canAdjustDraft && !listening"
+                  :aria-pressed="listening"
+                  @click="toggleVoice"
+                >
+                  <ArenaIcon name="mic" :size="15" />
+                  <span>{{ listening ? '停止语音' : '语音输入' }}</span>
+                  <i v-if="listening" class="voice-pulse" aria-hidden="true"></i>
+                </button>
+                <Button
+                  type="primary"
+                  html-type="submit"
+                  class="composer-send"
+                  :disabled="!sendable"
+                  :loading="busy"
+                >
+                  <ArenaIcon name="send" :size="16" />
+                  {{ busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
+                </Button>
+              </div>
             </div>
           </form>
 
@@ -562,18 +589,28 @@ onUnmounted(() => {
                 @click="showAnnotations = !showAnnotations"
               >{{ showAnnotations ? '隐藏原文批注' : '显示原文批注' }}</button>
               <details class="tactical-hints" :open="detail.turns.length === 0">
-                <summary><strong><ArenaIcon name="lightbulb" :size="14" />第 {{ nextRound ?? detail.debate.completed_rounds }} 轮攻防锦囊</strong><span><small>点击展开</small><ArenaIcon name="chevron-down" :size="14" /></span></summary>
-                <p v-if="hint">{{ hint.text }} <small>{{ hint.source === 'ai' ? 'AI 提炼' : '本地建议' }}</small></p>
-                <p v-else class="muted">{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或生成当前轮的提示。' }}</p>
-                <Button
-                  size="mini"
-                  :loading="arenaPending === 'hints'"
-                  :disabled="!canAdjustDraft || Boolean(arenaPending)"
-                  @click="assist('hints')"
-                >AI 重新生成</Button>
-                <Button v-if="hint" size="mini" :disabled="!canAdjustDraft" @click="setDraft(hint.text)">填入草稿</Button>
-                <p v-if="arenaError" role="status">{{ arenaError }}</p>
-                <StrategyPanel v-if="railTab === 'coach'" :auth="auth" :detail="detail" :disabled="locked || uncertain" />
+                <summary>
+                  <strong><ArenaIcon name="lightbulb" :size="14" />第 {{ nextRound ?? detail.debate.completed_rounds }} 轮攻防锦囊</strong>
+                  <span class="tactical-grow">点击锦囊可填入输入框</span>
+                  <button
+                    type="button"
+                    class="tactical-regenerate"
+                    :disabled="!canAdjustDraft || Boolean(arenaPending)"
+                    @click.prevent.stop="assist('hints')"
+                  >{{ arenaPending === 'hints' ? '生成中…' : 'AI 重新生成' }}</button>
+                </summary>
+                <button
+                  v-if="hint"
+                  type="button"
+                  class="tactical-tip"
+                  :disabled="!canAdjustDraft"
+                  @click="setDraft(hint.text)"
+                >
+                  <span>{{ hint.text }}</span>
+                  <small>{{ hint.source === 'ai' ? 'AI 提炼' : '本地建议' }}</small>
+                </button>
+                <p v-else class="tactical-empty">{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或让 AI 生成本轮提示。' }}</p>
+                <p v-if="arenaError" class="tactical-error" role="status">{{ arenaError }}</p>
               </details>
             </AnnotationPanel>
             <div v-else-if="detail" class="coach-annotation-placeholder">
@@ -588,11 +625,27 @@ onUnmounted(() => {
               <p class="pro"><strong>正</strong>暂无正方交锋数据</p>
               <p class="con"><strong>反</strong>暂无反方交锋数据</p>
             </div>
-            <article v-for="round in arena.rounds" v-else :key="round.round_no" class="graph-round">
-              <h4><button type="button" @click="locateArenaMessage(round.user_message_id)">第 {{ round.round_no }} 轮争点</button></h4>
-              <p><strong>我方：</strong>{{ round.user_point }}</p>
-              <p><button type="button" @click="locateArenaMessage(round.assistant_message_id)"><strong>对方：</strong>{{ round.assistant_point }}</button></p>
-            </article>
+            <template v-else>
+              <article v-for="(round, index) in arena.rounds" :key="round.round_no" class="graph-round">
+                <header class="graph-head">
+                  <strong>焦点 {{ index + 1 }}</strong>
+                  <span>第 {{ round.round_no }} 轮争点</span>
+                  <small>源：本轮双方发言</small>
+                </header>
+                <button type="button" class="clash-side pro" @click="locateArenaMessage(round.user_message_id)">
+                  <span class="clash-badge">正</span>
+                  <span class="clash-body">{{ round.user_point }}</span>
+                </button>
+                <button type="button" class="clash-side con" @click="locateArenaMessage(round.assistant_message_id)">
+                  <span class="clash-badge">反</span>
+                  <span class="clash-body">{{ round.assistant_point }}</span>
+                </button>
+                <footer class="graph-foot">
+                  <span>关联第 {{ round.round_no }} 轮交锋</span>
+                  <button type="button" @click="locateArenaMessage(round.assistant_message_id)">跳转到本轮对话 →</button>
+                </footer>
+              </article>
+            </template>
           </div>
           <div v-else-if="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel">
             <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog">

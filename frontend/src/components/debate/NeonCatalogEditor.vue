@@ -30,6 +30,7 @@ const kind = ref<'topics' | 'opponents'>('topics')
 const pending = ref(false)
 const error = ref('')
 const message = ref('')
+const visibilityTarget = ref<NeonTopic | NeonOpponent>()
 const editTopicId = ref<string>()
 const editOpponentId = ref<string>()
 const topicDraft = ref<NeonTopicDraft>(emptyTopic())
@@ -107,13 +108,26 @@ function closeEditor() {
   editorKind.value = undefined
 }
 
-function toggleVisibility(item: NeonTopic | NeonOpponent) {
+function applyVisibility(item: NeonTopic | NeonOpponent) {
   const isTopic = 'title' in item
-  const name = isTopic ? item.title : item.name
-  if (!item.public && !window.confirm(`公开「${name}」后，其他账号可以查看和选用。确认公开？`)) return
   const catalog = createNeonCatalogApi(props.client)
-  void mutate(() => isTopic ? catalog.topicVisibility(item.id, !item.public) : catalog.opponentVisibility(item.id, !item.public),
+  return mutate(() => isTopic ? catalog.topicVisibility(item.id, !item.public) : catalog.opponentVisibility(item.id, !item.public),
     item.public ? '已撤回公开。' : '已公开。')
+}
+
+function toggleVisibility(item: NeonTopic | NeonOpponent) {
+  if (item.public) {
+    void applyVisibility(item)
+    return
+  }
+  visibilityTarget.value = item
+}
+
+function confirmVisibility() {
+  const item = visibilityTarget.value
+  if (!item) return
+  visibilityTarget.value = undefined
+  void applyVisibility(item)
 }
 </script>
 
@@ -125,6 +139,7 @@ function toggleVisibility(item: NeonTopic | NeonOpponent) {
       <button type="button" :aria-pressed="kind === 'opponents'" @click="kind = 'opponents'">我的 AI 辩手</button>
     </div>
     <p v-if="message" role="status">{{ message }}</p>
+    <p v-if="error" class="management-error" role="alert">{{ error }}</p>
     <template v-if="kind === 'topics'">
       <ul v-if="ownTopics.length" class="catalog-list">
         <li v-for="topic in ownTopics" :key="topic.id">{{ topic.title }} · {{ topic.public ? '公开' : '私密' }}
@@ -142,7 +157,8 @@ function toggleVisibility(item: NeonTopic | NeonOpponent) {
       </ul>
     </template>
   </details>
-  <Modal :visible="!!editorKind" :title="editorKind === 'topics' ? (editTopicId ? '编辑辩题' : '自定义新辩题') : (editOpponentId ? '编辑 AI 辩手' : '自定义 AI 辩手')"
+  <Modal :visible="!!editorKind" modal-class="neon-catalog-modal"
+    :title="editorKind === 'topics' ? (editTopicId ? '编辑辩题' : '自定义新辩题') : (editOpponentId ? '编辑 AI 辩手' : '自定义 AI 辩手')"
     width="min(560px, calc(100vw - 24px))" :footer="false" :closable="!pending" :mask-closable="!pending" :esc-to-close="!pending" @cancel="closeEditor">
     <form v-if="editorKind" @submit.prevent="save">
       <fieldset :disabled="pending || disabled || !!savedItem">
@@ -171,21 +187,42 @@ function toggleVisibility(item: NeonTopic | NeonOpponent) {
       </div>
     </form>
   </Modal>
+  <Modal :visible="!!visibilityTarget" modal-class="neon-catalog-modal" title="确认公开" :footer="false"
+    width="min(400px, calc(100vw - 24px))" :mask-closable="!pending" :esc-to-close="!pending" @cancel="visibilityTarget = undefined">
+    <div class="visibility-confirm">
+      <p>公开「{{ visibilityTarget && 'title' in visibilityTarget ? visibilityTarget.title : visibilityTarget?.name }}」后，其他账号可以查看和选用。内容仍可随时撤回。</p>
+      <div class="editor-actions">
+        <button type="button" :disabled="pending" @click="visibilityTarget = undefined">取消</button>
+        <button class="submit" type="button" :disabled="pending" @click="confirmVisibility">确认公开</button>
+      </div>
+    </div>
+  </Modal>
 </template>
 
 <style scoped>
-.catalog-editor { margin: 1rem 0; border: 1px solid var(--app-border); border-radius: var(--app-radius-control); padding: 12px; }
-summary { cursor: pointer; font-weight: 600; }
-.editor-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-button { padding: 6px 10px; border: 1px solid var(--app-border); border-radius: var(--app-radius-control); background: var(--app-surface); color: var(--app-text); cursor: pointer; }
-button[aria-pressed="true"] { border-color: var(--app-selected-border); background: var(--app-selected-bg); }
+.catalog-editor { margin: 1rem 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: 14px; background: white; }
+summary { cursor: pointer; color: var(--df-ink); font: 600 13px/1.5 var(--df-font-body); }
+.editor-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; padding: 3px; border-radius: 999px; background: var(--df-stone-100); }
+button { padding: 6px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--df-stone-700); font: 600 12px/16px var(--df-font-body); cursor: pointer; }
+button:hover:not(:disabled) { color: var(--df-ink); background: var(--df-stone-50); }
+button[aria-pressed="true"] { border-color: var(--df-stone-200); color: var(--df-ink); background: #fff; box-shadow: var(--df-shadow-sm); }
 button:disabled { opacity: 0.55; cursor: default; }
-.catalog-list { display: grid; gap: 6px; padding-inline-start: 22px; overflow-wrap: anywhere; }
+.catalog-list { display: grid; gap: 6px; padding-inline-start: 22px; overflow-wrap: anywhere; font-size: 12px; }
 .catalog-list small { display: block; }
-fieldset { display: grid; gap: 8px; border: 0; min-width: 0; padding: 0; }
-.visibility { display: flex; align-items: center; margin-top: 14px; }
+fieldset { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.visibility { display: flex; align-items: center; gap: 7px; margin-top: 14px; color: var(--df-stone-600); font-size: 12px; }
+.visibility input { width: 15px; height: 15px; accent-color: var(--df-pro); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.submit { background: var(--app-text); color: white; }
-label { display: grid; gap: 4px; }
-input, select, textarea { border: 1px solid var(--app-input-border); border-radius: var(--app-radius-control); background: var(--app-surface); color: var(--app-text); padding: 6px; }
+.editor-actions button { padding: 8px 14px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: white; }
+.editor-actions .submit { border-color: var(--df-pro); color: white; background: var(--df-pro); }
+.editor-actions .submit:hover:not(:disabled) { background: var(--df-red-700); }
+label { display: grid; gap: 5px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
+input, select, textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: white; color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); transition: border-color .15s, box-shadow .15s; }
+input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
+.visibility-confirm { display: grid; gap: 6px; color: var(--df-stone-600); font-size: 13px; line-height: 1.7; }
+.visibility-confirm p { margin: 0; }
+.management-error { margin: 0; padding: 8px 10px; border-radius: 9px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; }
+:global(.neon-catalog-modal .arco-modal) { border-radius: 16px; border: 1px solid var(--df-stone-200); box-shadow: var(--df-shadow-xl); }
+:global(.neon-catalog-modal .arco-modal-header) { padding: 18px 20px 8px; }
+:global(.neon-catalog-modal .arco-modal-content) { padding: 12px 20px 20px; }
 </style>

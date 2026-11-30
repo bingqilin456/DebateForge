@@ -13,6 +13,12 @@ const juryApi = createJuryApi(props.client, '')
 const providerNames: Record<PersonalModelProvider, string> = {
   deepseek: 'DeepSeek', openai: 'OpenAI GPT', doubao: '豆包（火山方舟）', custom: '自定义 OpenAI 兼容服务',
 }
+const providerCards: Array<{ value: PersonalModelProvider; name: string; mark: string; description: string }> = [
+  { value: 'deepseek', name: 'DeepSeek', mark: 'DS', description: '中文论证与长文本推理' },
+  { value: 'openai', name: 'OpenAI GPT', mark: 'AI', description: '通用对话与结构化输出' },
+  { value: 'doubao', name: '豆包 · 火山方舟', mark: '豆', description: '国内低延迟模型服务' },
+  { value: 'custom', name: '自定义兼容服务', mark: '↗', description: '任意 OpenAI 兼容 HTTPS 端点' },
+]
 const status = ref<PersonalModelStatus>()
 const provider = ref<PersonalModelProvider>('deepseek')
 const model = ref('')
@@ -164,7 +170,26 @@ onUnmounted(() => { active = false; key.value = '' })
         <Button :disabled="pending !== null" @click="confirmRemove = false">返回</Button>
       </div>
     </template>
-    <p v-else-if="status">当前环境使用本地演示，个人模型设置暂未开放。</p>
+    <section v-else-if="status" class="demo-state" aria-label="本地演示模式说明">
+      <div class="demo-heading">
+        <span class="demo-mark">DEMO</span>
+        <div>
+          <h3>当前运行在本地演示模式</h3>
+          <p>该环境未开放个人模型接入，辩词生成由受控演示服务完成，不会读取或保存你的 API Key。</p>
+        </div>
+      </div>
+      <div class="demo-providers">
+        <article v-for="item in providerCards" :key="item.value">
+          <span class="provider-mark">{{ item.mark }}</span>
+          <div>
+            <strong>{{ item.name }}</strong>
+            <small>{{ item.description }}</small>
+          </div>
+          <em>待启用</em>
+        </article>
+      </div>
+      <p class="demo-foot">在支持 BYOK 的部署中，可任选以上厂商接入自己的模型；密钥仅由服务端加密保存，前端只展示自定义别名。</p>
+    </section>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="model-error" role="alert">{{ error }}</p>
     <Button v-if="error && !status" @click="load">重新读取</Button>
@@ -172,17 +197,35 @@ onUnmounted(() => { active = false; key.value = '' })
 </template>
 
 <style scoped>
-.model-status, .remove-confirm { padding: 12px 16px; background: var(--app-background); border-radius: 10px; }
+.model-status, .remove-confirm { padding: 12px 16px; border: 1px solid var(--df-stone-200); background: var(--app-background); border-radius: 12px; }
 .model-status ul { display: flex; flex-wrap: wrap; gap: 6px 15px; padding: 0; margin: 8px 0 0; list-style: none; color: var(--app-text-muted); }
 .model-fields { display: grid; align-items: center; grid-template-columns: 6em minmax(0, 1fr); gap: 10px; margin: 16px 0 8px; padding: 0; border: 0; min-width: 0; }
 .model-fields label { font-weight: 650; }
-.model-fields input, .model-fields select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--app-input-border); border-radius: 8px; background: var(--app-surface); color: var(--app-text); font: inherit; }
+.model-fields input, .model-fields select { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: white; color: var(--app-text); font: inherit; transition: border-color .15s, box-shadow .15s; }
+.model-fields input:focus, .model-fields select:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
 .model-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.model-actions :deep(.arco-btn) { min-height: 34px; border-radius: 10px; font-weight: 600; }
+.model-actions :deep(.arco-btn-primary:not([disabled])) { border-color: var(--df-pro); background-color: var(--df-pro); }
+.model-actions :deep(.arco-btn-primary:not([disabled]):hover) { border-color: var(--df-red-700); background-color: var(--df-red-700); }
 .judge-model-list { margin-top: 15px; }
 .judge-model-list .model-actions { align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
 .hint { color: var(--app-text-muted); font-size: 13px; }
 .remove-confirm { margin-top: 12px; }
 .remove-confirm button { margin-inline-end: 8px; }
 .model-error { color: var(--app-error-text); overflow-wrap: anywhere; }
+.demo-state { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--df-stone-200); border-radius: 14px; background: var(--df-paper); }
+.demo-heading { display: flex; align-items: flex-start; gap: 11px; }
+.demo-mark { flex: none; padding: 4px 7px; border: 1px solid rgb(253 230 138 / .9); border-radius: 8px; color: var(--df-amber-800); background: var(--df-gold-light); font: 700 9px/1 var(--df-font-mono); letter-spacing: .06em; }
+.demo-heading h3 { margin: 0; color: var(--df-ink); font: 700 14px/1.4 var(--df-font-body); }
+.demo-heading p { margin: 4px 0 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.65; }
+.demo-providers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.demo-providers article { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 10px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: white; }
+.provider-mark { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--df-stone-700); background: var(--df-stone-100); font: 700 10px/1 var(--df-font-mono); }
+.demo-providers article > div { display: grid; min-width: 0; flex: 1; }
+.demo-providers strong { color: var(--df-ink); font-size: 11px; line-height: 1.4; }
+.demo-providers small { color: var(--df-stone-500); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.demo-providers em { flex: none; padding: 2px 5px; border-radius: 999px; color: var(--df-stone-500); background: var(--df-stone-100); font-size: 9px; font-style: normal; font-weight: 600; }
+.demo-foot { margin: 0; padding-top: 10px; border-top: 1px solid var(--df-stone-200); color: var(--df-stone-500); font-size: 10px; line-height: 1.65; }
+@media (max-width: 520px) { .demo-providers { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .model-fields { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 </style>

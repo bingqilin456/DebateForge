@@ -255,15 +255,36 @@ describe('三轮状态机、重试与总结恢复', () => {
     expect(state.detail.value?.summary_status.status).toBe('completed')
   })
 
-  it('确认未落库后仅由用户重发原文与原键，保留 429 等失败反馈', async () => {
+  it('429 明确拒绝后清除 attempt 与 draft 锁，保留原文并允许立即重发', async () => {
     const { api, state } = fixture()
     vi.mocked(api.send).mockRejectedValueOnce(new ApiError('http', '请在 60 秒后重试。', { status: 429, code: 'rate_limited' }))
     await state.open('123')
     await state.submit(' 原文 ')
     expect(state.notice.value).toContain('60 秒')
+    expect(state.uncertain.value).toBe(false)
     expect(state.canSend.value).toBe(true)
-    await state.submit('篡改内容')
-    expect(vi.mocked(api.send).mock.calls[1]).toEqual(vi.mocked(api.send).mock.calls[0])
+    expect(state.draft.value).toBe('')
+    await state.submit('修改后的观点')
+    expect(api.send).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.send).mock.calls[1]?.[1]).toBe('修改后的观点')
+  })
+
+  it('流式建轮收到 429 时不进入查询死轮询，输入与发送按钮保持可用', async () => {
+    const { api, state } = fixture()
+    api.stream = vi.fn().mockRejectedValue(new ApiError(
+      'http', '请求过于频繁。', { status: 429, code: 'rate_limited', retryAfterSeconds: 60 },
+    ))
+    await state.open('123')
+    vi.mocked(api.detail).mockClear()
+    await state.submit('原文')
+    expect(api.detail).not.toHaveBeenCalled()
+    expect(state.uncertain.value).toBe(false)
+    expect(state.canSend.value).toBe(true)
+    expect(state.draft.value).toBe('')
+    expect(state.notice.value).toContain('60 秒')
+    await state.submit('原文')
+    expect(api.stream).toHaveBeenCalledTimes(2)
+    expect(api.detail).not.toHaveBeenCalled()
   })
 
   it('恢复生成中会话后轮询读到已完成结果便停止，无自动生成', async () => {

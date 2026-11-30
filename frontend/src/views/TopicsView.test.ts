@@ -9,6 +9,7 @@ import type { Debate, Stance, Topic } from '../types/api'
 const fetchMock = vi.fn<typeof fetch>()
 const topics: Topic[] = Array.from({ length: 5 }, (_, index) => ({ id: String(index + 1), title: `辩题 ${index + 1}`, description: `说明 ${index + 1}` }))
 const mounted: Array<{ app: App, host: HTMLDivElement }> = []
+
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify({ data, request_id: 'req-topics' }), {
     status, headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'req-topics' },
@@ -45,27 +46,36 @@ function button(host: HTMLElement, label: string) {
   if (!value) throw new Error(`缺少按钮 ${label}`)
   return value
 }
-async function choose(host: HTMLElement, value: string) {
-  const radio = host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)
-  if (!radio) throw new Error(`缺少选择项 ${value}`)
-  radio.click(); await nextTick()
+function startButton(host: HTMLElement, topicId: string) {
+  const value = host.querySelector<HTMLButtonElement>(`[data-topic-id="${topicId}"] .start-debate`)
+  if (!value) throw new Error(`缺少辩题 ${topicId} 的开辩按钮`)
+  return value
 }
-function submit(host: HTMLElement) { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) }
+async function stance(host: HTMLElement, label: '我持正方' | '我持反方') {
+  button(host, label).click(); await nextTick()
+}
+async function start(host: HTMLElement, topicId: string) {
+  startButton(host, topicId).click(); await nextTick()
+}
 async function loaded(host: HTMLElement) { await vi.waitFor(() => expect(host.querySelectorAll('[data-topic-id]')).toHaveLength(5)) }
+
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock) })
 afterEach(() => { for (const { app, host } of mounted.splice(0)) { app.unmount(); host.remove() }; vi.unstubAllGlobals() })
 
-describe('T08 辩题列表与立场选择', () => {
-  it('加载五个辩题及说明，初始不能未选题就创建', async () => {
+describe('T08 辩题大厅与三步卡片', () => {
+  it('加载五个辩题及说明，未点击开辩前不创建会话', async () => {
     const pending = deferred()
     const { host } = await mount(() => pending.promise)
     expect(host.textContent).toContain('正在加载辩题')
     pending.resolve(json({ items: topics }))
     await loaded(host)
     expect(host.textContent).toContain('说明 5')
-    expect(button(host, '创建会话').disabled).toBe(true)
-    submit(host)
-    expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/topics')).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+    expect(host.querySelector('select[name="ai_style"]')).toBeNull()
+    expect(host.querySelector('select[name="difficulty"]')).toBeNull()
+    expect(host.querySelector('legend')).toBeNull()
+    expect(host.textContent).not.toContain('创建会话')
+    expect(host.textContent).not.toContain('返回辩论主视图')
   })
 
   it('加载失败只显示受控提示，用户点击才重试', async () => {
@@ -79,33 +89,34 @@ describe('T08 辩题列表与立场选择', () => {
     expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/topics')).toHaveLength(2)
   })
 
-  it('空列表给出明确提示且不能创建', async () => {
+  it('空列表给出明确提示', async () => {
     const { host } = await mount(async () => json({ items: [] }))
     await vi.waitFor(() => expect(host.textContent).toContain('暂无可用辩题'))
-    expect(button(host, '创建会话').disabled).toBe(true)
   })
 
-  it.each(['pro', 'con'] as const)('使用选题及 %s 立场创建，经现有 client 携带 CSRF，成功只发 created', async stance => {
-    const result = debate(stance)
+  it.each(['pro', 'con'] as const)('持方分段开关与 %s 立场可经同一 client 创建，成功只发 created', async choice => {
+    const result = debate(choice)
     const { host, created, openDebate } = await mount(async (_url, init) => init?.method === 'POST' ? json(result, 201) : json({ items: topics }))
-    await loaded(host); await choose(host, '2'); await choose(host, stance)
-    submit(host)
+    await loaded(host)
+    expect(button(host, '我持正方').getAttribute('aria-pressed')).toBe('true')
+    await stance(host, choice === 'pro' ? '我持正方' : '我持反方')
+    expect(button(host, choice === 'pro' ? '我持正方' : '我持反方').getAttribute('aria-pressed')).toBe('true')
+    await start(host, '2')
     await vi.waitFor(() => expect(created).toHaveBeenCalledWith(result))
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
     expect(post[0]).toBe('/api/v1/debates')
-    expect(JSON.parse(String(post[1]?.body))).toEqual({ topic_id: '2', user_stance: stance, ai_style: 'logical' })
+    expect(JSON.parse(String(post[1]?.body))).toEqual({ topic_id: '2', user_stance: choice, ai_style: 'logical' })
     expect(new Headers(post[1]?.headers).get('X-CSRF-Token')).toBe('csrf-test')
     expect(openDebate).not.toHaveBeenCalled()
-    submit(host); await nextTick()
-    expect(created).toHaveBeenCalledOnce()
-    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   })
 
-  it('大厅只提供四轮会话入口', async () => {
+  it('大厅只提供四轮会话入口，并移除题目预览与旧页脚按钮', async () => {
     const { host } = await mount(async () => json({ items: topics }))
     await loaded(host)
     expect(host.querySelector('input[value="training_v2"]')).toBeNull()
     expect(host.textContent).not.toContain('完整训练赛')
+    expect(host.textContent).not.toContain('本场题目预览')
+    expect(host.querySelector('[data-nav-debate], [data-nav-history]')).toBeNull()
   })
 
   it('公开自定义辩题后立即以目录 ID 开辩', async () => {
@@ -116,7 +127,7 @@ describe('T08 辩题列表与立场选择', () => {
       if (url === '/api/v1/debates') return json(debate(), 201)
       return json({ items: url === '/api/v1/topics' ? topics : [] })
     }, false, true)
-    await vi.waitFor(() => expect(button(host, '自定义新辩题').disabled).toBe(false))
+    await vi.waitFor(() => expect(button(host, '自定义新辩题').hasAttribute('disabled')).toBe(false))
     button(host, '自定义新辩题').click()
     await vi.waitFor(() => expect(document.body.querySelector('.arco-modal')).not.toBeNull())
     const modal = document.body.querySelector<HTMLElement>('.arco-modal')!
@@ -125,20 +136,20 @@ describe('T08 辩题列表与立场选择', () => {
     title.dispatchEvent(new Event('input'))
     modal.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
     await nextTick()
-    submit(modal)
+    modal.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await vi.waitFor(() => expect(created).toHaveBeenCalledOnce())
     const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
     expect(posts.map(([url]) => url)).toEqual(['/api/v1/neon-catalog/topics', '/api/v1/neon-catalog/topics/8/visibility', '/api/v1/debates'])
     expect(JSON.parse(String(posts[2]?.[1]?.body))).toMatchObject({ neon_topic_id: '8', user_stance: 'pro' })
   })
 
-  it('默认私密创建 AI 辩手并立即选用', async () => {
+  it('默认私密创建 AI 辩手并立即选中卡片', async () => {
     const item = { id: '9', name: '自定义辩手', tag: '追问', persona: '核对前提', difficulty: 'beginner', heat: 0, public: false, owned: true, official: false }
     const { host } = await mount(async (url, init) => {
       if (url === '/api/v1/neon-catalog/opponents' && init?.method === 'POST') return json(item, 201)
       return json({ items: url === '/api/v1/neon-catalog/opponents' ? [item] : [] })
     }, false, true)
-    await vi.waitFor(() => expect(button(host, '自定义 AI 辩手').disabled).toBe(false))
+    await vi.waitFor(() => expect(button(host, '自定义 AI 辩手').hasAttribute('disabled')).toBe(false))
     button(host, '自定义 AI 辩手').click()
     const form = await vi.waitFor(() => {
       const form = document.body.querySelector<HTMLFormElement>('.arco-modal form')
@@ -153,48 +164,48 @@ describe('T08 辩题列表与立场选择', () => {
     expect(form.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false)
     await nextTick()
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>('select[name="ai_style"]')?.value).toBe('custom-9'))
+    await vi.waitFor(() => expect(host.querySelector('[data-opponent-id="custom-9"]')?.getAttribute('aria-pressed')).toBe('true'))
     const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
     expect(posts.map(([url]) => url)).toEqual(['/api/v1/neon-catalog/opponents'])
   })
 
-  it('同步防重复创建，并在等待期间禁用选题、立场和导航', async () => {
+  it('同步防重复创建，并在等待期间禁用开辩与持方', async () => {
     const pending = deferred()
-    const { host, created, openHistory } = await mount(async (_url, init) => init?.method === 'POST' ? pending.promise : json({ items: topics }))
-    await loaded(host); await choose(host, '2')
-    submit(host); submit(host); await nextTick()
+    const { host, created } = await mount(async (_url, init) => init?.method === 'POST' ? pending.promise : json({ items: topics }))
+    await loaded(host)
+    const action = startButton(host, '2')
+    action.click(); action.click(); await nextTick()
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
-    expect(button(host, '创建中').disabled).toBe(true)
-    expect([...host.querySelectorAll('input[type="radio"]')].every(input => input.matches(':disabled'))).toBe(true)
-    button(host, '查看历史会话').click(); expect(openHistory).not.toHaveBeenCalled()
+    expect(action.disabled).toBe(true)
+    expect(button(host, '我持正方').hasAttribute('disabled')).toBe(true)
     pending.resolve(json(debate(), 201))
     await vi.waitFor(() => expect(created).toHaveBeenCalledOnce())
   })
 
-  it('明确的创建失败保留选择，允许用户手动重试', async () => {
+  it('明确的创建失败保留持方，允许用户再次点击开辩', async () => {
     let posts = 0
     const { host, created } = await mount(async (_url, init) => init?.method === 'POST'
       ? ++posts === 1 ? failure(404, 'not_found') : json(debate('con'), 201) : json({ items: topics }))
-    await loaded(host); await choose(host, '2'); await choose(host, 'con'); submit(host)
+    await loaded(host); await stance(host, '我持反方'); await start(host, '2')
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
     expect(posts).toBe(1); expect(created).not.toHaveBeenCalled()
-    expect(host.querySelector<HTMLInputElement>('input[value="2"]')?.checked).toBe(true)
-    expect(host.querySelector<HTMLInputElement>('input[value="con"]')?.checked).toBe(true)
-    submit(host)
+    expect(button(host, '我持反方').getAttribute('aria-pressed')).toBe('true')
+    await start(host, '2')
     await vi.waitFor(() => expect(created).toHaveBeenCalledOnce())
+    expect(JSON.parse(String(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')[1]?.[1]?.body))).toMatchObject({ topic_id: '2', user_stance: 'con' })
   })
 
-  it('创建响应丢失不自动重发，提示先查看历史核实结果', async () => {
-    const { host, created, openHistory } = await mount(async (_url, init) => {
+  it('创建响应丢失不自动重发，提示先核实结果并锁定开辩', async () => {
+    const { host, created } = await mount(async (_url, init) => {
       if (init?.method === 'POST') throw new TypeError('private network detail')
       return json({ items: topics })
     })
-    await loaded(host); await choose(host, '2'); submit(host)
+    await loaded(host); await start(host, '2')
     await vi.waitFor(() => expect(host.textContent).toContain('创建结果尚未确认'))
     expect(host.textContent).not.toContain('private')
     expect(created).not.toHaveBeenCalled()
-    expect(button(host, '创建会话').disabled).toBe(true)
-    button(host, '查看历史会话').click(); expect(openHistory).toHaveBeenCalledOnce()
+    expect(startButton(host, '2').disabled).toBe(true)
+    startButton(host, '2').click(); await nextTick()
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   })
 
@@ -205,11 +216,11 @@ describe('T08 辩题列表与立场选择', () => {
       if (kind === 'http408') return failure(408, 'request_timeout')
       return kind === 'server' ? failure(503, 'dependency_unavailable') : json({ unexpected: true }, 201)
     })
-    await loaded(host); await choose(host, '2'); submit(host)
+    await loaded(host); await start(host, '2')
     await vi.waitFor(() => expect(host.textContent).toContain('创建结果尚未确认'))
     expect(host.textContent).not.toContain('手动重试')
-    submit(host)
-    expect(button(host, '创建会话').disabled).toBe(true)
+    startButton(host, '2').click(); await nextTick()
+    expect(startButton(host, '2').disabled).toBe(true)
     expect(created).not.toHaveBeenCalled()
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   })
@@ -217,29 +228,28 @@ describe('T08 辩题列表与立场选择', () => {
   it('创建时认证失效由共享认证状态清理，不交接会话', async () => {
     const { host, auth, created } = await mount(async (_url, init) => init?.method === 'POST'
       ? failure(401, 'unauthenticated') : json({ items: topics }))
-    await loaded(host); await choose(host, '2'); submit(host)
+    await loaded(host); await start(host, '2')
     await vi.waitFor(() => expect(auth.state.status).toBe('anonymous'))
     expect(created).not.toHaveBeenCalled()
     expect(host.querySelector('form')).toBeNull()
   })
 
-  it('外部 disabled 同时阻止请求和导航，解除后可正常加载', async () => {
-    const { host, controls, openHistory, back } = await mount(async () => json({ items: topics }), true)
+  it('外部 disabled 同时阻止请求，解除后可正常加载', async () => {
+    const { host, controls } = await mount(async () => json({ items: topics }), true)
     expect(fetchMock).not.toHaveBeenCalled()
-    button(host, '查看历史会话').click(); button(host, '返回辩论主视图').click()
-    expect(openHistory).not.toHaveBeenCalled(); expect(back).not.toHaveBeenCalled()
     controls.disabled = false
     await loaded(host)
-    button(host, '查看历史会话').click(); button(host, '返回辩论主视图').click()
-    expect(openHistory).toHaveBeenCalledOnce(); expect(back).toHaveBeenCalledOnce()
   })
 
-  it('刷新后移除已失效的选题', async () => {
+  it('刷新后移除已失效的选题高亮', async () => {
     let calls = 0
     const { host } = await mount(async () => json({ items: ++calls === 1 ? topics : [topics[0]] }))
-    await loaded(host); await choose(host, '2'); button(host, '刷新辩题').click()
-    await vi.waitFor(() => expect(host.querySelectorAll('[data-topic-id]')).toHaveLength(1))
-    expect(button(host, '创建会话').disabled).toBe(true)
+    await loaded(host)
+    host.querySelector<HTMLInputElement>('input[value="2"]')!.click(); await nextTick()
+    expect(host.querySelector('[data-topic-id="2"]')?.classList.contains('selected')).toBe(true)
+    button(host, '刷新辩题').click()
+    await vi.waitFor(() => expect(host.querySelector('[data-topic-id="2"]')).toBeNull())
+    expect(host.querySelector('.topic-option.selected')).toBeNull()
   })
 
   it('文本转义，不把题目/描述当 HTML', async () => {
@@ -260,7 +270,7 @@ describe('T08 辩题列表与立场选择', () => {
   it('组件卸载后不发迟到的 created', async () => {
     const pending = deferred()
     const current = await mount(async (_url, init) => init?.method === 'POST' ? pending.promise : json({ items: topics }))
-    await loaded(current.host); await choose(current.host, '2'); submit(current.host)
+    await loaded(current.host); await start(current.host, '2')
     current.app.unmount(); mounted.splice(mounted.findIndex(item => item.app === current.app), 1)
     pending.resolve(json(debate(), 201)); await new Promise(resolve => setTimeout(resolve, 0))
     expect(current.created).not.toHaveBeenCalled(); current.host.remove()

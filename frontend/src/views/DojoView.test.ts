@@ -64,3 +64,24 @@ it('已回答的历史题恢复解析，返回后继续原有内置题进度', a
   await nextTick()
   expect(host.querySelector('#dojoQuizCard .quote p')?.textContent).toBe('two')
 })
+
+it('选项带 A–D 圆标，全部答完后提供再练一轮与 AI 出题收尾', async () => {
+  const all = questions.map((question, index) => ({ ...feedback, question_id: question.id, choice: index, correct: index, elo_delta: 0 }))
+  const { host } = mountDojo(all)
+  await vi.waitFor(() => expect(host.querySelector('#dojoProgress')?.textContent).toBe('2/2'))
+  expect(Array.from(host.querySelectorAll('.option-badge'), badge => badge.textContent)).toEqual(['A', 'B', 'C', 'D'])
+  expect(host.textContent).toContain('内置题已完成')
+  const finish = buttonByText(host, '再练一轮')
+  const history = buttonByText(host, 'AI 按历史对局出题')
+  expect(history).not.toBeNull()
+  finish.click()
+  await nextTick()
+  expect(host.querySelector('#dojoProgress')?.textContent).toBe('1/2')
+  expect(host.textContent).toContain('已重新开始一轮练习')
+})
+
+function buttonByText(host: HTMLElement, text: string) {
+  const value = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(text))
+  if (!value) throw new Error(`缺少按钮 ${text}`)
+  return value
+}

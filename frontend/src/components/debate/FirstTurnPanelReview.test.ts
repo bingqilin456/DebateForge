@@ -108,3 +108,53 @@ it('重开保留目录辩题、辩手、持方和难度', async () => {
     neon_topic_id: '20', neon_opponent_id: '21', user_stance: 'pro', ai_style: 'logical', difficulty: 'varsity', practice: true,
   })
 })
+
+it('429 建轮拒绝后保留输入框文字并立即恢复发送按钮', async () => {
+  const active: DebateDetail = {
+    debate: {
+      id: '123', topic: { id: '1', title: '开放考核', description: '说明' },
+      user_stance: 'pro', ai_stance: 'con', ai_style: 'logical', mode: 'standard_4',
+      total_rounds: 4, status: 'active', completed_rounds: 0, created_at: time, updated_at: time,
+    },
+    turns: [],
+    summary_status: { status: 'not_started', attempt_version: null },
+  }
+  fetcher.mockImplementation(async input => {
+    const url = String(input)
+    if (url.endsWith('/auth/login')) return json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
+    if (url.endsWith('/turns/stream')) {
+      return new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'too many' }, request_id: 'ui' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'ui', 'Retry-After': '60' },
+      })
+    }
+    if (url.endsWith('/debates/123')) return json(active)
+    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/arena')) return json({ rounds: [], hints: [] })
+    throw new Error(`不允许的测试请求: ${url}`)
+  })
+  const auth = createAuthState()
+  await auth.login({ username: 'alice', password: 'example-password' })
+  history.replaceState(null, '', '/#debate=123')
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth, route: '#debate=123' }))
+  app.mount(host)
+  const textarea = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLTextAreaElement>('#first-content')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  textarea.value = '原文必须保留'
+  textarea.dispatchEvent(new Event('input'))
+  await nextTick()
+  const send = host.querySelector<HTMLButtonElement>('.composer-send')!
+  expect(send.disabled).toBe(false)
+  send.click()
+  await vi.waitFor(() => expect(host.querySelector('.notice-inline')?.textContent).toContain('60 秒'))
+  expect(textarea.value).toBe('原文必须保留')
+  expect(textarea.disabled).toBe(false)
+  expect(send.disabled).toBe(false)
+  const detailGets = fetcher.mock.calls.filter(([input, init]) => String(input) === '/api/v1/debates/123' && init?.method === 'GET')
+  expect(detailGets).toHaveLength(1)
+})

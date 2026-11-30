@@ -69,7 +69,9 @@ it('展示真实资料、积分曲线和薄弱点，并保存编辑结果', asyn
   const host = await mountProfile()
   await vi.waitFor(() => expect(host.querySelector('#profileDisplayName')?.textContent).toBe('青石'))
   expect(Array.from(host.querySelectorAll('.metric dd'), metric => metric.textContent)).toEqual(['1205', '50.0%', '复赛'])
-  expect(host.querySelector('polyline.chart-trend')?.getAttribute('points')).toBe('12,84 468,12')
+  expect(host.querySelector('polyline.chart-trend')?.getAttribute('points')).toBe('52,150 456,16')
+  expect(host.querySelector('path.chart-area')).not.toBeNull()
+  expect(host.querySelectorAll('.chart-axis-label').length).toBeGreaterThanOrEqual(5)
   expect(host.textContent).toContain('草率归因')
   expect(host.textContent).toContain('暂无历史会话')
   host.querySelector<HTMLButtonElement>('[data-edit-profile]')!.click()
@@ -86,11 +88,13 @@ it('展示真实资料、积分曲线和薄弱点，并保存编辑结果', asyn
 it('排行榜取回跨页的本人排名，并保留公开主页和分页入口', async () => {
   const host = await mountProfile()
   const details = host.querySelector<HTMLDetailsElement>('#eloLeaderboardDetails')!
-  details.open = true
+  expect(details.open).toBe(true)
   await vi.waitFor(() => expect(details.textContent).toContain('我的排名 #11'))
+  expect(details.querySelector('.rank-1')).not.toBeNull()
   expect(details.querySelector('a[href="#profile=9"]')?.textContent).toBe('山风')
   details.querySelectorAll<HTMLButtonElement>('nav button')[1]!.click()
   await vi.waitFor(() => expect(details.querySelector('a[href="#profile=42"]')?.textContent).toBe('青石'))
+  expect(details.querySelector('.rank-entry.own')?.textContent).toContain('青石')
 })
 
 it('历史每页十条，完赛直达复盘，未完赛返回竞技场', async () => {

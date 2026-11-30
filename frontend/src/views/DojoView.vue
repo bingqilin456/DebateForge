@@ -65,6 +65,7 @@ const currentQuestion = computed(() => historyQuestion.value ?? questions.value[
 const feedback = computed(() => historyQuestion.value ? historyFeedback.value : saved.value[currentQuestion.value?.id ?? ''])
 const isCorrect = computed(() => feedback.value?.choice === feedback.value?.correct)
 const correctCount = computed(() => Object.values(saved.value).filter(item => item.choice === item.correct).length)
+const allAnswered = computed(() => questions.value.length > 0 && Object.keys(saved.value).length >= questions.value.length)
 const streak = computed(() => {
   let count = 0
   for (const question of [...questions.value].reverse()) {
@@ -121,6 +122,15 @@ function nextQuestion() {
   }
   quizNotice.value = ''
   timeLeft.value = questionSeconds
+}
+
+function restartRound() {
+  saved.value = {}
+  historyQuestion.value = undefined
+  historyFeedback.value = undefined
+  questionIndex.value = 0
+  timeLeft.value = questionSeconds
+  quizNotice.value = '已重新开始一轮练习；历史得分与已答记录仍保留在服务端。'
 }
 
 async function loadHistoryQuestion() {
@@ -214,7 +224,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <p v-if="quizNotice" class="quote" role="status">{{ quizNotice }}</p>
+        <p v-if="quizNotice" class="quiz-notice" role="status">{{ quizNotice }}</p>
         <p v-if="loading" role="status">正在加载题库…</p>
         <div v-else-if="loadError" role="alert">
           题库读取失败。 <button class="primary-button" type="button" @click="load">重试</button>
@@ -233,16 +243,23 @@ onUnmounted(() => {
               :class="{ correct: feedback?.correct === index, incorrect: feedback?.choice === index && !isCorrect }"
               :disabled="!!feedback || answering || loadingHistory" :aria-pressed="feedback?.choice === index"
               @click="selectOption(index)">
-              {{ option }}
+              <span class="option-badge">{{ 'ABCD'[index] }}</span>
+              <span class="option-text">{{ option }}</span>
             </button>
           </div>
           <div v-if="feedback" class="answer-feedback" :class="{ correct: isCorrect, incorrect: !isCorrect }">
             <div role="status">
               <strong>{{ isCorrect ? (feedback.elo_delta ? '回答正确！+5 ELO' : '回答正确！') : '未命中，看看逻辑解析' }}</strong>
               <p>{{ feedback.explanation }}</p>
-              <p v-if="!historyQuestion && Object.keys(saved).length === questions.length">内置题已完成，答对 {{ correctCount }}/{{ questions.length }} 题。</p>
             </div>
-            <div v-if="!historyQuestion && Object.keys(saved).length < questions.length" class="feedback-actions">
+            <div v-if="!historyQuestion && allAnswered" class="feedback-actions finish-actions">
+              <span>内置题已完成，答对 {{ correctCount }}/{{ questions.length }} 题。</span>
+              <button class="primary-button" type="button" @click="restartRound">再练一轮</button>
+              <button class="ai-button" type="button" :disabled="loadingHistory" @click="loadHistoryQuestion">
+                {{ loadingHistory ? '出题中…' : 'AI 按历史对局出题' }}
+              </button>
+            </div>
+            <div v-else-if="!historyQuestion" class="feedback-actions">
               <button class="primary-button" type="button" @click="nextQuestion">下一题 →</button>
             </div>
           </div>
@@ -359,8 +376,9 @@ h1, h2, p, blockquote { margin: 0; }
   line-height: 16px;
   font-weight: 600;
   white-space: nowrap;
-  cursor: not-allowed;
+  cursor: pointer;
 }
+.ai-button:disabled { cursor: not-allowed; opacity: .55; }
 .ai-button small { font-size: 10px; font-weight: 400; }
 .history-button { color: var(--df-pro); background: var(--df-pro-light); border-color: var(--df-red-200); }
 .progress-pill, .streak-pill { padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
@@ -398,8 +416,12 @@ h1, h2, p, blockquote { margin: 0; }
   font-weight: 600;
 }
 .quote p { color: var(--df-ink); font: 400 16px/1.625 var(--df-font-serif); }
+.quiz-notice { padding: 10px 12px; border: 1px solid rgb(253 230 138 / .85); border-radius: 10px; color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; line-height: 1.6; }
 .options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--df-stone-200);
   border-radius: 12px;
@@ -420,6 +442,11 @@ h1, h2, p, blockquote { margin: 0; }
   font-weight: 600;
 }
 .option.incorrect { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.option-badge { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; color: var(--df-stone-600); background: var(--df-stone-100); font: 700 11px/1 var(--df-font-mono); }
+.option-text { flex: 1; min-width: 0; }
+.option.correct .option-badge { color: white; background: var(--df-jade); }
+.option.incorrect .option-badge { color: white; background: var(--df-pro); }
+.option:disabled:not(.correct, .incorrect) .option-badge { color: var(--df-stone-400); background: var(--df-stone-100); }
 .answer-feedback {
   padding: 14px;
   border: 1px solid var(--df-teal-200);
@@ -432,6 +459,9 @@ h1, h2, p, blockquote { margin: 0; }
 .answer-feedback.incorrect { border-color: var(--df-red-200); color: var(--df-red-900); background: var(--df-pro-light); }
 .answer-feedback p, .feedback-actions { margin-top: 8px; }
 .feedback-actions { padding-top: 4px; }
+.finish-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.finish-actions > span { flex-basis: 100%; color: var(--df-stone-600); font-size: 11px; }
+.finish-actions .ai-button { cursor: pointer; }
 .primary-button {
   padding: 6px 16px;
   border: 0;

@@ -190,7 +190,7 @@ const CARD = { x: 424, y: 8, width: 166, height: 62 }
 .radar-label { transition: fill .15s ease; }
 
 .radar-tooltip { pointer-events: none; }
-.radar-tooltip rect { fill: #fff; stroke: var(--df-stone-200); filter: drop-shadow(0 8px 18px rgb(58 42 30 / .16)); }
+.radar-tooltip rect { fill: var(--df-surface); stroke: var(--df-stone-200); filter: drop-shadow(0 8px 18px rgb(58 42 30 / .16)); }
 .tooltip-title { fill: var(--df-ink); font: 700 12px var(--df-font-body); }
 .tooltip-line { fill: var(--df-stone-700); font: 600 11px var(--df-font-mono); }
 .tooltip-sep { fill: var(--df-stone-400); }

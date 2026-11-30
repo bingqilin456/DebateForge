@@ -1,53 +1,66 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+import { afterEach, expect, it, vi } from 'vitest'
 import DojoView from './DojoView.vue'
+import type { ApiClient } from '../api/client'
 
-let app: App | undefined
-let host: HTMLDivElement
+const questions = ['one', 'two'].map(id => ({ id, quote: id, source: 'builtin', options: ['A', 'B', 'C', 'D'] }))
+const feedback = { question_id: 'one', choice: 0, correct: 0, explanation: '解析', rewarded: true, elo_delta: 5 }
+let cleanup: (() => void) | undefined
 
-beforeEach(() => {
-  host = document.createElement('div')
-  document.body.append(host)
-})
-
-afterEach(() => {
-  app?.unmount()
-  host.remove()
-})
-
-it('展示内置逻辑题并在页面内判定答案与进度', async () => {
-  app = createApp(h(DojoView))
+function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无历史对局' }) {
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith('/answer')) return { ...feedback, question_id: answers.length ? 'two' : 'one' }
+    if (path.endsWith('/history-quiz')) return history
+    if (path.endsWith('/techniques')) return { title: '检验依据', guide: '追问证据', quote: '本人原句', reason: '论据不足', source: 'history' }
+    return { questions, feedback: answers }
+  })
+  const ratingChanged = vi.fn()
+  const host = document.createElement('div')
+  const app = createApp(h(DojoView, { client: { request } as unknown as ApiClient, onRatingChanged: ratingChanged }))
   app.mount(host)
+  cleanup = () => app.unmount()
+  return { host, request, ratingChanged }
+}
 
-  expect(host.querySelector('[data-view="dojo"]')).not.toBeNull()
-  expect(host.querySelector('#dojoQuizCard')).not.toBeNull()
-  expect(host.querySelector('#dojoProgress')?.textContent).toBe('1/6')
-  expect(host.textContent).toContain('内置题库')
+afterEach(() => { cleanup?.(); vi.useRealTimers() })
 
-  const options = [...host.querySelectorAll<HTMLButtonElement>('.option')]
-  expect(options).toHaveLength(4)
-  options[0]!.click()
-  await nextTick()
+it('参考计时归零后仍可提交，并按服务端奖励刷新积分', async () => {
+  vi.useFakeTimers()
+  const { host, request, ratingChanged } = mountDojo()
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(host.querySelector('[role="timer"]')?.getAttribute('aria-label')).toBe('剩余 0 秒')
+  host.querySelector<HTMLButtonElement>('.option')!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(request).toHaveBeenCalledWith('/api/v1/dojo/answer', expect.objectContaining({ body: { question_id: 'one', choice: 0 } }))
+  expect(host.textContent).toContain('+5 ELO')
+  expect(ratingChanged).toHaveBeenCalledOnce()
+})
 
-  expect(host.textContent).toContain('回答正确！+5 本地奖励')
-  expect(host.textContent).toContain('答对 1/6 · 本地奖励 +5')
+it('恢复已答进度和连胜，历史为空时保留题目并展示个性技法', async () => {
+  const { host, ratingChanged } = mountDojo([{ ...feedback, elo_delta: 0 }])
+  await vi.waitFor(() => expect(host.querySelector('#dojoProgress')?.textContent).toBe('2/2'))
   expect(host.querySelector('#dojoStreak')?.textContent).toBe('1')
-  expect(options.every(option => option.disabled)).toBe(true)
-  expect(host.querySelector('.answer-feedback.correct')).not.toBeNull()
-
-  host.querySelector<HTMLButtonElement>('.primary-button')!.click()
+  host.querySelector<HTMLButtonElement>('.history-button')!.click()
+  host.querySelector<HTMLButtonElement>('.playbook-button')!.click()
+  await vi.waitFor(() => expect(host.textContent).toContain('本人原句'))
   await nextTick()
-  expect(host.querySelector('#dojoProgress')?.textContent).toBe('2/6')
+  expect(host.textContent).toContain('暂无历史对局')
+  expect(host.querySelector<HTMLButtonElement>('.option')?.disabled).toBe(false)
+  expect(ratingChanged).not.toHaveBeenCalled()
 })
 
-it('未接入的历史出题和薄弱技法按钮保持禁用', () => {
-  app = createApp(h(DojoView))
-  app.mount(host)
-
-  const unavailable = [...host.querySelectorAll<HTMLButtonElement>('button[disabled]')]
-  expect(unavailable.find(button => button.textContent?.includes('AI 按历史对局出题'))?.textContent).toContain('待接入')
-  const playbook = unavailable.find(button => button.textContent?.includes('AI 总结我的薄弱技法'))
-  expect(playbook?.getAttribute('aria-describedby')).toBe('technique-api-note')
-  expect(host.querySelector('#technique-api-note')?.textContent).toContain('待接入')
+it('已回答的历史题恢复解析，返回后继续原有内置题进度', async () => {
+  const { host, ratingChanged } = mountDojo([{ ...feedback, elo_delta: 0 }], {
+    question: { ...questions[0], id: 'history', quote: '历史原句', source: 'history' },
+    feedback: { ...feedback, question_id: 'history', elo_delta: 0 },
+  })
+  await vi.waitFor(() => expect(host.querySelector('#dojoProgress')?.textContent).toBe('2/2'))
+  host.querySelector<HTMLButtonElement>('.history-button')!.click()
+  await vi.waitFor(() => expect(host.textContent).toContain('历史原句'))
+  expect(host.textContent).toContain('解析')
+  expect(ratingChanged).not.toHaveBeenCalled()
+  host.querySelector<HTMLButtonElement>('#dojoQuizCard > .primary-button')!.click()
+  await nextTick()
+  expect(host.querySelector('#dojoQuizCard .quote p')?.textContent).toBe('two')
 })

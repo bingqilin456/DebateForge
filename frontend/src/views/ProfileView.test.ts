@@ -13,42 +13,97 @@ function reply(data: unknown) {
 function debate(id = '123') {
   return { id, topic: { id: '1', title: '开放考核', description: '讨论说明' }, user_stance: 'pro', ai_stance: 'con', mode: 'standard_4', total_rounds: 4, ai_style: 'logical', status: 'completed', completed_rounds: 4, created_at: time, updated_at: time }
 }
-async function mountProfile(data: unknown) {
-  fetcher.mockImplementation(async input => String(input).endsWith('/auth/login')
-    ? reply({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf-profile' })
-    : reply(data))
+const identity = { nickname: '青石', avatar_kind: 'seal', avatar_seal: '弈', avatar_image: '' }
+const profile = {
+  ...identity, elo: 1205, rank_label: '青铜', win_rate: 50, cup_stage: '复赛', games: 2, wins: 1,
+  elo_history: [{ elo: 1200, created_at: time }, { elo: 1205, created_at: time }],
+  vulnerabilities: [{ label: '草率归因', count: 2 }],
+}
+const updated = vi.fn()
+const selectDebate = vi.fn()
+
+async function mountProfile(items: unknown[] = [], total = items.length) {
+  fetcher.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), location.origin)
+    const page = Number(url.searchParams.get('page') ?? '1')
+    if (url.pathname.endsWith('/auth/login')) {
+      return reply({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf-profile' })
+    }
+    if (url.pathname === '/api/v1/profile') {
+      return reply(init?.method === 'POST' ? { ...identity, ...JSON.parse(String(init.body)) } : profile)
+    }
+    if (url.pathname === '/api/v1/leaderboard') {
+      const row = page === 1
+        ? { ...profile, user_id: '9', rank: 1, nickname: '山风' }
+        : { ...profile, user_id: '42', rank: 11 }
+      return reply({ items: [row], total: 11, page, page_size: 10 })
+    }
+    if (url.pathname === '/api/v1/debates' && url.searchParams.get('page_size') === '10') {
+      return reply({ items: page === 1 ? items : [debate('456')], page, total, page_size: 10 })
+    }
+    throw new Error('Unexpected request ' + url)
+  })
   const auth = createAuthState()
   await auth.login({ username: 'alice', password: 'example-password' })
-  fetcher.mockReset().mockResolvedValue(reply(data))
   const host = document.createElement('div')
   document.body.append(host)
-  const app = createApp(h(ProfileView, { auth }))
+  const app = createApp(h(ProfileView, { auth, onProfileUpdated: updated, onSelectDebate: selectDebate }))
   app.mount(host)
   mounted.push({ app, host })
-  return { host, auth }
+  return host
 }
-beforeEach(() => { fetcher.mockReset(); vi.stubGlobal('fetch', fetcher) })
-afterEach(() => { for (const { app, host } of mounted.splice(0)) { app.unmount(); host.remove() }; vi.unstubAllGlobals() })
 
-it('个人中心展示真实身份、本人历史与明确的能力占位', async () => {
-  const { host } = await mountProfile({ items: [debate()], total: 1, page: 1, page_size: 20 })
-  await vi.waitFor(() => expect(host.querySelector('[data-profile-history-id="123"]')).not.toBeNull())
-  expect(host.querySelector('[data-profile-view]')).not.toBeNull()
-  expect(host.querySelector('#profileDisplayName')?.textContent).toBe('alice')
-  expect(Array.from(host.querySelectorAll('.metric dd'), metric => metric.textContent)).toEqual(['待接入', '待接入', '待接入'])
-  expect(host.querySelector('[data-elo-trend-placeholder]')?.textContent).toContain('暂无 ELO 成长数据')
-  expect(host.querySelector('[data-leaderboard-placeholder]')?.textContent).toContain('排行榜暂未接入')
-  expect(host.querySelector<HTMLButtonElement>('[data-edit-profile]')?.disabled).toBe(true)
-  const record = host.querySelector('[data-profile-history-id="123"]')!
-  expect(record.textContent).toContain('开放考核')
-  expect(record.textContent).toContain('已完成')
-  expect(record.textContent).toContain('我方正方 · AI 反方 · 逻辑型')
-  expect(record.textContent).toContain('4 / 4')
-  expect(record.querySelector('time')?.dateTime).toBe(time)
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.stubGlobal('fetch', fetcher)
+})
+afterEach(() => {
+  for (const { app, host } of mounted.splice(0)) {
+    app.unmount()
+    host.remove()
+  }
+  vi.unstubAllGlobals()
 })
 
-it('个人中心历史空态保留新训练入口', async () => {
-  const { host } = await mountProfile({ items: [], total: 0, page: 1, page_size: 20 })
-  await vi.waitFor(() => expect(host.textContent).toContain('暂无历史会话'))
-  expect(host.querySelector('[data-profile-start]')).not.toBeNull()
+it('展示真实资料、积分曲线和薄弱点，并保存编辑结果', async () => {
+  const host = await mountProfile()
+  await vi.waitFor(() => expect(host.querySelector('#profileDisplayName')?.textContent).toBe('青石'))
+  expect(Array.from(host.querySelectorAll('.metric dd'), metric => metric.textContent)).toEqual(['1205', '50.0%', '复赛'])
+  expect(host.querySelector('polyline.chart-trend')?.getAttribute('points')).toBe('12,84 468,12')
+  expect(host.textContent).toContain('草率归因')
+  expect(host.textContent).toContain('暂无历史会话')
+  host.querySelector<HTMLButtonElement>('[data-edit-profile]')!.click()
+  await vi.waitFor(() => expect(document.querySelector('#profile-edit-form')).not.toBeNull())
+  const form = document.querySelector<HTMLFormElement>('#profile-edit-form')!
+  const nickname = form.querySelector<HTMLInputElement>('input')!
+  nickname.value = '青松'
+  nickname.dispatchEvent(new Event('input', { bubbles: true }))
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(updated).toHaveBeenCalledWith(expect.objectContaining({ nickname: '青松', elo: 1205 })))
+  expect(host.querySelector('#profileDisplayName')?.textContent).toBe('青松')
+})
+
+it('排行榜取回跨页的本人排名，并保留公开主页和分页入口', async () => {
+  const host = await mountProfile()
+  const details = host.querySelector<HTMLDetailsElement>('#eloLeaderboardDetails')!
+  details.open = true
+  await vi.waitFor(() => expect(details.textContent).toContain('我的排名 #11'))
+  expect(details.querySelector('a[href="#profile=9"]')?.textContent).toBe('山风')
+  details.querySelectorAll<HTMLButtonElement>('nav button')[1]!.click()
+  await vi.waitFor(() => expect(details.querySelector('a[href="#profile=42"]')?.textContent).toBe('青石'))
+})
+
+it('历史每页十条，完赛直达复盘，未完赛返回竞技场', async () => {
+  const host = await mountProfile([
+    debate(), { ...debate('124'), review_status: 'failed' }, { ...debate('125'), status: 'active', completed_rounds: 2 },
+  ], 11)
+  await vi.waitFor(() => expect(host.querySelector('a[href="#review=123"]')).not.toBeNull())
+  expect(host.querySelector('[data-history-id="124"]')?.textContent).toContain('复盘失败')
+  expect(host.querySelector('[data-history-id="125"]')?.textContent).toContain('未完赛')
+  host.querySelectorAll<HTMLButtonElement>('#historyPager button')[1]!.click()
+  await vi.waitFor(() => expect(host.querySelector('a[href="#review=456"]')).not.toBeNull())
+  host.querySelectorAll<HTMLButtonElement>('#historyPager button')[0]!.click()
+  await vi.waitFor(() => expect(host.querySelector('[data-profile-open="125"]')).not.toBeNull())
+  host.querySelector<HTMLButtonElement>('[data-profile-open="125"]')!.click()
+  expect(selectDebate).toHaveBeenCalledWith('125', undefined)
 })

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { USERNAME_MIN_CHARS, USERNAME_MAX_CHARS, PASSWORD_MIN_CHARS, PASSWORD_MAX_CHARS, PASSWORD_MAX_BYTES } from '../../shared/limits'
+import { USERNAME_MIN_CHARS, USERNAME_MAX_CHARS, PASSWORD_MIN_CHARS, PASSWORD_MAX_CHARS } from '../../shared/limits'
 import { computed, onUnmounted, ref, useId } from 'vue'
 import { Alert, Button, Input } from '@arco-design/web-vue'
 import { ApiError } from '../../api/client'
 import { authState, type AuthState } from '../../auth/state'
 import { normalizeCredentials, validateCredentials } from '../../auth/credentials'
 import type { User } from '../../types/api'
+import ArenaIcon from '../debate/ArenaIcon.vue'
 
 const props = defineProps<{ mode: 'login' | 'register', auth?: AuthState }>()
 const emit = defineEmits<{
@@ -58,50 +59,97 @@ async function submit() {
 </script>
 
 <template>
-  <section class="auth-card" :aria-labelledby="`${id}-heading`">
-    <h2 :id="`${id}-heading`">{{ isLogin ? '登录思弈阁' : '创建思弈阁账号' }}</h2>
-    <p class="auth-intro">{{ isLogin ? '使用用户名与密码继续练习。' : '只需用户名与密码，不收集联系方式。' }}</p>
-    <form novalidate :aria-busy="busy" @submit.prevent="submit">
-      <div class="auth-field">
-        <label :for="`${id}-username`">用户名</label>
-        <Input v-model="username" :disabled="busy" size="large" :input-attrs="{
-          id: `${id}-username`, name: 'username', autocomplete: 'username',
-          'aria-describedby': `${id}-username-help`, 'aria-invalid': Boolean(errorMessage),
-        }" />
-        <p :id="`${id}-username-help`" class="auth-help">{{ USERNAME_MIN_CHARS }}–{{ USERNAME_MAX_CHARS }} 位 ASCII 字母、数字或下划线，忽略大小写与首尾空白。</p>
+  <div class="auth-shell">
+    <section class="auth-card" :aria-labelledby="`${id}-heading`">
+      <header class="auth-brand">
+        <span class="brand-seal" aria-hidden="true">弈</span>
+        <div>
+          <div class="brand-line"><strong>思弈阁</strong><span>DebateForge</span></div>
+          <p>在每一次交锋里，把观点说得更清楚。</p>
+        </div>
+      </header>
+
+      <div class="auth-heading">
+        <span>{{ isLogin ? '欢迎回来' : '从第一场开始' }}</span>
+        <h2 :id="`${id}-heading`">{{ isLogin ? '登录后继续训练' : '创建你的思弈阁账号' }}</h2>
+        <p class="auth-intro">{{ isLogin ? '你的历史对局、复盘和公开记录都在这里。' : '只需要一个用户名和密码，不收集联系方式。' }}</p>
       </div>
-      <div class="auth-field">
-        <label :for="`${id}-password`">密码</label>
-        <Input v-model="password" type="password" :disabled="busy" size="large" :input-attrs="{
-          id: `${id}-password`, name: 'password', autocomplete: isLogin ? 'current-password' : 'new-password',
-          'aria-describedby': `${id}-password-help`, 'aria-invalid': Boolean(errorMessage),
-        }" />
-        <p :id="`${id}-password-help`" class="auth-help">{{ PASSWORD_MIN_CHARS }}–{{ PASSWORD_MAX_CHARS }} 个 Unicode 字符，最多 {{ PASSWORD_MAX_BYTES }} 字节；保留首尾空白。</p>
-      </div>
-      <Alert v-if="errorMessage" class="auth-feedback" type="error" :title="errorMessage" role="alert" />
-      <Alert v-if="successMessage" class="auth-feedback" type="success" :title="successMessage" role="status" />
-      <Button type="primary" html-type="submit" size="large" long :loading="busy" :disabled="busy">
-        {{ busy ? '正在处理…' : isLogin ? '登录' : '注册' }}
-      </Button>
-      <Button class="auth-switch" type="text" html-type="button" :disabled="busy" @click="emit('switch-mode')">
-        {{ isLogin ? '还没有账号？去注册' : '已有账号？去登录' }}
-      </Button>
-    </form>
-  </section>
+
+      <form novalidate :aria-busy="busy" @submit.prevent="submit">
+        <div class="auth-field">
+          <label :for="`${id}-username`">用户名</label>
+          <Input v-model="username" :disabled="busy" size="large" :input-attrs="{
+            id: `${id}-username`, name: 'username', autocomplete: 'username',
+            'aria-describedby': `${id}-username-help`, 'aria-invalid': Boolean(errorMessage),
+          }" />
+          <p :id="`${id}-username-help`" class="auth-help">{{ USERNAME_MIN_CHARS }}–{{ USERNAME_MAX_CHARS }} 个字符，可用英文字母、数字或下划线；登录时不区分大小写。</p>
+        </div>
+        <div class="auth-field">
+          <label :for="`${id}-password`">密码</label>
+          <Input v-model="password" type="password" :disabled="busy" size="large" :input-attrs="{
+            id: `${id}-password`, name: 'password', autocomplete: isLogin ? 'current-password' : 'new-password',
+            'aria-describedby': `${id}-password-help`, 'aria-invalid': Boolean(errorMessage),
+          }" />
+          <p :id="`${id}-password-help`" class="auth-help">{{ PASSWORD_MIN_CHARS }}–{{ PASSWORD_MAX_CHARS }} 个字符，支持中文和表情；首尾空格也会保留。</p>
+        </div>
+        <Alert v-if="errorMessage" class="auth-feedback" type="error" :title="errorMessage" role="alert" />
+        <Alert v-if="successMessage" class="auth-feedback" type="success" :title="successMessage" role="status" />
+        <Button class="auth-submit" type="primary" html-type="submit" size="large" long :loading="busy" :disabled="busy">
+          {{ busy ? '正在处理…' : isLogin ? '登录思弈阁' : '创建账号' }}
+        </Button>
+        <Button class="auth-switch" type="text" html-type="button" :disabled="busy" @click="emit('switch-mode')">
+          {{ isLogin ? '还没有账号？去注册' : '已有账号？去登录' }}
+        </Button>
+      </form>
+
+      <div class="auth-divider"><span>或者先看看</span></div>
+      <a class="auth-example" href="#review">
+        <span class="example-icon"><ArenaIcon name="sparkles" :size="17" /></span>
+        <span><strong>免登录先看完整复盘示例</strong><small>四轮辩词、五维雷达、裁判分票和逐句改写一次看全。</small></span>
+        <span class="example-arrow" aria-hidden="true">→</span>
+      </a>
+    </section>
+    <p class="auth-privacy"><ArenaIcon name="shield-alert" :size="13" />登录信息只用于保存你的训练记录；请勿在辩词中输入个人敏感信息。</p>
+  </div>
 </template>
 
 <style scoped>
-.auth-card { width: 100%; max-width: 440px; padding: 28px; border: 1px solid #e7e5e4; border-radius: var(--app-radius-panel); background: var(--app-surface); color: var(--app-text); box-shadow: 0 6px 20px #2925240b; }
-.auth-card h2 { margin: 0 0 8px; font: 700 22px/1.4 var(--app-serif); }
-.auth-intro { margin: 0 0 24px; color: var(--app-text-muted); line-height: 1.6; }
-.auth-field { margin-bottom: 20px; }
-.auth-field label { display: block; margin-bottom: 8px; font-weight: 600; }
-.auth-field :deep(.arco-input-wrapper) { border: 1px solid #d6d3d1; border-radius: var(--app-radius-control); background: #fff; }
-.auth-field :deep(.arco-input-focus) { border-color: var(--app-pro); }
-.auth-card :deep(.arco-btn-primary) { border-radius: var(--app-radius-control); background: #c9362b; }
-.auth-card :deep(.arco-btn-primary:hover:not([disabled])) { background: #a73024; }
-.auth-help { margin: 8px 0 0; color: var(--app-text-muted); font-size: 12px; line-height: 1.7; }
-.auth-feedback { margin-bottom: 20px; }
-.auth-switch { display: block; margin: 12px auto 0; }
-@media (max-width: 480px) { .auth-card { padding: 22px 18px; } }
+.auth-shell { display: grid; gap: 12px; width: 100%; max-width: 440px; margin-inline: auto; }
+.auth-card { position: relative; width: 100%; padding: 26px 28px 24px; overflow: hidden; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); color: var(--df-ink); background: var(--df-surface); box-shadow: 0 12px 34px rgb(41 37 36 / .08); }
+.auth-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 5px; background: linear-gradient(90deg, var(--df-pro), var(--df-amber-500), var(--df-jade)); }
+.auth-brand { display: flex; align-items: center; gap: 11px; padding-bottom: 18px; border-bottom: 1px solid var(--df-stone-100); }
+.brand-seal { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px; color: var(--df-surface); background: var(--df-pro); box-shadow: var(--df-shadow-sm); font: 700 19px var(--df-font-serif); }
+.brand-line { display: flex; align-items: center; gap: 7px; }
+.brand-line strong { color: var(--df-ink); font: 700 16px var(--df-font-serif); letter-spacing: .03em; }
+.brand-line span { padding: 1px 5px; border: 1px solid var(--df-stone-200); border-radius: 4px; color: var(--df-stone-500); background: var(--df-stone-50); font-size: 9px; font-weight: 600; }
+.auth-brand p { margin: 3px 0 0; color: var(--df-stone-500); font-size: 10px; line-height: 1.5; }
+.auth-heading { margin: 19px 0 20px; }
+.auth-heading > span { color: var(--df-pro); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.auth-heading h2 { margin: 4px 0 5px; color: var(--df-ink); font: 700 24px/1.35 var(--df-font-serif); }
+.auth-intro { margin: 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.65; }
+.auth-field { margin-bottom: 16px; }
+.auth-field label { display: block; margin-bottom: 7px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
+.auth-field :deep(.arco-input-wrapper) { min-height: 42px; border: 1px solid var(--df-stone-300); border-radius: 11px; background: var(--df-surface); }
+.auth-field :deep(.arco-input-focus) { border-color: var(--df-pro); box-shadow: 0 0 0 2px rgb(201 59 43 / .16); }
+.auth-card :deep(.arco-btn-primary) { min-height: 42px; border-radius: 11px; background: var(--df-pro); font-weight: 600; }
+.auth-card :deep(.arco-btn-primary:hover:not([disabled])) { background: var(--df-red-700); }
+.auth-help { margin: 6px 0 0; color: var(--df-stone-500); font-size: 10px; line-height: 1.55; }
+.auth-feedback { margin-bottom: 14px; border-radius: 9px; }
+.auth-submit { box-shadow: var(--df-shadow-sm); }
+.auth-switch { display: block; margin: 8px auto 0; color: var(--df-stone-600); font-size: 11px; }
+.auth-divider { display: flex; align-items: center; gap: 9px; margin: 18px 0 11px; color: var(--df-stone-400); font-size: 9px; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--df-stone-100); }
+.auth-example { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--df-teal-200); border-radius: 12px; color: var(--df-jade); background: var(--df-jade-light); text-decoration: none; transition: background-color .15s, transform .15s; }
+.auth-example:hover { background: var(--df-teal-100); transform: translateY(-1px); }
+.example-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; color: var(--df-surface); background: var(--df-jade); }
+.auth-example > span:nth-child(2) { display: grid; gap: 3px; min-width: 0; }
+.auth-example strong { color: var(--df-jade); font-size: 12px; }
+.auth-example small { color: var(--df-teal-800); font-size: 9px; line-height: 1.45; }
+.example-arrow { margin-left: auto; color: var(--df-jade); font-size: 16px; }
+.auth-privacy { display: flex; align-items: flex-start; gap: 5px; margin: 0; padding: 0 7px; color: var(--df-stone-500); font-size: 9px; line-height: 1.5; text-align: center; }
+.auth-privacy .arena-icon { flex: none; margin-top: 1px; color: var(--df-gold); }
+@media (max-width: 480px) {
+  .auth-card { padding: 23px 18px 20px; }
+  .auth-example small { display: none; }
+}
 </style>

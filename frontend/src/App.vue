@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button, Modal } from '@arco-design/web-vue'
 import { authState, type AuthState } from './auth/state'
 import LoginForm from './components/auth/LoginForm.vue'
@@ -64,6 +64,7 @@ const cup = ref<CupStatus>()
 const identity = ref<ProfileIdentity>()
 const modelStatus = ref<PersonalModelStatus>()
 const modelApi = createPersonalModelApi(auth.client)
+const accountInitial = computed(() => auth.state.user?.username.slice(0, 1).toUpperCase() ?? '我')
 let modelRequest = 0
 
 async function refreshModel() {
@@ -229,11 +230,16 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
         <button v-if="currentView !== 'review'" type="button" class="mobile-showcase-button" :disabled="creating" @click="showExample">看完整复盘示例</button>
       </nav>
       <div class="masthead-actions">
-        <div v-if="auth.state.status === 'authenticated'" class="account">
-          <a v-if="identity" class="account-identity" href="#history" @click.prevent="switchView('history')"><ProfileAvatar :profile="identity" size="small" /><span>{{ identity.nickname }}</span></a>
-          <span v-else class="account-name">{{ auth.state.user?.username }}</span>
+        <div v-if="auth.state.status === 'authenticated'" class="account-capsule">
+          <a v-if="identity" class="account-identity" href="#history" title="打开个人中心" @click.prevent="switchView('history')">
+            <ProfileAvatar :profile="identity" size="small" /><span>{{ identity.nickname }}</span>
+          </a>
+          <span v-else class="account-identity">
+            <span class="account-seal" aria-hidden="true">{{ accountInitial }}</span>
+            <span>{{ auth.state.user?.username }}</span>
+          </span>
           <span v-if="cup" class="elo-badge" aria-label="当前 ELO">ELO {{ cup.elo }}</span>
-          <Button :disabled="auth.state.pending || restoring || creating" @click="logout">退出登录</Button>
+          <button class="account-logout" type="button" aria-label="退出登录" title="退出登录" :disabled="auth.state.pending || restoring || creating" @click="logout">退出</button>
         </div>
         <Button class="sound-button" :aria-label="arenaSoundEnabled ? '音效开' : '音效关'" :aria-pressed="arenaSoundEnabled" @click="toggleArenaSound">
           <ArenaIcon :name="arenaSoundEnabled ? 'volume-2' : 'volume-x'" :size="16" />
@@ -325,7 +331,10 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           @open-history="switchView('history')"
         />
       </div>
-      <p class="scope-note">AI 生成内容仅供练习参考，请勿输入个人敏感信息。支持四轮标准赛制文字辩论与结构化复盘总结。</p>
+      <footer class="scope-note">
+        <ArenaIcon name="shield-alert" :size="14" />
+        <span>AI 生成内容仅供练习参考，请勿输入个人敏感信息。支持四轮标准赛制文字辩论与结构化复盘总结。</span>
+      </footer>
     </main>
     <Modal v-if="settingsOpen" :visible="true" title="接入真实模型" modal-class="neon-model-dialog" :footer="false" width="min(640px, calc(100vw - 24px))" @cancel="settingsOpen = false">
       <ModelSettings :client="auth.client" @status-change="updateModel" />
@@ -342,10 +351,16 @@ body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--ap
 .masthead-inner { width: min(1280px, calc(100% - 32px)); min-height: 56px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .masthead-actions, .account { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .masthead-actions { margin-inline-start: auto; }
+.account-capsule { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 3px 4px 3px 5px; border: 1px solid #e7e5e4; border-radius: 999px; background: #fafaf9; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12ch; font-size: 12px; }
-.account-identity { display: inline-flex; gap: 6px; align-items: center; color: var(--app-text); text-decoration: none; min-width: 0; }
+.account-identity { display: inline-flex; gap: 6px; align-items: center; color: var(--app-text); text-decoration: none; min-width: 0; padding: 2px 4px 2px 2px; border-radius: 999px; }
+.account-identity:hover { background: #f5f5f4; }
 .account-identity > span:last-child { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account > .elo-badge { color: #78350f; background: #fffbeb; border: 1px solid #fde68a; border-radius: 999px; padding: 4px 9px; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.account-seal { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff; background: var(--df-pro); font: 700 13px var(--df-font-serif); }
+.account-capsule .elo-badge { color: #78350f; background: #fffbeb; border: 1px solid #fde68a; border-radius: 999px; padding: 3px 7px; white-space: nowrap; font-size: 10px; font-weight: 650; }
+.account-logout { min-height: 26px; padding: 3px 8px; border: 0; border-left: 1px solid #e7e5e4; border-radius: 0 999px 999px 0; color: #78716c; background: transparent; font-size: 10px; font-weight: 600; }
+.account-logout:hover:not(:disabled) { color: var(--df-pro); background: var(--df-pro-light); }
+.account-logout:disabled { opacity: .45; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--app-text); text-decoration: none; flex-shrink: 0; }
 .brand-seal { display: grid; place-items: center; border-radius: 8px; width: 32px; height: 32px; background: #c9362b; color: white; font: 700 16px var(--app-serif); box-shadow: 0 1px 2px #18181b22; }
 .brand-title { font: 700 16px/1.2 var(--app-serif); letter-spacing: .02em; }
@@ -375,7 +390,8 @@ p { line-height: 1.8; }
 .intro > p:last-child, .scope-note { color: var(--app-text-muted); }
 .card { padding: 28px; border: 1px solid #e5e1d9; border-radius: var(--app-radius-panel); background: #fff; box-shadow: 0 2px 10px rgba(55,45,33,.035); margin-bottom: 24px; }
 .page-feedback { color: var(--app-error-text); padding: 12px 16px; background: var(--app-error-bg); border-radius: var(--app-radius-control); overflow-wrap: anywhere; }
-.scope-note { font-size: 13px; margin-top: 24px; }
+.scope-note { display: flex; align-items: flex-start; gap: 7px; margin-top: 26px; padding: 13px 15px; border-top: 1px solid #e7e5e4; color: #78716c; font-size: 11px; line-height: 1.65; }
+.scope-note .arena-icon { flex: none; margin-top: 2px; color: #b48a3e; }
 .restore-button { margin-bottom: 16px; }
 .view-nav { display: flex; gap: 2px; padding: 4px; border: 1px solid #e5e1d9; border-radius: 12px; background: #f5f3ef; }
 .view-nav button { display: flex; align-items: center; gap: 5px; padding: 6px 9px; min-height: 32px; border: 0; border-radius: 8px; color: #57534e; background: transparent; white-space: nowrap; font-size: 13px; }
@@ -413,7 +429,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visi
   .masthead-actions:has(.menu-toggle) .showcase-button { display: none; }
   .view-nav .mobile-showcase-button { display: inline-flex; }
   .account-identity > span:last-child, .account-name { display: none; }
-  .account { order: 1; }
+  .account-capsule { order: 1; }
   main { margin: 22px auto; }
   main.wide-main { width: calc(100% - 24px); margin-top: 16px; }
   .card { padding: 18px 15px; }

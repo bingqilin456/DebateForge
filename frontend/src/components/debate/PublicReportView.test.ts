@@ -76,3 +76,17 @@ it('点击诊断卡片定位并脉冲左侧发言段落', async () => {
   host.querySelector<HTMLElement>('.inspector-detail')!.click()
   await vi.waitFor(() => expect(host.querySelector('[data-public-speech="1-user"]')?.classList.contains('is-located')).toBe(true))
 })
+
+it('裁判评议与复盘摘要两栏从同一顶部起排，诊断卡不再滑动跟随', async () => {
+  await vi.waitFor(() => expect(host.querySelector('.commentary-grid')).not.toBeNull())
+  const grid = host.querySelector('.commentary-grid')!
+  const columns = [...grid.children] as HTMLElement[]
+  expect(columns).toHaveLength(2)
+  expect(columns[0]!.querySelector('.card-heading h2')?.textContent).toBe('裁判评议')
+  expect(columns[1]!.querySelector('.card-heading h2')?.textContent).toBe('复盘摘要')
+  // 两栏都直接承载卡片列表，而不是把首卡下推的占位块。
+  expect(columns[0]!.firstElementChild?.classList.contains('card-heading')).toBe(true)
+  expect(columns[1]!.firstElementChild?.classList.contains('card-heading')).toBe(true)
+  const inspector = host.querySelector<HTMLElement>('.inspector-card')
+  expect(inspector?.getAttribute('style') ?? '').not.toContain('sticky')
+})

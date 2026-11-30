@@ -14,6 +14,7 @@ import { playArenaSound } from '../../debate/arenaSound'
 import ArenaIcon from './ArenaIcon.vue'
 import ArenaProgress from './ArenaProgress.vue'
 import AnnotatedText from './AnnotatedText.vue'
+import SafeMarkdown from '../SafeMarkdown.vue'
 import AnnotationPanel from './AnnotationPanel.vue'
 import { createAnnotationApi } from '../../api/annotations'
 import type { AnnotationItem, MessageRole, Debate, PersonalModelStatus } from '../../types/api'
@@ -486,7 +487,17 @@ onUnmounted(() => {
                     </div>
                     <time :datetime="message.created_at">{{ localTime(message.created_at) }}</time>
                   </div>
-                  <p data-message-content tabindex="-1"><AnnotatedText :content="message.content" :items="annotationItems.get(message.id) ?? []" :show-markers="showAnnotations" :selected-key="selectedAnnotation" @select="focusAnnotation" /></p>
+                  <div class="message-body" data-message-content tabindex="-1">
+                    <AnnotatedText
+                      v-if="annotationItems.get(message.id)?.length"
+                      :content="message.content"
+                      :items="annotationItems.get(message.id) ?? []"
+                      :show-markers="showAnnotations"
+                      :selected-key="selectedAnnotation"
+                      @select="focusAnnotation"
+                    />
+                    <SafeMarkdown v-else :content="message.content" />
+                  </div>
                   <div v-if="annotationItems.get(message.id)?.length" class="message-tags">
                     <button
                       v-for="item in annotationItems.get(message.id)"
@@ -528,7 +539,7 @@ onUnmounted(() => {
                   </div>
                   <time :datetime="optimistic.createdAt">{{ localTime(optimistic.createdAt) }}</time>
                 </div>
-                <p data-message-content>{{ optimistic.content }}</p>
+                <div class="message-body" data-message-content><SafeMarkdown :content="optimistic.content" /></div>
               </article>
               <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="AI 实时回复" :aria-busy="streaming">
                 <div class="stream-heading">
@@ -538,7 +549,9 @@ onUnmounted(() => {
                     停止
                   </button>
                 </div>
-                <p class="stream-text" data-stream-text aria-live="polite">{{ streamText || '正在组织回应…' }}</p>
+                <div class="stream-text" data-stream-text aria-live="polite">
+                  <SafeMarkdown :content="streamText || '正在组织回应…'" />
+                </div>
               </section>
               <div v-if="!detail?.turns.length && !streaming" class="feed-system-guide">
                 <span class="guide-seal"><ArenaIcon name="gavel" :size="18" /></span>
@@ -700,7 +713,7 @@ onUnmounted(() => {
                   :disabled="!canAdjustDraft"
                   @click="setDraft(hint.text)"
                 >
-                  <span>{{ hint.text }}</span>
+                  <SafeMarkdown :content="hint.text" inline />
                   <small>{{ hint.source === 'ai' ? 'AI 提炼' : '本地建议' }}</small>
                 </button>
                 <p v-else class="tactical-empty">{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或让 AI 生成本轮提示。' }}</p>

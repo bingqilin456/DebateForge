@@ -433,9 +433,9 @@ onUnmounted(() => {
 .kpi strong, .kpi span { display: block; }
 .kpi strong { font-size: 18px; }
 .kpi span { margin-top: 3px; color: var(--df-stone-600); font-size: 11px; }
-.kpi-jade { background: rgb(240 253 250 / .7); color: var(--df-jade); }
-.kpi-pro { background: rgb(253 242 240 / .7); color: var(--df-pro); }
-.kpi-gold { background: rgb(254 249 236 / .8); color: var(--df-gold); }
+.kpi-jade { background: var(--df-jade-light); color: var(--df-jade); }
+.kpi-pro { background: var(--df-pro-light); color: var(--df-pro); }
+.kpi-gold { background: var(--df-gold-light); color: var(--df-gold); }
 .card-heading { justify-content: space-between; margin-bottom: 4px; }
 .card-heading h3, .transcript-heading h3, .inspector-heading h3 { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--df-ink); font-size: 14px; line-height: 1.45; font-weight: 700; }
 .card-note, .inspector-heading > span { color: var(--df-stone-400); font-size: 12px; }
@@ -451,8 +451,8 @@ onUnmounted(() => {
 .transcript-list::-webkit-scrollbar { width: 6px; }
 .transcript-list::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
 .transcript-message { min-width: 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); }
-.transcript-message.user { border-color: rgb(254 202 202 / .7); background: rgb(253 242 240 / .3); }
-.transcript-message.assistant { border-color: rgb(191 219 254 / .7); background: rgb(239 246 255 / .3); }
+.transcript-message.user { border-color: var(--df-red-200); background: color-mix(in srgb, var(--df-pro-light) 55%, transparent); }
+.transcript-message.assistant { border-color: var(--df-blue-200); background: color-mix(in srgb, var(--df-con-light) 55%, transparent); }
 .transcript-message header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--df-stone-400); font-size: 12px; }
 .transcript-message header div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .transcript-message.user header strong { color: var(--df-pro); }
@@ -495,7 +495,6 @@ onUnmounted(() => {
 @media (min-width: 1024px) {
   .overview-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
   .transcript-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
-  .inspector-card { position: sticky; top: var(--df-inspector-top); }
 }
 
 @media (max-width: 767px) {

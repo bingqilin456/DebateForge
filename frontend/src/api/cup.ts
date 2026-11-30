@@ -12,6 +12,9 @@ export interface CupStage {
   min_elo: number
   win_reward: number
   explanation: string
+  /** 后端新增的可选展示字段；旧响应缺失时由前端按赛段兜底。 */
+  intensity_label?: string
+  word_range?: string
 }
 
 export interface CupStatus {
@@ -34,7 +37,9 @@ function isCupStatus(value: unknown): value is CupStatus {
     && typeof stage.name === 'string' && typeof stage.explanation === 'string'
     && ['beginner', 'varsity', 'national'].some(difficulty => difficulty === stage.difficulty)
     && ['logical', 'aggressive', 'empathic', 'data'].some(style => style === stage.ai_style)
-    && Number.isSafeInteger(stage.min_elo) && Number.isSafeInteger(stage.win_reward))
+    && Number.isSafeInteger(stage.min_elo) && Number.isSafeInteger(stage.win_reward)
+    && (stage.intensity_label === undefined || typeof stage.intensity_label === 'string')
+    && (stage.word_range === undefined || typeof stage.word_range === 'string'))
 }
 
 export function getCupStatus(client: ApiClient) {

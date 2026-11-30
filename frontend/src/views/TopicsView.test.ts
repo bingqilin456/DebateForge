@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import TopicsView from './TopicsView.vue'
 import { createAuthState } from '../auth/state'
+import type { CupStatus } from '../api/cup'
 import type { Debate, Stance, Topic } from '../types/api'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -28,7 +29,7 @@ function deferred() {
   const promise = new Promise<Response>(done => { resolve = done })
   return { promise, resolve }
 }
-async function mount(handler: typeof fetch, disabled = false, mockCatalog = false) {
+async function mount(handler: typeof fetch, disabled = false, mockCatalog = false, cup?: CupStatus) {
   const auth = createAuthState()
   fetchMock.mockResolvedValueOnce(json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf-test' }))
   await auth.login({ username: 'alice', password: 'example-password' })
@@ -37,7 +38,7 @@ async function mount(handler: typeof fetch, disabled = false, mockCatalog = fals
   const controls = reactive({ disabled })
   const created = vi.fn(), openDebate = vi.fn(), openHistory = vi.fn(), back = vi.fn()
   const host = document.createElement('div'); document.body.append(host)
-  const app = createApp(() => h(TopicsView, { auth, disabled: controls.disabled, onCreated: created, 'onOpen-debate': openDebate, 'onOpen-history': openHistory, 'onBack-to-debate': back }))
+  const app = createApp(() => h(TopicsView, { auth, disabled: controls.disabled, cup, onCreated: created, 'onOpen-debate': openDebate, 'onOpen-history': openHistory, 'onBack-to-debate': back }))
   app.mount(host); mounted.push({ app, host })
   return { app, host, auth, controls, created, openDebate, openHistory, back }
 }
@@ -295,5 +296,50 @@ describe('T08 辩题大厅与三步卡片', () => {
     button(host, '查看全文').click()
     await vi.waitFor(() => expect(document.body.querySelector('.text-dialog')).not.toBeNull())
     expect(document.body.querySelector('.text-dialog')?.textContent).toContain(longText)
+  })
+
+  it('思弈杯赛段可与 AI 辩手同时选择，并展示四阶强度与字数', async () => {
+    const cup: CupStatus = {
+      elo: 1500, rank: 2, unlocked_stage: 'final', recommended_stage: 'semi',
+      stages: [
+        { id: 'prelim', name: '初赛', difficulty: 'beginner', ai_style: 'logical', min_elo: 0, win_reward: 10, explanation: '基础立论', intensity_label: '入门启蒙', word_range: '600–800 字' },
+        { id: 'quarter', name: '复赛', difficulty: 'varsity', ai_style: 'data', min_elo: 1200, win_reward: 20, explanation: '校队交锋', intensity_label: '校队攻防', word_range: '800–1100 字' },
+        { id: 'semi', name: '半决赛', difficulty: 'national', ai_style: 'aggressive', min_elo: 1400, win_reward: 30, explanation: '国赛强攻', intensity_label: '国赛强攻', word_range: '1000–1400 字' },
+        { id: 'final', name: '决赛', difficulty: 'national', ai_style: 'empathic', min_elo: 1600, win_reward: 50, explanation: '巅峰决赛', intensity_label: '巅峰决赛' },
+      ],
+    }
+    const custom = { id: '9', name: '自定义辩手', tag: '追问', persona: '核对前提', difficulty: 'varsity', heat: 0, public: false, owned: true, official: false }
+    const catalogTopics = topics.map(topic => ({
+      id: topic.id, title: topic.title, background: topic.description, category: 'technology',
+      heat: 9, public: true, owned: false, official: true,
+    }))
+    const { host, created } = await mount(async url => {
+      if (url === '/api/v1/debates') return json(debate(), 201)
+      if (url === '/api/v1/neon-catalog/opponents') return json({ items: [custom] })
+      if (url === '/api/v1/neon-catalog/topics') return json({ items: catalogTopics })
+      return json({ items: topics })
+    }, false, true, cup)
+    await loaded(host)
+
+    expect(host.textContent).toContain('半决赛 · 国赛强攻')
+    expect(host.textContent).toContain('1000–1400 字')
+    expect(host.textContent).toContain('决赛 · 巅峰决赛')
+    expect(host.textContent).toContain('800–1100 字')
+
+    button(host, '半决赛').click(); await nextTick()
+    const card = host.querySelector<HTMLElement>('[data-opponent-id="custom-9"]')!
+    expect(card.getAttribute('aria-disabled')).toBe('false')
+    card.click(); await nextTick()
+    expect(host.querySelector('[data-cup-stage="semi"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(card.getAttribute('aria-pressed')).toBe('true')
+    const hint = host.querySelector('.auto-hint')?.textContent ?? ''
+    expect(hint).toContain('当前赛段：半决赛 · 国赛强攻')
+    expect(hint).toContain('AI 辩手：自定义辩手')
+    expect(hint).toContain('1000–1400 字')
+
+    await start(host, '2')
+    await vi.waitFor(() => expect(created).toHaveBeenCalledOnce())
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+    expect(JSON.parse(String(post[1]?.body))).toMatchObject({ cup_stage: 'semi', neon_opponent_id: '9' })
   })
 })

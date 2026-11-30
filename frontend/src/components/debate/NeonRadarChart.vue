@@ -206,7 +206,7 @@ const CARD = { x: 424, y: 8, width: 166, height: 62 }
 .legend-ai { fill: var(--df-con); }
 
 .radar-empty circle {
-  fill: rgb(255 255 255 / 0.72);
+  fill: var(--df-surface);
   stroke: var(--df-stone-200);
 }
 

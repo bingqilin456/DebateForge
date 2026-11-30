@@ -245,7 +245,7 @@ summary { cursor: pointer; color: var(--df-ink); font: 600 13px/1.5 var(--df-fon
 .editor-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; padding: 3px; border-radius: 999px; background: var(--df-stone-100); }
 button { padding: 6px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--df-stone-700); font: 600 12px/16px var(--df-font-body); cursor: pointer; }
 button:hover:not(:disabled) { color: var(--df-ink); background: var(--df-stone-50); }
-button[aria-pressed="true"] { border-color: var(--df-stone-200); color: var(--df-ink); background: #fff; box-shadow: var(--df-shadow-sm); }
+button[aria-pressed="true"] { border-color: var(--df-stone-200); color: var(--df-ink); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
 button:disabled { opacity: 0.55; cursor: default; }
 .catalog-list { display: grid; gap: 6px; padding-inline-start: 22px; overflow-wrap: anywhere; font-size: 12px; }
 .catalog-list small { display: block; }
@@ -253,7 +253,7 @@ fieldset { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0; border
 .visibility { display: flex; align-items: center; gap: 7px; margin-top: 14px; color: var(--df-stone-600); font-size: 12px; }
 .visibility input { width: 15px; height: 15px; accent-color: var(--df-pro); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.editor-actions button { padding: 8px 14px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: white; }
+.editor-actions button { padding: 8px 14px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: var(--df-surface); }
 .editor-actions .submit { border-color: var(--df-pro); color: white; background: var(--df-pro); }
 .editor-actions .submit:hover:not(:disabled) { background: var(--df-red-700); }
 .field { display: grid; gap: 6px; min-width: 0; }

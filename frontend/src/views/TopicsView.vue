@@ -75,13 +75,13 @@ const opponentChoice = computed({
     if (value.startsWith('custom-')) {
       opponentId.value = value.slice(7)
       aiStyle.value = DEFAULT_AI_STYLE
-      if (selectedOpponent.value) difficulty.value = selectedOpponent.value.difficulty
+      if (!selectedCupStage.value && selectedOpponent.value) difficulty.value = selectedOpponent.value.difficulty
       return
     }
     opponentId.value = ''
     aiStyle.value = value as AIStyle
     const official = opponents.value.find(item => item.official && item.style === value)
-    if (official) difficulty.value = official.difficulty
+    if (!selectedCupStage.value && official) difficulty.value = official.difficulty
   },
 })
 const editorKind = ref<'topics' | 'opponents'>()
@@ -101,16 +101,36 @@ const difficultyLabels: Record<DebateDifficulty, string> = {
   varsity: '校队 · 800–1100 字',
   national: '国赛级 · 1000–1400 字',
 }
+const difficultyWordRanges: Record<DebateDifficulty, string> = {
+  beginner: '600–800 字',
+  varsity: '800–1100 字',
+  national: '1000–1400 字',
+}
+const cupIntensityFallback: Record<CupStageId, string> = {
+  prelim: '入门启蒙',
+  quarter: '校队攻防',
+  semi: '国赛强攻',
+  final: '巅峰决赛',
+}
 const cupDifficulty: Record<DebateDifficulty, string> = { beginner: '入门', varsity: '校队', national: '国赛级' }
 const selectedCupStage = computed(() => props.cup?.stages.find(stage => stage.id === cupStage.value))
+const selectedOpponentLabel = computed(() => selectedOpponent.value?.name ?? AI_STYLE_LABELS[aiStyle.value])
 function cupStageLocked(stage: CupStageId) {
   return !!props.cup && cupStageIds.indexOf(stage) > cupStageIds.indexOf(props.cup.unlocked_stage)
+}
+function cupStageIntensity(stage: { id: CupStageId; intensity_label?: string }) {
+  return stage.intensity_label?.trim() || cupIntensityFallback[stage.id]
+}
+function cupStageLabel(stage: { id: CupStageId; name: string; intensity_label?: string }) {
+  return `${stage.name} · ${cupStageIntensity(stage)}`
+}
+function cupStageWordRange(stage: { difficulty: DebateDifficulty; word_range?: string }) {
+  return stage.word_range?.trim() || difficultyWordRanges[stage.difficulty]
 }
 function selectCupStage(id?: CupStageId) {
   const stage = props.cup?.stages.find(item => item.id === id)
   cupStage.value = stage?.id
   if (stage) {
-    opponentId.value = ''
     difficulty.value = stage.difficulty
     aiStyle.value = stage.ai_style
   }
@@ -189,7 +209,6 @@ function useCreatedTopic(topic: NeonTopic, topicDifficulty: DebateDifficulty) {
 
 function useCreatedOpponent(opponent: NeonOpponent) {
   opponents.value = [...opponents.value.filter(item => item.id !== opponent.id || item.official), opponent]
-  selectCupStage()
   opponentChoice.value = `custom-${opponent.id}`
   void loadCatalog()
 }
@@ -199,7 +218,7 @@ function personaText(opponent: OpponentCard) {
 }
 
 function chooseOpponent(value: string) {
-  if (formDisabled.value || selectedCupStage.value) return
+  if (formDisabled.value) return
   opponentChoice.value = value
 }
 
@@ -309,14 +328,16 @@ onUnmounted(() => { disposed = true; version++ })
       </div>
       <div class="cup-stages">
         <button v-for="stage in cup.stages" :key="stage.id" type="button" :aria-pressed="cupStage === stage.id"
-          :disabled="formDisabled" :data-cup-stage="stage.id" @click="selectCupStage(stage.id)">
-          <strong>{{ stage.name }}</strong>
-          <small>{{ cupDifficulty[stage.difficulty] }} · {{ cupStageLocked(stage.id) ? '可练手' : '已解锁' }}</small>
+          :disabled="formDisabled" :data-cup-stage="stage.id"
+          :data-cup-intensity="stage.id === 'semi' || stage.id === 'final' ? 'peak' : 'base'"
+          @click="selectCupStage(stage.id)">
+          <strong>{{ cupStageLabel(stage) }}</strong>
+          <small>{{ cupDifficulty[stage.difficulty] }} · {{ cupStageWordRange(stage) }} · {{ cupStageLocked(stage.id) ? '可练手' : '已解锁' }}</small>
           <span class="stage-description">{{ stage.explanation }}</span>
         </button>
       </div>
       <div v-if="selectedCupStage" class="cup-heading">
-        <p>{{ selectedCupStage.name }} · {{ cupDifficulty[selectedCupStage.difficulty] }} · {{ AI_STYLE_LABELS[selectedCupStage.ai_style] }}。{{ selectedCupStage.explanation }}
+        <p>{{ cupStageLabel(selectedCupStage) }} · {{ cupStageWordRange(selectedCupStage) }} · AI 风格 {{ AI_STYLE_LABELS[selectedCupStage.ai_style] }}。已选 AI 辩手：{{ selectedOpponentLabel }}。{{ selectedCupStage.explanation }}
           <strong v-if="cupStageLocked(selectedCupStage.id)">该赛段当前只用于练手。</strong></p>
         <Button type="text" :disabled="formDisabled" @click="selectCupStage()">切回普通练习</Button>
       </div>
@@ -348,13 +369,13 @@ onUnmounted(() => { disposed = true; version++ })
             v-for="opponent in pagedOpponentCards" :key="opponent.value" class="persona-card"
             :data-opponent-id="opponent.value"
             :aria-pressed="opponentChoice === opponent.value"
-            :aria-disabled="formDisabled || !!selectedCupStage"
+            :aria-disabled="formDisabled"
             @click="chooseOpponent(opponent.value)"
           >
             <button
               type="button"
               class="persona-select"
-              :disabled="formDisabled || !!selectedCupStage"
+              :disabled="formDisabled"
               @click.stop="chooseOpponent(opponent.value)"
             >
               <span class="persona-heading">
@@ -376,8 +397,16 @@ onUnmounted(() => { disposed = true; version++ })
           <button type="button" :disabled="formDisabled || opponentPage >= opponentPageCount" @click="nextOpponentPage">下一页</button>
         </nav>
         <p class="auto-hint">
-          <span>点选卡片即选定 AI 辩手，交锋难度自动跟随杯赛或流派带出。</span>
-          <strong>{{ difficultyLabels[difficulty] }}</strong>
+          <template v-if="selectedCupStage">
+            <strong>当前赛段：{{ cupStageLabel(selectedCupStage) }}</strong>
+            <span>{{ cupDifficulty[selectedCupStage.difficulty] }} · {{ cupStageWordRange(selectedCupStage) }}</span>
+            <span>AI 辩手：{{ selectedOpponentLabel }}</span>
+          </template>
+          <template v-else>
+            <span>点选卡片即选定 AI 辩手，交锋难度自动跟随流派带出。</span>
+            <strong>{{ difficultyLabels[difficulty] }}</strong>
+            <span>AI 辩手：{{ selectedOpponentLabel }}</span>
+          </template>
           <span v-if="selectedOpponent" class="persona-note">{{ selectedOpponent.persona }}</span>
         </p>
         <label class="practice-line" :for="`${id}-practice`">
@@ -466,15 +495,21 @@ onUnmounted(() => { disposed = true; version++ })
   box-shadow: 0 1px 3px rgba(28, 25, 23, .06);
 }
 .lobby-panel { display: grid; gap: 16px; padding: 20px; min-width: 0; }
-.cup-heading > .arco-btn { color: #78350f; border: 1px solid #fde68a; border-radius: 12px; background: #fffbeb; }
+.cup-heading > .arco-btn { color: var(--df-amber-900); border: 1px solid var(--df-amber-200); border-radius: 12px; background: var(--df-gold-light); }
 .cup-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cup-stages button { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: #faf9f6; text-align: left; }
-.cup-stages button:hover { border-color: #d6a858; }
-.cup-stages button[aria-pressed='true'] { border-color: #d6a858; background: #fffbeb; box-shadow: 0 0 0 2px #fef3c7; }
+.cup-stages button { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--df-inset-bg); text-align: left; }
+.cup-stages button:hover { border-color: var(--df-amber-500); }
+.cup-stages button[aria-pressed='true'] { border-color: var(--df-amber-500); background: var(--df-gold-light); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-amber-200) 70%, transparent); }
+.cup-stages button[data-cup-stage='semi'] { border-color: var(--df-amber-300); background: linear-gradient(155deg, color-mix(in srgb, var(--df-gold-light) 65%, var(--df-surface)), var(--df-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--df-amber-300) 45%, transparent); }
+.cup-stages button[data-cup-stage='final'] { border-color: var(--df-red-200); background: linear-gradient(155deg, color-mix(in srgb, var(--df-pro-light) 75%, var(--df-surface)), var(--df-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--df-red-200) 55%, transparent); }
+.cup-stages button[data-cup-stage='semi'] strong { color: var(--df-amber-800); }
+.cup-stages button[data-cup-stage='final'] strong { color: var(--df-pro); }
+.cup-stages button[data-cup-stage='semi'][aria-pressed='true'] { border-color: var(--df-amber-500); background: var(--df-gold-light); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-amber-300) 60%, transparent); }
+.cup-stages button[data-cup-stage='final'][aria-pressed='true'] { border-color: var(--df-pro); background: var(--df-pro-light); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-red-200) 70%, transparent); }
 .cup-stages small { color: var(--app-text-muted); }
 .persona-grid, .topic-grid { display: grid; gap: 12px; }
 .persona-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; height: 100%; padding: 14px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--app-surface); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.persona-card:hover { border-color: #d6d3d1; background: #fffdfb; }
+.persona-card:hover { border-color: var(--df-stone-300); background: var(--df-stone-50); }
 .persona-card[aria-pressed='true'], .topic-option.selected { border-color: var(--app-pro); box-shadow: 0 0 0 2px var(--app-pro-pale); }
 .persona-card[aria-pressed='true'] { background: var(--app-pro-pale); }
 .persona-card[aria-disabled='true'] { opacity: .7; cursor: not-allowed; }
@@ -482,17 +517,17 @@ onUnmounted(() => { disposed = true; version++ })
 .persona-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .persona-description:not(.clamped) { -webkit-line-clamp: unset; }
 .text-expand { align-self: flex-start; padding: 0; border: 0; color: var(--app-pro); background: transparent; font-size: 11px; font-weight: 600; line-height: 1.5; }
-.text-expand:hover { color: #b33125; text-decoration: underline; }
+.text-expand:hover { color: var(--df-red-700); text-decoration: underline; }
 .persona-heading, .persona-meta, .topic-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; }
 .persona-meta { color: var(--app-con); font-size: 11px; }
 .pill, .heat { font-size: 11px; }
 .pill { padding: 2px 8px; border-radius: 999px; background: var(--app-background); color: var(--app-text-muted); }
 .topic-rank { background: var(--app-pro-pale); color: var(--app-pro); }
-.heat { color: #92400e; }
+.heat { color: var(--df-amber-800); }
 .muted, .description { color: var(--app-text-muted); font-size: 12px; line-height: 1.7; }
 .topic-filters, .topic-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .topic-filters button { padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font-size: 12px; }
-.topic-filters button[aria-pressed='true'] { border-color: #1c1917; color: #fff; background: #1c1917; }
+.topic-filters button[aria-pressed='true'] { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
 .topic-option { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 16px; overflow-wrap: anywhere; border-radius: 14px; }
 .topic-option label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .topic-content { display: grid; gap: 8px; flex: 1; min-width: 0; }
@@ -509,9 +544,9 @@ onUnmounted(() => { disposed = true; version++ })
 .lobby-status { margin: 0; color: var(--app-text-muted); font-size: 12px; line-height: 1.6; }
 .stance-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--app-border); border-radius: 999px; background: var(--app-background); }
 .stance-switch button { padding: 6px 14px; border: 0; border-radius: 999px; color: var(--app-text-muted); background: transparent; font: 600 12px/16px var(--df-font-body); }
-.stance-switch button[aria-pressed='true'] { color: var(--app-text); background: #fff; box-shadow: 0 1px 3px rgba(28, 25, 23, .14); }
+.stance-switch button[aria-pressed='true'] { color: var(--app-text); background: var(--df-surface); box-shadow: 0 1px 3px rgba(28, 25, 23, .14); }
 .stance-switch button:disabled { opacity: .55; }
-.auto-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: #faf9f6; font-size: 11px; line-height: 1.5; }
+.auto-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--df-inset-bg); font-size: 11px; line-height: 1.5; }
 .auto-hint strong { color: var(--app-text); font-weight: 650; }
 .persona-note { flex-basis: 100%; color: var(--app-text-muted); }
 .practice-line { justify-self: start; display: inline-flex; align-items: center; gap: 6px; color: var(--app-text-muted); font-size: 11px; line-height: 1.5; cursor: pointer; }
@@ -535,10 +570,10 @@ onUnmounted(() => { disposed = true; version++ })
 }
 .heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .heading-actions .arco-btn { min-height: 36px; border-radius: 12px; font-weight: 600; }
-.custom-entry:not([disabled]) { min-height: 34px; border-radius: 10px; color: white; background: var(--app-text); }
-.custom-entry:not([disabled]):hover { background: var(--df-stone-800); }
+.custom-entry:not([disabled]) { min-height: 34px; border-radius: 10px; color: var(--app-surface); background: var(--app-text); }
+.custom-entry:not([disabled]):hover { background: var(--df-ink); }
 .cup-heading h3, .section-heading h3 { display: flex; align-items: center; gap: 8px; }
-.cup-heading h3 svg { color: #9a671e; }
+.cup-heading h3 svg { color: var(--df-gold); }
 .section-heading svg { color: var(--app-con); }
 .topic-heading svg { color: var(--app-pro); }
 .persona-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

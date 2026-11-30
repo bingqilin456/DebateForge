@@ -19,11 +19,24 @@ export interface DojoFeedback {
   explanation: string
   rewarded: boolean
   elo_delta: 0 | 5
+  /** 是否为该题第一次作答；复习/重练固定为 false。 */
+  first_attempt?: boolean
 }
 
-interface DojoState {
+export interface DojoRecord {
+  question: DojoQuestion
+  feedback: DojoFeedback
+  rewarded?: boolean
+  correct_once?: boolean
+  answered_at?: string
+  elo_after?: number
+}
+
+export interface DojoState {
   questions: DojoQuestion[]
   feedback: DojoFeedback[]
+  /** 仅包含已作答的题（内置 + 历史对局），未做题不会出现。 */
+  records?: DojoRecord[]
 }
 
 interface DojoHistoryResult {
@@ -58,11 +71,22 @@ function isFeedback(value: unknown): value is DojoFeedback {
   return isRecord(value) && typeof value.question_id === 'string' && isChoice(value.choice) && isChoice(value.correct)
     && typeof value.explanation === 'string' && typeof value.rewarded === 'boolean'
     && (value.elo_delta === 0 || value.elo_delta === 5)
+    && (value.first_attempt === undefined || typeof value.first_attempt === 'boolean')
+}
+
+function isRecordItem(value: unknown): value is DojoRecord {
+  return isRecord(value) && isQuestion(value.question) && isFeedback(value.feedback)
+    && (value.question.id === (value.feedback as DojoFeedback).question_id)
+    && (value.rewarded === undefined || typeof value.rewarded === 'boolean')
+    && (value.correct_once === undefined || typeof value.correct_once === 'boolean')
+    && (value.answered_at === undefined || typeof value.answered_at === 'string')
+    && (value.elo_after === undefined || typeof value.elo_after === 'number')
 }
 
 function isState(value: unknown): value is DojoState {
   return isRecord(value) && Array.isArray(value.questions) && value.questions.every(isQuestion)
     && Array.isArray(value.feedback) && value.feedback.every(isFeedback)
+    && (value.records === undefined || (Array.isArray(value.records) && value.records.every(isRecordItem)))
 }
 
 function isHistory(value: unknown): value is DojoHistoryResult {

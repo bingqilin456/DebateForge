@@ -393,6 +393,7 @@ onUnmounted(() => {
 .export-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 36px; padding: 0 14px; border: 1px solid var(--df-ink); border-radius: 12px; color: var(--df-surface); background: var(--df-ink); box-shadow: var(--df-shadow-sm); font-size: 12px; font-weight: 600; text-decoration: none; }
 .neon-card { min-width: 0; padding: 20px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); }
 .overview-grid, .replay-grid, .commentary-grid { display: grid; gap: 16px; }
+.commentary-grid { align-items: start; align-content: start; }
 .verdict-card { display: flex; flex-direction: column; gap: 12px; }
 .verdict-topline, .card-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .verdict-topline > span:first-child { color: var(--df-stone-500); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
@@ -412,7 +413,7 @@ onUnmounted(() => {
 .card-heading h2 { display: inline-flex; align-items: center; gap: 7px; margin: 0; color: var(--df-ink); font-size: 14px; font-weight: 700; }
 .card-heading span { color: var(--df-stone-400); font-size: 11px; }
 .radar-card { display: flex; flex-direction: column; }
-.commentary-grid > div { display: grid; gap: 9px; }
+.commentary-grid > div { display: grid; align-items: start; align-content: start; align-self: start; gap: 9px; min-width: 0; }
 .comment-list { display: grid; gap: 7px; }
 .comment-list p { display: flex; gap: 7px; margin: 0; padding: 9px 10px; border-radius: 9px; color: var(--df-stone-600); background: var(--df-paper); font-size: 12px; line-height: 1.65; }
 .comment-list p .arena-icon { flex: none; margin-top: 3px; color: var(--df-gold); }
@@ -515,7 +516,6 @@ onUnmounted(() => {
   .overview-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
   .replay-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; }
   .commentary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .inspector-card { position: sticky; top: var(--df-inspector-top); }
 }
 @media (max-width: 767px) {
   .public-header { flex-direction: column; }

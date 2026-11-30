@@ -5,6 +5,16 @@ export interface PublicReportSummary {
   id: string
   title: string
   published_at: string
+  /** 以下均为后端新增的可选摘要字段；缺失时由界面自行兜底。 */
+  author_id?: string
+  author_name?: string
+  author_seal?: string
+  difficulty?: string
+  user_stance?: 'pro' | 'con'
+  opponent_name?: string
+  outcome?: 'win' | 'loss' | 'draw'
+  user_total?: number
+  assistant_total?: number
 }
 
 interface PublicReportList {
@@ -89,9 +99,17 @@ export const publicReportMarkdownURL = (id: string) => `${publicReportPath(id)}/
 export const ownReportMarkdownURL = (id: string) => `${ownerReportPath(id)}/markdown`
 
 function isReportList(value: unknown): value is PublicReportList {
+  const optionalString = (field: unknown) => field === undefined || typeof field === 'string'
+  const optionalNumber = (field: unknown) => field === undefined || Number.isFinite(field)
+  const optionalStance = (field: unknown) => field === undefined || field === 'pro' || field === 'con'
+  const optionalOutcome = (field: unknown) => field === undefined
+    || field === 'win' || field === 'loss' || field === 'draw'
   return isRecord(value) && Array.isArray(value.items) && Number.isSafeInteger(value.total)
     && Number.isSafeInteger(value.page) && Number.isSafeInteger(value.page_size) && value.items.every(row =>
-      isRecord(row) && isReportShareId(row.id) && typeof row.title === 'string' && typeof row.published_at === 'string')
+      isRecord(row) && isReportShareId(row.id) && typeof row.title === 'string' && typeof row.published_at === 'string'
+      && optionalString(row.author_id) && optionalString(row.author_name) && optionalString(row.author_seal)
+      && optionalString(row.difficulty) && optionalStance(row.user_stance) && optionalString(row.opponent_name)
+      && optionalOutcome(row.outcome) && optionalNumber(row.user_total) && optionalNumber(row.assistant_total))
 }
 
 function isScore(value: unknown): value is ReportScore {

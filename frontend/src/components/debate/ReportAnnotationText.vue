@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { AnnotationCategory, AnnotationItem } from '../../types/api'
 import { ANNOTATION_STYLES, buildAnnotationView } from '../../debate/annotations'
+import SafeMarkdown from '../SafeMarkdown.vue'
 
 export type ReportAnnotationCategory = 'strength' | 'fallacy' | 'evidence' | 'ai_weakness' | 'ai_threat' | 'possible_logic_gap' | 'insufficient_support' | 'unclear_scope'
 
@@ -67,8 +68,8 @@ function originalFor(item: AnnotationItem) {
         :aria-label="`批注：${segment.items.map(item => ANNOTATION_STYLES[item.category]?.label ?? item.label).join('、')}`"
         @click="emit('select', originalFor(segment.items[0]!)!)"
         @keydown.enter.prevent="emit('select', originalFor(segment.items[0]!)!)"
-      >{{ segment.text }}</span>
-      <span v-else>{{ segment.text }}</span>
+      ><SafeMarkdown :content="segment.text" inline /></span>
+      <span v-else><SafeMarkdown :content="segment.text" inline /></span>
     </template>
     <span v-if="showMarkers !== false && view.pending.length" class="annotation-pending" role="status">
       原文待核对：{{ view.pending.map(item => item.anchor.quote).join('、') }}

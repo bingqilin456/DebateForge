@@ -22,6 +22,7 @@ import PublicReportView from './components/debate/PublicReportView.vue'
 import ProfileAvatar from './components/ProfileAvatar.vue'
 import { getPublicProfile, type ProfileIdentity } from './api/profile'
 import ArenaIcon from './components/debate/ArenaIcon.vue'
+import { useTheme, type ThemeMode } from './composables/useTheme'
 
 function isDebateRoute(hash: string) {
   return /^#(?:debate|training)=/.test(hash)
@@ -64,6 +65,12 @@ const cup = ref<CupStatus>()
 const identity = ref<ProfileIdentity>()
 const modelStatus = ref<PersonalModelStatus>()
 const modelApi = createPersonalModelApi(auth.client)
+const { mode: themeMode, setMode: setThemeMode } = useTheme()
+const themeOptions: Array<{ value: ThemeMode; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '白天模式' },
+  { value: 'dark', label: '夜晚模式' },
+]
 const accountInitial = computed(() => auth.state.user?.username.slice(0, 1).toUpperCase() ?? '我')
 let modelRequest = 0
 
@@ -230,6 +237,29 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
         <button v-if="currentView !== 'review'" type="button" class="mobile-showcase-button" :disabled="creating" @click="showExample">看完整复盘示例</button>
       </nav>
       <div class="masthead-actions">
+        <div class="theme-switch" role="group" aria-label="主题模式" data-theme-switch>
+          <button
+            v-for="option in themeOptions"
+            :key="option.value"
+            type="button"
+            :data-theme-mode="option.value"
+            :aria-label="option.label"
+            :title="option.label"
+            :aria-pressed="themeMode === option.value"
+            @click="setThemeMode(option.value)"
+          >
+            <svg v-if="option.value === 'system'" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />
+            </svg>
+            <svg v-else-if="option.value === 'light'" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 7 7 0 1 0 20.5 14.2Z" />
+            </svg>
+            <span class="sr-only">{{ option.label }}</span>
+          </button>
+        </div>
         <div v-if="auth.state.status === 'authenticated'" class="account-capsule">
           <a v-if="identity" class="account-identity" href="#history" title="打开个人中心" @click.prevent="switchView('history')">
             <ProfileAvatar :profile="identity" size="small" :seed="auth.state.user?.id" /><span>{{ identity.nickname }}</span>
@@ -344,21 +374,25 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
 </template>
 
 <style>
-:root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; font-synthesis: none; color-scheme: light; }
+:root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; font-synthesis: none; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--app-background); }
 .page { min-height: 100vh; }
-.masthead { background: rgb(255 255 255 / 90%); backdrop-filter: blur(12px); border-bottom: 1px solid #e7e5e4; position: sticky; top: 0; z-index: 20; }
+.masthead { background: color-mix(in srgb, var(--df-surface) 90%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid #e7e5e4; position: sticky; top: 0; z-index: 20; }
 .masthead-inner { width: min(1280px, calc(100% - 32px)); min-height: 56px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .masthead-actions, .account { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .masthead-actions { margin-inline-start: auto; }
+.theme-switch { display: inline-flex; gap: 1px; padding: 3px; border: 1px solid #e7e5e4; border-radius: 999px; background: #f5f3ef; }
+.theme-switch button { display: grid; place-items: center; width: 27px; height: 25px; padding: 0; border: 0; border-radius: 999px; color: #78716c; background: transparent; }
+.theme-switch button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.theme-switch button[aria-pressed='true'] { color: var(--app-text); background: var(--df-surface); box-shadow: 0 1px 3px #18181b26; }
 .account-capsule { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 3px 4px 3px 5px; border: 1px solid #e7e5e4; border-radius: 999px; background: #fafaf9; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12ch; font-size: 12px; }
 .account-identity { display: inline-flex; gap: 6px; align-items: center; color: var(--app-text); text-decoration: none; min-width: 0; padding: 2px 4px 2px 2px; border-radius: 999px; }
 .account-identity:hover { background: #f5f5f4; }
 .account-identity > span:last-child { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-seal { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff; background: var(--df-pro); font: 700 13px var(--df-font-serif); }
-.account-capsule .elo-badge { color: #78350f; background: #fffbeb; border: 1px solid #fde68a; border-radius: 999px; padding: 3px 7px; white-space: nowrap; font-size: 10px; font-weight: 650; }
+.account-capsule .elo-badge { color: var(--df-amber-900); background: var(--df-gold-light); border: 1px solid var(--df-amber-200); border-radius: 999px; padding: 3px 7px; white-space: nowrap; font-size: 10px; font-weight: 650; }
 .account-logout { min-height: 26px; padding: 3px 8px; border: 0; border-left: 1px solid #e7e5e4; border-radius: 0 999px 999px 0; color: #78716c; background: transparent; font-size: 10px; font-weight: 600; }
 .account-logout:hover:not(:disabled) { color: var(--df-pro); background: var(--df-pro-light); }
 .account-logout:disabled { opacity: .45; }
@@ -369,7 +403,7 @@ body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--ap
 .brand-title small { display: block; margin-top: 3px; color: #78716c; font: 11px system-ui, sans-serif; }
 .masthead-actions .arco-btn { min-height: 32px; height: auto; padding: 5px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .masthead-actions .sound-button { color: #57534e; background: transparent; font-size: 16px; }
-.masthead-actions .model-button { border: 1px solid #e7e5e4; background: #fff; color: #44403c; }
+.masthead-actions .model-button { border: 1px solid var(--df-card-border); background: var(--df-surface); color: var(--df-stone-700); }
 .arena-route { min-width: 0; }
 .model-dot { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: #eab308; }
 .model-dot.configured { background: #22c55e; }
@@ -389,7 +423,7 @@ main.guest-main { width: min(440px, calc(100% - 32px)); margin-top: clamp(24px, 
   border-radius: var(--app-radius-panel);
   box-shadow: 0 16px 48px #29252430;
 }
-.neon-model-dialog .arco-modal-header { position: sticky; top: 0; z-index: 2; background: #fff; }
+.neon-model-dialog .arco-modal-header { position: sticky; top: 0; z-index: 2; background: var(--df-surface); }
 /* Arco 锁滚动时写入打开瞬间的 body 像素宽度，保留随视口变化的宽度。 */
 body:has(.neon-model-dialog) { width: auto !important; }
 .showcase-actions { margin-bottom: 12px; }
@@ -402,6 +436,7 @@ p { line-height: 1.8; }
 .page-feedback { color: var(--app-error-text); padding: 12px 16px; background: var(--app-error-bg); border-radius: var(--app-radius-control); overflow-wrap: anywhere; }
 .scope-note { display: flex; align-items: flex-start; gap: 7px; margin-top: 26px; padding: 13px 15px; border-top: 1px solid #e7e5e4; color: #78716c; font-size: 11px; line-height: 1.65; }
 .scope-note .arena-icon { flex: none; margin-top: 2px; color: #b48a3e; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .restore-button { margin-bottom: 16px; }
 .view-nav { display: flex; gap: 2px; padding: 4px; border: 1px solid #e5e1d9; border-radius: 12px; background: #f5f3ef; }
 .view-nav button { display: flex; align-items: center; gap: 5px; padding: 6px 9px; min-height: 32px; border: 0; border-radius: 8px; color: #57534e; background: transparent; white-space: nowrap; font-size: 13px; }

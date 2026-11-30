@@ -8,9 +8,9 @@ const questions = ['one', 'two'].map(id => ({ id, quote: id, source: 'builtin', 
 const feedback = { question_id: 'one', choice: 0, correct: 0, explanation: '解析', rewarded: true, elo_delta: 5 }
 let cleanup: (() => void) | undefined
 
-function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无历史对局' }) {
+function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无历史对局' }, answerOverride?: unknown) {
   const request = vi.fn(async (path: string, _init?: unknown) => {
-    if (path.endsWith('/answer')) return { ...feedback, question_id: answers.length ? 'two' : 'one' }
+    if (path.endsWith('/answer')) return answerOverride ?? { ...feedback, question_id: answers.length ? 'two' : 'one' }
     if (path.endsWith('/history-quiz')) return history
     if (path.endsWith('/techniques')) return { title: '检验依据', guide: '追问证据', quote: '本人原句', reason: '论据不足', source: 'history' }
     return { questions, feedback: answers }
@@ -89,7 +89,7 @@ it('已回答的历史题恢复解析，返回后继续原有内置题进度', a
   await vi.waitFor(() => expect(host.textContent).toContain('历史原句'))
   expect(host.textContent).toContain('解析')
   expect(ratingChanged).not.toHaveBeenCalled()
-  host.querySelector<HTMLButtonElement>('#dojoQuizCard > .primary-button')!.click()
+  host.querySelector<HTMLButtonElement>('[data-return-builtin]')!.click()
   await nextTick()
   expect(host.querySelector('#dojoQuizCard .quote p')?.textContent).toBe('two')
 })
@@ -116,19 +116,73 @@ it('历史出题携带排除列表，并展示来源辩题与轮次', async () =
   })
 })
 
-it('选项带 A–D 圆标，全部答完后提供再练一轮与 AI 出题收尾', async () => {
+it('选项带 A–D 圆标，全部答完后只保留顶部一个 AI 出题入口', async () => {
   const all = questions.map((question, index) => ({ ...feedback, question_id: question.id, choice: index, correct: index, elo_delta: 0 }))
   const { host } = mountDojo(all)
   await vi.waitFor(() => expect(host.querySelector('#dojoProgress')?.textContent).toBe('2/2'))
   expect(Array.from(host.querySelectorAll('.option-badge'), badge => badge.textContent)).toEqual(['A', 'B', 'C', 'D'])
   expect(host.textContent).toContain('内置题已完成')
   const finish = buttonByText(host, '再练一轮')
-  const history = buttonByText(host, 'AI 按历史对局出题')
-  expect(history).not.toBeNull()
+  expect(host.querySelectorAll('.history-button')).toHaveLength(1)
+  expect(host.querySelectorAll('.finish-actions .ai-button')).toHaveLength(0)
   finish.click()
   await nextTick()
   expect(host.querySelector('#dojoProgress')?.textContent).toBe('1/2')
   expect(host.textContent).toContain('已重新开始一轮练习')
+})
+
+it('题号圆点可任意切换，并用绿/红区分已答对与已答错', async () => {
+  const answers = [
+    { ...feedback, question_id: 'one', choice: 0, correct: 0, elo_delta: 5 },
+    { ...feedback, question_id: 'two', choice: 1, correct: 0, elo_delta: 0 },
+  ]
+  const { host } = mountDojo(answers)
+  await vi.waitFor(() => expect(host.querySelectorAll('.quiz-dot')).toHaveLength(2))
+  const dots = [...host.querySelectorAll<HTMLButtonElement>('.quiz-dot')]
+  expect(dots[0]!.classList.contains('is-correct')).toBe(true)
+  expect(dots[1]!.classList.contains('is-wrong')).toBe(true)
+  dots[0]!.click()
+  await nextTick()
+  expect(host.querySelector('#dojoQuizCard .quote p')?.textContent).toBe('one')
+  expect(dots[0]!.getAttribute('aria-current')).toBe('true')
+})
+
+it('已练题库只收录已做题，可显隐答案并进入不计分重练', async () => {
+  const answers = [{ ...feedback, question_id: 'one', choice: 0, correct: 0, elo_delta: 5 }]
+  const { host, request } = mountDojo(answers, { notice: '' }, { ...feedback, question_id: 'one', choice: 0, correct: 0, elo_delta: 0, first_attempt: false })
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-record-id]')).toHaveLength(1))
+  const record = host.querySelector('[data-record-id="one"]')!
+  expect(record.textContent).toContain('上次答对')
+  expect(record.querySelector('.record-answer')).toBeNull()
+  buttonByText(record as HTMLElement, '显示答案与解析').click()
+  await nextTick()
+  expect(record.querySelector('.record-answer')?.textContent).toContain('解析')
+  buttonByText(record as HTMLElement, '隐藏答案').click()
+  await nextTick()
+  expect(record.querySelector('.record-answer')).toBeNull()
+  buttonByText(record as HTMLElement, '去重练（不计分）').click()
+  await nextTick()
+  expect(host.textContent).toContain('复习模式：本题仅首次作答计分')
+  host.querySelector<HTMLButtonElement>('.option')!.click()
+  await vi.waitFor(() => expect(host.textContent).toContain('回答正确（复习模式 · 本题仅首次作答计分）'))
+  expect(request.mock.calls.some(([path]) => String(path).endsWith('/answer'))).toBe(true)
+})
+
+it('记录筛选区分错题本与已掌握', async () => {
+  const answers = [
+    { ...feedback, question_id: 'one', choice: 0, correct: 0, elo_delta: 5 },
+    { ...feedback, question_id: 'two', choice: 1, correct: 0, elo_delta: 0 },
+  ]
+  const { host } = mountDojo(answers)
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-record-id]')).toHaveLength(2))
+  host.querySelector<HTMLButtonElement>('[data-record-filter="wrong"]')!.click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-record-id]')).toHaveLength(1)
+  expect(host.querySelector('[data-record-id="two"]')).not.toBeNull()
+  host.querySelector<HTMLButtonElement>('[data-record-filter="mastered"]')!.click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-record-id]')).toHaveLength(1)
+  expect(host.querySelector('[data-record-id="one"]')).not.toBeNull()
 })
 
 function buttonByText(host: HTMLElement, text: string) {

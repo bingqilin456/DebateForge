@@ -417,6 +417,18 @@ describe('完成轮数驱动刷新', () => {
 })
 
 describe('原句与解释双向定位', () => {
+  it('展开后的单条批注使用原文/诊断/策略三段统一卡片', async () => {
+    const { host } = await mountPanel({ api: api(async () => ({ items: [batch()] })) })
+    host.querySelector<HTMLButtonElement>('[data-annotation-entry]')!.click()
+    await nextTick()
+    const sections = [...host.querySelectorAll('[data-annotation-detail] .annotation-section')]
+    expect(sections).toHaveLength(3)
+    expect(sections[0]!.querySelector('h5')?.textContent).toBe('原文定位')
+    expect(sections[1]!.querySelector('h5')?.textContent).toBe('诊断分析')
+    expect(sections[2]!.querySelector('h5')?.textContent).toContain('示范')
+    expect(sections[0]!.querySelector('blockquote')?.textContent).toContain('标准应当可检验')
+  })
+
   it('解释入口默认折叠，展开后理由与改进方向可见且可聚焦', async () => {
     const { host } = await mountPanel({ api: api(async () => ({ items: [batch()] })) })
     // 面板自身不含原文副本：原文与高亮由工作台的正式消息流渲染。

@@ -402,7 +402,7 @@ onBeforeUnmount(() => { active = false })
 .judge-primary { color: var(--df-surface); background: var(--df-pro); box-shadow: var(--df-shadow-sm); }
 .judge-primary:enabled:hover { background: var(--df-red-700); }
 .jury-notice { margin: 0; padding: 8px 11px; border: 1px solid var(--df-amber-200); border-radius: var(--df-radius-xl); color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; }
-.judge-pool { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: rgb(247 246 242 / .72); }
+.judge-pool { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-inset-bg); }
 .pool-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--df-stone-700); font-size: 11px; font-weight: 600; }
 .pool-heading strong { color: var(--df-pro); font-size: 11px; }
 .judge-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -414,7 +414,7 @@ onBeforeUnmount(() => { active = false })
 .pool-empty { color: var(--df-stone-400); font-size: 12px; }
 .seat-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .seat-card { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-surface); }
-.seat-card.is-failed { border-color: var(--df-red-200); background: rgb(253 242 240 / .38); }
+.seat-card.is-failed { border-color: var(--df-red-200); background: color-mix(in srgb, var(--df-pro-light) 60%, transparent); }
 .seat-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .seat-card header div { display: grid; gap: 3px; min-width: 0; }
 .seat-card header strong { color: var(--df-ink); font-size: 13px; overflow-wrap: anywhere; }

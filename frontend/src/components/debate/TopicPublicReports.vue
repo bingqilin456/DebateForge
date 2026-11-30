@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import { Modal } from '@arco-design/web-vue'
 import { listPublicReports, publicReportLink, type PublicReportSummary } from '../../api/publicReports'
+import type { ProfileIdentity } from '../../api/profile'
+import ProfileAvatar from '../ProfileAvatar.vue'
 
 const props = defineProps<{ topicId: string; topicTitle: string }>()
 const expanded = ref(false)
@@ -12,6 +14,35 @@ const loading = ref(false)
 const error = ref(false)
 const pageSize = 10
 const viewVersion = ref(0)
+
+const difficultyLabels: Record<string, string> = { beginner: '入门', varsity: '校队', national: '国赛级' }
+const outcomeLabels: Record<string, string> = { win: '胜', loss: '负', draw: '平' }
+
+function authorIdentity(item: PublicReportSummary): ProfileIdentity {
+  const name = item.author_name?.trim() ?? ''
+  const seal = item.author_seal?.trim() || [...(name || '辩')][0] || '辩'
+  return { nickname: name || '匿名辩手', avatar_kind: 'seal', avatar_seal: seal.slice(0, 2), avatar_image: '' }
+}
+
+function difficultyLabel(item: PublicReportSummary) {
+  return item.difficulty ? difficultyLabels[item.difficulty] ?? item.difficulty : '难度待补'
+}
+
+function stanceLabel(item: PublicReportSummary) {
+  return item.user_stance === 'pro' ? '正方' : item.user_stance === 'con' ? '反方' : '持方待补'
+}
+
+function outcomeLabel(item: PublicReportSummary) {
+  if (!item.outcome) return ''
+  const score = item.user_total != null && item.assistant_total != null
+    ? ` ${item.user_total} : ${item.assistant_total}` : ''
+  return `${outcomeLabels[item.outcome] ?? item.outcome}${score}`
+}
+
+function publishedLabel(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '发布时间待补' : date.toLocaleString()
+}
 
 watch(() => props.topicId, () => { page.value = 1; viewVersion.value++ })
 watch([expanded, page, viewVersion], async ([open, selectedPage], _, onCleanup) => {
@@ -50,8 +81,23 @@ watch([expanded, page, viewVersion], async ([open, selectedPage], _, onCleanup) 
       <p v-else-if="!items.length" class="report-state">暂无公开复盘。</p>
       <ul v-else>
         <li v-for="item in items" :key="item.id">
-          <a :href="publicReportLink(item.id)">{{ item.title }}</a>
-          <small>{{ new Date(item.published_at).toLocaleString() }}</small>
+          <a class="report-entry" :href="publicReportLink(item.id)" :aria-label="`查看复盘 · ${item.title}`">
+            <ProfileAvatar :profile="authorIdentity(item)" size="rank" :seed="item.author_id || item.id" />
+            <div class="report-entry-body">
+              <div class="report-entry-head">
+                <strong class="report-entry-author">{{ item.author_name?.trim() || authorIdentity(item).nickname }}</strong>
+                <span class="badge difficulty">{{ difficultyLabel(item) }}</span>
+              </div>
+              <p class="report-entry-title">{{ item.title }}</p>
+              <div class="report-entry-tags">
+                <span v-if="item.user_stance" class="tag stance">持{{ stanceLabel(item) }}</span>
+                <span v-if="item.opponent_name" class="tag opponent">AI · {{ item.opponent_name }}</span>
+                <span v-if="item.outcome" class="tag outcome" :data-outcome="item.outcome">{{ outcomeLabel(item) }}</span>
+              </div>
+              <time class="report-entry-time" :datetime="item.published_at">{{ publishedLabel(item.published_at) }}</time>
+            </div>
+            <span class="report-entry-cta" aria-hidden="true">查看复盘 →</span>
+          </a>
         </li>
       </ul>
       <div v-if="(page > 1 || total > pageSize) && !error" class="report-pager">
@@ -69,13 +115,29 @@ watch([expanded, page, viewVersion], async ([open, selectedPage], _, onCleanup) 
 .report-list { display: grid; gap: 12px; }
 .report-state { margin: 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.6; }
 .report-list ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.report-list li { display: grid; gap: 3px; padding: 10px 12px; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-stone-50); }
-.report-list li a { color: var(--df-ink); font: 600 13px/1.5 var(--df-font-serif); text-decoration: none; overflow-wrap: anywhere; }
-.report-list li a:hover { color: var(--df-pro); text-decoration: underline; }
-.report-list li small { color: var(--df-stone-500); font-size: 11px; }
+.report-list li { display: grid; }
+.report-entry { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--df-stone-200); border-radius: 12px; color: var(--df-ink); background: var(--df-stone-50); text-decoration: none; transition: border-color .15s, background-color .15s; }
+.report-entry:hover { border-color: var(--df-stone-300); background: var(--df-surface); }
+.report-entry-body { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.report-entry-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.report-entry-author { font: 700 13px/1.4 var(--df-font-body); overflow-wrap: anywhere; }
+.badge { padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 16px; }
+.badge.difficulty { color: var(--df-con); background: var(--df-con-light); border: 1px solid var(--df-blue-200); }
+.report-entry-title { margin: 0; color: var(--df-ink); font: 600 13px/1.5 var(--df-font-serif); overflow-wrap: anywhere; }
+.report-entry-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { padding: 1px 7px; border-radius: 6px; font-size: 10px; font-weight: 600; line-height: 16px; }
+.tag.stance { color: var(--df-pro); background: var(--df-pro-light); }
+.tag.opponent { color: var(--df-stone-600); background: var(--df-inset-bg); border: 1px solid var(--df-stone-200); }
+.tag.outcome { color: var(--df-stone-600); background: var(--df-inset-bg); border: 1px solid var(--df-stone-200); }
+.tag.outcome[data-outcome='win'] { color: var(--df-jade); background: var(--df-jade-light); border-color: var(--df-teal-200); }
+.tag.outcome[data-outcome='loss'] { color: var(--df-pro); background: var(--df-pro-light); border-color: var(--df-red-200); }
+.tag.outcome[data-outcome='draw'] { color: var(--df-amber-800); background: var(--df-gold-light); border-color: var(--df-amber-200); }
+.report-entry-time { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.report-entry-cta { flex: none; align-self: center; color: var(--df-pro); font: 600 12px/1.4 var(--df-font-body); white-space: nowrap; }
+.report-entry:hover .report-entry-cta { text-decoration: underline; }
 .inline-action { padding: 0; border: 0; color: var(--df-pro); background: transparent; font: 600 12px/1.5 var(--df-font-body); }
 .report-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--df-stone-500); font-size: 12px; }
-.report-pager button { min-height: 32px; padding: 5px 12px; border: 1px solid var(--df-stone-200); border-radius: 9px; color: var(--df-stone-700); background: white; font: 600 12px/16px var(--df-font-body); }
+.report-pager button { min-height: 32px; padding: 5px 12px; border: 1px solid var(--df-stone-200); border-radius: 9px; color: var(--df-stone-700); background: var(--df-surface); font: 600 12px/16px var(--df-font-body); }
 .report-pager button:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
 .report-pager button:disabled { opacity: .45; }
 :global(.neon-report-modal .arco-modal) { border-radius: 16px; border: 1px solid var(--df-stone-200); box-shadow: var(--df-shadow-xl); }

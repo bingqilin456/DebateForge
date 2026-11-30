@@ -862,7 +862,7 @@ onUnmounted(() => {
   animation: chart-trend-draw .9s cubic-bezier(.4, 0, .2, 1) both;
 }
 .chart-point {
-  fill: white;
+  fill: var(--df-surface);
   stroke: var(--df-jade);
   stroke-width: 2;
   cursor: pointer;
@@ -875,7 +875,7 @@ onUnmounted(() => {
 .chart-point:focus-visible { outline: none; filter: drop-shadow(0 0 7px rgb(15 118 110 / .55)); }
 .chart-guide { stroke: var(--df-stone-300); stroke-width: 1; stroke-dasharray: 3 4; }
 .chart-tooltip { pointer-events: none; }
-.chart-tooltip rect { fill: white; stroke: var(--df-stone-200); filter: drop-shadow(0 8px 18px rgb(58 42 30 / .18)); }
+.chart-tooltip rect { fill: var(--df-surface); stroke: var(--df-stone-200); filter: drop-shadow(0 8px 18px rgb(58 42 30 / .18)); }
 .tooltip-date { fill: var(--df-stone-500); font: 500 10px var(--df-font-mono); }
 .tooltip-value { fill: var(--df-ink); font: 700 14px var(--df-font-mono); }
 .tooltip-delta { fill: var(--df-jade); font-size: 10px; font-weight: 600; }
@@ -885,8 +885,8 @@ onUnmounted(() => {
 @keyframes chart-point-in { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: scale(1); } }
 .elo-chart figcaption { margin-top: 4px; color: var(--df-stone-500); font-size: 11px; }
 .rank-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 12px; transition: border-color .15s, background-color .15s, box-shadow .15s; }
-.rank-entry.podium { background: linear-gradient(to right, #fffdf7, white); }
-.rank-entry.own { border-color: #d6a858; background: #fffaf0; box-shadow: 0 0 0 1px rgb(214 168 88 / .35); }
+.rank-entry.podium { background: linear-gradient(to right, color-mix(in srgb, var(--df-gold-light) 55%, var(--df-surface)), var(--df-surface)); }
+.rank-entry.own { border-color: var(--df-amber-500); background: var(--df-gold-light); box-shadow: 0 0 0 1px rgb(214 168 88 / .35); }
 .rank-slot { display: grid; flex: none; place-items: center; width: 34px; }
 .rank-number { color: var(--df-stone-500); font: 700 12px/1 var(--df-font-mono); }
 .rank-medal { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 999px; color: white; font: 700 12px/1 var(--df-font-mono); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35); }
@@ -901,7 +901,7 @@ onUnmounted(() => {
 .profile-view a.profile-button:hover { color: var(--df-pro); border-color: var(--df-pro); background: var(--df-pro-light); }
 .profile-form { display: grid; gap: 12px; color: var(--df-ink); }
 .profile-field { display: grid; gap: 5px; color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
-.profile-field input { min-width: 0; padding: 9px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: white; color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); }
+.profile-field input { min-width: 0; padding: 9px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: var(--df-surface); color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); }
 .profile-field input:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
 .seal-field, .avatar-upload { display: grid; gap: 6px; }
 .field-label { color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
@@ -909,7 +909,7 @@ onUnmounted(() => {
 .seal-choice { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--df-stone-200); border-radius: 9px; color: var(--df-stone-700); background: var(--df-paper); font: 700 17px/1 var(--df-font-serif); }
 .seal-choice:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); }
 .seal-choice.selected { border-color: var(--df-pro); color: white; background: var(--df-pro); box-shadow: 0 0 0 3px var(--df-pro-light); }
-.seal-custom { width: 54px; height: 36px; padding: 0 4px; border: 1px dashed var(--df-stone-300); border-radius: 9px; background: white; color: var(--df-ink); text-align: center; font: 700 16px/1 var(--df-font-serif); }
+.seal-custom { width: 54px; height: 36px; padding: 0 4px; border: 1px dashed var(--df-stone-300); border-radius: 9px; background: var(--df-surface); color: var(--df-ink); text-align: center; font: 700 16px/1 var(--df-font-serif); }
 .seal-custom:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
 .upload-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; padding: 8px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; color: var(--df-stone-700); background: var(--df-stone-50); font: 600 12px/16px var(--df-font-body); cursor: pointer; }
 .upload-button:hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }

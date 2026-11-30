@@ -50,12 +50,12 @@ function detail(): DebateDetail {
   }
 }
 
-async function mount() {
+async function mount(customDetail?: () => DebateDetail) {
   fetcher.mockImplementation(async input => {
     const url = String(input)
     if (url.endsWith('/strategy')) return json({ status: 'not_started', attempt_version: null })
     if (url.endsWith('/annotations')) return json({ items: [] })
-    if (url.endsWith('/debates/123')) return json(detail())
+    if (url.endsWith('/debates/123')) return json(customDetail ? customDetail() : detail())
     throw new Error(`不允许的测试请求: ${url}`)
   })
   host = document.createElement('div')
@@ -84,6 +84,20 @@ it('完赛收口保留原文与复盘入口', async () => {
   expect(host.querySelector('[data-summary-panel], [data-review-panel]')).toBeNull()
   expect(host.textContent).toContain('第 1 轮用户原文')
   expect(fetcher.mock.calls.some(([input]) => /\/(review|repractice)$/.test(String(input)))).toBe(false)
+})
+
+it('对话气泡按安全 Markdown 渲染，不出现裸露的星号', async () => {
+  const withMarkdown = detail()
+  withMarkdown.turns[0]!.messages[0]!.content = '这是**重点**句子，另有 *强调* 与 `代码`。'
+  withMarkdown.turns[0]!.messages[1]!.content = '- 第一条\n- 第二条'
+  await mount(() => withMarkdown)
+  const userBody = host.querySelector('[data-message-id="202"] [data-message-content]')!
+  expect(userBody.querySelector('strong')?.textContent).toBe('重点')
+  expect(userBody.querySelector('em')?.textContent).toBe('强调')
+  expect(userBody.querySelector('code')?.textContent).toBe('代码')
+  expect(userBody.textContent).not.toContain('**')
+  const assistantBody = host.querySelector('[data-message-id="203"] [data-message-content]')!
+  expect(assistantBody.querySelectorAll('ul li')).toHaveLength(2)
 })
 
 it('重开保留目录辩题、辩手、持方和难度', async () => {

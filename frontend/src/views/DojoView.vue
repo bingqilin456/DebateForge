@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import ArenaIcon from '../components/debate/ArenaIcon.vue'
 import type { ApiClient } from '../api/client'
-import { createDojoApi, type DojoFeedback, type DojoQuestion } from '../api/dojo'
+import { createDojoApi, type DojoFeedback, type DojoQuestion, type DojoRecord } from '../api/dojo'
 
 const props = defineProps<{ client: ApiClient }>()
 const emit = defineEmits<{ 'rating-changed': [] }>()
@@ -44,6 +44,8 @@ const techniques: Technique[] = [
 
 const questions = ref<DojoQuestion[]>([])
 const saved = ref<Record<string, DojoFeedback>>({})
+const records = ref<DojoRecord[]>([])
+const reviewMode = ref(false)
 const questionIndex = ref(0)
 const historyQuestion = ref<DojoQuestion>()
 const historyFeedback = ref<DojoFeedback>()
@@ -80,6 +82,13 @@ let active = true
 const currentQuestion = computed(() => historyQuestion.value ?? questions.value[questionIndex.value])
 const feedback = computed(() => historyQuestion.value ? historyFeedback.value : saved.value[currentQuestion.value?.id ?? ''])
 const isCorrect = computed(() => feedback.value?.choice === feedback.value?.correct)
+const feedbackTitle = computed(() => {
+  const value = feedback.value
+  if (!value) return ''
+  if (value.choice !== value.correct) return '未命中，看看逻辑解析'
+  if (value.elo_delta > 0) return '回答正确！+5 ELO'
+  return '回答正确（复习模式 · 本题仅首次作答计分）'
+})
 const timerLabel = computed(() => {
   if (timerRunning.value) return '暂停'
   return timeLeft.value < questionSeconds ? '继续计时' : '开始计时'
@@ -97,6 +106,94 @@ const streak = computed(() => {
   return count
 })
 
+type RecordFilter = 'all' | 'wrong' | 'mastered'
+const recordFilter = ref<RecordFilter>('all')
+const revealedIds = ref<Set<string>>(new Set())
+
+/** 仅收录已作答的题：服务端 records + 本地内置题的 saved，未做题绝不出现。 */
+const practiceRecords = computed<DojoRecord[]>(() => {
+  const map = new Map<string, DojoRecord>()
+  for (const record of records.value) map.set(record.question.id, record)
+  for (const question of questions.value) {
+    const item = saved.value[question.id]
+    if (item) map.set(question.id, { question, feedback: item })
+  }
+  return [...map.values()]
+})
+const recordCounts = computed(() => {
+  const all = practiceRecords.value
+  const mastered = all.filter(record => record.feedback.choice === record.feedback.correct).length
+  return { all: all.length, wrong: all.length - mastered, mastered }
+})
+const filteredRecords = computed(() => practiceRecords.value.filter(record => {
+  const mastered = record.feedback.choice === record.feedback.correct
+  return recordFilter.value === 'all' || (recordFilter.value === 'mastered' ? mastered : !mastered)
+}))
+
+function recordStatus(questionId: string): 'correct' | 'wrong' | 'todo' {
+  const item = saved.value[questionId]
+  if (!item) return 'todo'
+  return item.choice === item.correct ? 'correct' : 'wrong'
+}
+
+function questionNumber(questionId: string) {
+  return questions.value.findIndex(question => question.id === questionId) + 1
+}
+
+function sourceLabel(question: DojoQuestion) {
+  if (question.source === 'history') return '历史对局'
+  if (question.source === 'ai') return 'AI 出题'
+  return '内置题库'
+}
+
+function isRevealed(questionId: string) {
+  return revealedIds.value.has(questionId)
+}
+
+function toggleReveal(questionId: string) {
+  const next = new Set(revealedIds.value)
+  if (next.has(questionId)) next.delete(questionId)
+  else next.add(questionId)
+  revealedIds.value = next
+}
+
+function upsertRecord(question: DojoQuestion, item: DojoFeedback) {
+  records.value = [{ question, feedback: item }, ...records.value.filter(record => record.question.id !== question.id)]
+}
+
+function goToQuestion(index: number) {
+  if (index < 0 || index >= questions.value.length) return
+  historyQuestion.value = undefined
+  historyFeedback.value = undefined
+  reviewMode.value = false
+  questionIndex.value = index
+  quizNotice.value = ''
+  timeLeft.value = questionSeconds
+  timerRunning.value = false
+}
+
+function previousQuestion() {
+  if (historyQuestion.value) {
+    goToQuestion(Math.max(0, questions.value.length - 1))
+    return
+  }
+  goToQuestion(questionIndex.value - 1)
+}
+
+function nextQuestionNav() {
+  goToQuestion(questionIndex.value + 1)
+}
+
+/** 去重练：复用练习区展示该题，但不带已答反馈，允许再次作答且不计分。 */
+function retryRecord(record: DojoRecord) {
+  historyQuestion.value = record.question
+  historyFeedback.value = undefined
+  reviewMode.value = true
+  quizNotice.value = '复习模式：本题仅首次作答计分，本次重练不改变 ELO。'
+  timeLeft.value = questionSeconds
+  timerRunning.value = false
+}
+
 async function load() {
   loading.value = true
   loadError.value = false
@@ -104,6 +201,7 @@ async function load() {
     const data = await api.state()
     questions.value = data.questions
     saved.value = Object.fromEntries(data.feedback.map(item => [item.question_id, item]))
+    records.value = data.records ?? []
     const next = data.questions.findIndex(question => !saved.value[question.id])
     questionIndex.value = next < 0 ? Math.max(0, data.questions.length - 1) : next
     timeLeft.value = questionSeconds
@@ -126,6 +224,7 @@ async function selectOption(choice: number) {
     if (!active) return
     if (historyQuestion.value) historyFeedback.value = result
     else saved.value[question.id] = result
+    upsertRecord(question, result)
     if (result.elo_delta > 0) {
       emit('rating-changed')
       eloBurstDelta.value = result.elo_delta
@@ -143,15 +242,15 @@ async function selectOption(choice: number) {
 
 function nextQuestion() {
   if (historyQuestion.value) {
-    historyQuestion.value = undefined
-    historyFeedback.value = undefined
-  } else {
-    const next = questions.value.findIndex(question => !saved.value[question.id])
-    if (next >= 0) questionIndex.value = next
+    goToQuestion(Math.min(questions.value.length - 1, Math.max(0, questionIndex.value)))
+    return
   }
-  quizNotice.value = ''
-  timeLeft.value = questionSeconds
-  timerRunning.value = false
+  if (questionIndex.value + 1 < questions.value.length) {
+    goToQuestion(questionIndex.value + 1)
+    return
+  }
+  const next = questions.value.findIndex(question => !saved.value[question.id])
+  if (next >= 0) goToQuestion(next)
 }
 
 function restartRound() {
@@ -333,6 +432,23 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <nav class="question-nav" aria-label="题目切换">
+          <button class="nav-step" type="button" :disabled="!questions.length || (questionIndex <= 0 && !historyQuestion)" @click="previousQuestion">上一题</button>
+          <div class="quiz-dots" role="group" aria-label="题号导航">
+            <button
+              v-for="(question, index) in questions"
+              :key="question.id"
+              type="button"
+              class="quiz-dot"
+              :class="`is-${recordStatus(question.id)}`"
+              :aria-current="!historyQuestion && questionIndex === index ? 'true' : undefined"
+              :aria-label="`第 ${index + 1} 题 · ${recordStatus(question.id) === 'correct' ? '已答对' : recordStatus(question.id) === 'wrong' ? '已答错' : '未作答'}`"
+              @click="goToQuestion(index)"
+            >{{ index + 1 }}</button>
+          </div>
+          <button class="nav-step" type="button" :disabled="!questions.length || questionIndex >= questions.length - 1" @click="nextQuestionNav">下一题</button>
+        </nav>
+
         <p v-if="quizNotice" class="quiz-notice" role="status">{{ quizNotice }}</p>
         <p v-if="loading" role="status">正在加载题库…</p>
         <div v-else-if="loadError" role="alert">
@@ -342,7 +458,8 @@ onUnmounted(() => {
           <div class="quote">
             <div class="quote-meta">
               <span v-if="historyQuestion" class="history-source-badge">
-                来源：<template v-if="historyQuestion.topic_title">《{{ historyQuestion.topic_title }}》</template><template v-else>历史对局</template><template v-if="historyQuestion.round_no"> · 第 {{ historyQuestion.round_no }} 轮</template>
+                <template v-if="reviewMode">复习模式 · {{ sourceLabel(historyQuestion) }}</template>
+                <template v-else>来源：<template v-if="historyQuestion.topic_title">《{{ historyQuestion.topic_title }}》</template><template v-else>{{ sourceLabel(historyQuestion) }}</template><template v-if="historyQuestion.round_no"> · 第 {{ historyQuestion.round_no }} 轮</template></template>
               </span>
               <span v-else>内置题库 · 辩词摘录</span>
               <span>内置题答对 {{ correctCount }}/{{ questions.length }}</span>
@@ -361,21 +478,18 @@ onUnmounted(() => {
           </div>
           <div v-if="feedback" class="answer-feedback" :class="{ correct: isCorrect, incorrect: !isCorrect }">
             <div role="status">
-              <strong>{{ isCorrect ? (feedback.elo_delta ? '回答正确！+5 ELO' : '回答正确！') : '未命中，看看逻辑解析' }}</strong>
+              <strong>{{ feedbackTitle }}</strong>
               <p>{{ feedback.explanation }}</p>
             </div>
             <div v-if="!historyQuestion && allAnswered" class="feedback-actions finish-actions">
               <span>内置题已完成，答对 {{ correctCount }}/{{ questions.length }} 题。</span>
               <button class="primary-button" type="button" @click="restartRound">再练一轮</button>
-              <button class="ai-button" type="button" :disabled="loadingHistory" @click="loadHistoryQuestion">
-                {{ loadingHistory ? '出题中…' : 'AI 按历史对局出题' }}
-              </button>
             </div>
             <div v-else-if="!historyQuestion" class="feedback-actions">
               <button class="primary-button" type="button" @click="nextQuestion">下一题 →</button>
             </div>
           </div>
-          <button v-if="historyQuestion" class="primary-button" type="button" :disabled="answering || loadingHistory" @click="nextQuestion">返回内置题</button>
+          <button v-if="historyQuestion" class="secondary-button" type="button" data-return-builtin :disabled="answering || loadingHistory" @click="nextQuestion">返回内置题</button>
         </div>
         <p v-else role="status">暂无可练习的内置题。</p>
 
@@ -445,6 +559,47 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
+
+    <section class="dojo-card records-card" aria-labelledby="dojo-records-title" data-dojo-records>
+      <div class="records-head">
+        <div>
+          <h2 id="dojo-records-title">已练习题库 · 答题记录</h2>
+          <p>只收录你已经做过的题（内置 + 历史对局），未练习的题不会显示答案。</p>
+        </div>
+        <div class="records-filters" role="group" aria-label="答题记录筛选">
+          <button type="button" data-record-filter="all" :aria-pressed="recordFilter === 'all'" @click="recordFilter = 'all'">全部 {{ recordCounts.all }}</button>
+          <button type="button" data-record-filter="wrong" :aria-pressed="recordFilter === 'wrong'" @click="recordFilter = 'wrong'">错题本 {{ recordCounts.wrong }}</button>
+          <button type="button" data-record-filter="mastered" :aria-pressed="recordFilter === 'mastered'" @click="recordFilter = 'mastered'">已掌握 {{ recordCounts.mastered }}</button>
+        </div>
+      </div>
+      <p v-if="!practiceRecords.length" class="records-empty">还没有答题记录，先在上方排雷区作答吧。</p>
+      <p v-else-if="!filteredRecords.length" class="records-empty">该分类下暂无记录。</p>
+      <ul v-else class="record-list">
+        <li v-for="record in filteredRecords" :key="record.question.id" class="record-item" :data-record-id="record.question.id">
+          <div class="record-main">
+            <div class="record-meta">
+              <span class="record-result" :class="record.feedback.choice === record.feedback.correct ? 'correct' : 'wrong'">
+                {{ record.feedback.choice === record.feedback.correct ? '上次答对' : '上次答错' }}
+              </span>
+              <span class="record-source">{{ sourceLabel(record.question) }}</span>
+              <span v-if="questionNumber(record.question.id)" class="record-number">第 {{ questionNumber(record.question.id) }} 题</span>
+              <span v-if="record.question.topic_title" class="record-topic">《{{ record.question.topic_title }}》<template v-if="record.question.round_no"> · 第 {{ record.question.round_no }} 轮</template></span>
+            </div>
+            <p class="record-quote">{{ record.question.quote }}</p>
+            <div v-if="isRevealed(record.question.id)" class="record-answer">
+              <p><strong>正确答案：{{ 'ABCD'[record.feedback.correct] }} · {{ record.question.options[record.feedback.correct] }}</strong></p>
+              <p>{{ record.feedback.explanation }}</p>
+            </div>
+          </div>
+          <div class="record-actions">
+            <button type="button" class="record-toggle" :aria-expanded="isRevealed(record.question.id)" @click="toggleReveal(record.question.id)">
+              {{ isRevealed(record.question.id) ? '隐藏答案' : '显示答案与解析' }}
+            </button>
+            <button type="button" class="record-retry" :disabled="answering" @click="retryRecord(record)">去重练（不计分）</button>
+          </div>
+        </li>
+      </ul>
+    </section>
   </section>
 </template>
 
@@ -588,7 +743,46 @@ h1, h2, h4, p, blockquote { margin: 0; }
 }
 .history-source-badge { padding: 2px 8px; border: 1px solid var(--df-amber-200); border-radius: 999px; color: var(--df-amber-800); background: var(--df-gold-light); }
 .quote p { color: var(--df-ink); font: 400 16px/1.625 var(--df-font-serif); }
-.quiz-notice { padding: 10px 12px; border: 1px solid rgb(253 230 138 / .85); border-radius: 10px; color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; line-height: 1.6; }
+.quiz-notice { padding: 10px 12px; border: 1px solid var(--df-amber-200); border-radius: 10px; color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; line-height: 1.6; }
+.question-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.nav-step { padding: 5px 12px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-700); background: var(--df-surface); font: 600 11px/16px var(--df-font-body); }
+.nav-step:enabled:hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.nav-step:disabled { opacity: .4; cursor: not-allowed; }
+.quiz-dots { display: flex; flex-wrap: wrap; gap: 6px; }
+.quiz-dot { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--df-stone-200); border-radius: 50%; color: var(--df-stone-500); background: var(--df-surface); font: 600 11px/1 var(--df-font-mono); }
+.quiz-dot:hover { border-color: var(--df-ink); color: var(--df-ink); }
+.quiz-dot.is-correct { border-color: var(--df-teal-200); color: var(--df-jade); background: var(--df-jade-light); }
+.quiz-dot.is-wrong { border-color: var(--df-red-200); color: var(--df-pro); background: var(--df-pro-light); }
+.quiz-dot[aria-current='true'] { border-color: var(--df-ink); color: var(--df-ink); box-shadow: 0 0 0 2px var(--df-ink); }
+.secondary-button { display: inline-flex; align-items: center; justify-content: center; justify-self: start; height: 32px; padding: 0 14px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-700); background: var(--df-surface); font: 600 12px/16px var(--df-font-body); }
+.secondary-button:enabled:hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.secondary-button:disabled { opacity: .5; }
+.records-card { gap: 14px; }
+.records-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
+.records-head h2 { color: var(--df-ink); font: 700 14px/20px var(--df-font-body); }
+.records-head p { margin-top: 2px; color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.records-filters { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--df-stone-200); border-radius: 999px; background: var(--df-inset-bg); }
+.records-filters button { padding: 5px 10px; border: 0; border-radius: 999px; color: var(--df-stone-600); background: transparent; font: 600 11px/16px var(--df-font-body); }
+.records-filters button[aria-pressed='true'] { color: var(--df-ink); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.records-empty { margin: 0; padding: 14px; border: 1px dashed var(--df-stone-200); border-radius: 12px; color: var(--df-stone-500); background: color-mix(in srgb, var(--df-paper) 55%, transparent); font-size: 12px; line-height: 1.7; }
+.record-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.record-item { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-inset-bg); }
+.record-main { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--df-stone-500); font-size: 10px; }
+.record-result { padding: 1px 8px; border-radius: 999px; font-weight: 700; line-height: 16px; }
+.record-result.correct { color: var(--df-jade); background: var(--df-jade-light); }
+.record-result.wrong { color: var(--df-pro); background: var(--df-pro-light); }
+.record-source { padding: 1px 7px; border: 1px solid var(--df-amber-200); border-radius: 999px; color: var(--df-amber-800); background: var(--df-gold-light); font-weight: 600; line-height: 16px; }
+.record-quote { color: var(--df-ink); font: 400 13px/1.65 var(--df-font-serif); overflow-wrap: anywhere; }
+.record-answer { display: grid; gap: 4px; padding: 9px 11px; border: 1px solid var(--df-teal-200); border-radius: 10px; color: var(--df-teal-900); background: var(--df-jade-light); font-size: 12px; line-height: 1.65; }
+.record-answer p { margin: 0; }
+.record-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.record-toggle, .record-retry { height: 30px; padding: 0 12px; border-radius: 999px; font: 600 11px/16px var(--df-font-body); white-space: nowrap; }
+.record-toggle { border: 1px solid var(--df-stone-200); color: var(--df-stone-700); background: var(--df-surface); }
+.record-toggle:hover { border-color: var(--df-ink); color: var(--df-ink); }
+.record-retry { border: 1px solid var(--df-red-200); color: var(--df-pro); background: var(--df-surface); }
+.record-retry:enabled:hover { background: var(--df-pro-light); }
+.record-retry:disabled { opacity: .5; }
 .options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .option {
   display: flex;

@@ -211,7 +211,7 @@ defineExpose({ prepare })
 .compare-panel { padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 9px; background: var(--df-surface); }
 .compare-panel span { color: var(--df-stone-500); font-size: 10px; font-weight: 600; }
 .compare-panel p { margin: 4px 0 0; color: var(--df-ink); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.compare-panel.rewrite { border-color: var(--df-teal-200); background: rgb(240 253 250 / .45); }
+.compare-panel.rewrite { border-color: var(--df-teal-200); background: color-mix(in srgb, var(--df-jade-light) 70%, transparent); }
 .compare-panel.rewrite span { color: var(--df-jade); }
 .revision-feedback { display: grid; gap: 4px; padding: 10px; border-radius: 9px; background: var(--df-surface); }
 .revision-feedback p { margin: 0; color: var(--df-stone-600); font-size: 11px; line-height: 1.65; }

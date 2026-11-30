@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { AnnotationItem } from '../../types/api'
 import { ANNOTATION_STYLES, annotationEntryKey, buildAnnotationView, type AnnotatedSegment } from '../../debate/annotations'
+import SafeMarkdown from '../SafeMarkdown.vue'
 
 /**
  * 在正式消息原文上渲染批注标记。
@@ -70,8 +71,8 @@ function select(segment: AnnotatedSegment, event: Event) {
         @keydown.enter.prevent="select(segment, $event)"
         @keydown.space.prevent
         @keyup.space.prevent="select(segment, $event)"
-      >{{ segment.text }}</span>
-      <span v-else>{{ segment.text }}</span>
+      ><SafeMarkdown :content="segment.text" inline /></span>
+      <span v-else><SafeMarkdown :content="segment.text" inline /></span>
     </template>
   </span>
   <span v-if="showMarkers && view.pending.length" class="pending" role="status">

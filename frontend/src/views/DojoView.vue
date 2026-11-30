@@ -2,17 +2,11 @@
 import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import ArenaIcon from '../components/debate/ArenaIcon.vue'
 import type { ApiClient } from '../api/client'
+import { createDojoApi, type DojoFeedback, type DojoQuestion } from '../api/dojo'
 
-defineProps<{ client?: ApiClient }>()
-
-type DojoQuestion = {
-  prompt: string
-  quote: string
-  hint: string
-  options: string[]
-  answer: number
-  explanation: string
-}
+const props = defineProps<{ client: ApiClient }>()
+const emit = defineEmits<{ 'rating-changed': [] }>()
+const api = createDojoApi(props.client)
 
 type Technique = {
   stage: string
@@ -20,87 +14,6 @@ type Technique = {
   description: string
   example: string
 }
-
-const questions: DojoQuestion[] = [
-  {
-    prompt: '找出这段发言中的主要逻辑漏洞。',
-    quote: '“对方辩友说 AI 会削弱学生的独立思考能力，那按照你的逻辑，我们干脆把电脑、字典和图书馆全都烧掉，大家回到山洞里钻木取火好了！”',
-    hint: '先检查对方是否把原本有限的主张扩大成一个更极端的版本。',
-    options: [
-      'A. 稻草人谬误（歪曲并极端化对方立场）',
-      'B. 诉诸权威谬误',
-      'C. 循环论证',
-      'D. 幸存者偏差',
-    ],
-    answer: 0,
-    explanation: '这段话把“AI 可能削弱独立思考”扩大成“所有工具都应被烧掉”，再攻击这个极端版本，属于稻草人谬误。',
-  },
-  {
-    prompt: '下面的回应主要跳过了哪一步论证？',
-    quote: '“这项规定去年实施后，成绩提高了，所以成绩提高一定是规定带来的。”',
-    hint: '留意时间先后能否单独证明因果关系。',
-    options: [
-      'A. 诉诸无知',
-      'B. 把相关关系当成因果关系',
-      'C. 错误类比',
-      'D. 诉诸情感',
-    ],
-    answer: 1,
-    explanation: '成绩提高与规定实施同时出现，只能说明二者相关，不能排除其他变化带来的影响。',
-  },
-  {
-    prompt: '这句反驳把讨论对象偷换成了什么？',
-    quote: '“你主张应该减少无效会议，看来你就是反对团队协作。”',
-    hint: '把原句拆成主张范围和被攻击的版本。',
-    options: [
-      'A. 偷换论题',
-      'B. 循环论证',
-      'C. 诉诸传统',
-      'D. 滑坡谬误',
-    ],
-    answer: 0,
-    explanation: '原主张只针对无效会议，回应却把它偷换成反对一切团队协作，讨论对象已经发生变化。',
-  },
-  {
-    prompt: '哪一项最能指出这段论证的问题？',
-    quote: '“这家店有一位优秀员工，所以这家店的每位员工都优秀。”',
-    hint: '从个别成员推到整体时，需要额外证据支持。',
-    options: [
-      'A. 合成谬误',
-      'B. 诉诸权威谬误',
-      'C. 伪两难',
-      'D. 人身攻击',
-    ],
-    answer: 0,
-    explanation: '把一个成员的特征直接推广到整体，是从个别到整体的合成谬误。',
-  },
-  {
-    prompt: '这段说法制造了哪一种不必要的选择？',
-    quote: '“你要么完全接受这套方案，要么就是根本不关心结果。”',
-    hint: '检查是否存在被省略的中间方案。',
-    options: [
-      'A. 伪两难',
-      'B. 稻草人谬误',
-      'C. 轻率概括',
-      'D. 诉诸怜悯',
-    ],
-    answer: 0,
-    explanation: '方案可以被部分接受、修改或继续比较，这句话把复杂选择压缩成两个极端选项，构成伪两难。',
-  },
-  {
-    prompt: '回应中的证据为何不足以支持结论？',
-    quote: '“我认识的三位同学都喜欢这款产品，所以全校学生肯定都会喜欢。”',
-    hint: '样本数量和代表性是否足够支撑整体结论？',
-    options: [
-      'A. 轻率概括',
-      'B. 循环论证',
-      'C. 诉诸传统',
-      'D. 关联谬误',
-    ],
-    answer: 0,
-    explanation: '只有三个熟人样本，数量和抽样方式都不足以代表全校学生，因此结论属于轻率概括。',
-  },
-]
 
 const techniques: Technique[] = [
   {
@@ -129,55 +42,130 @@ const techniques: Technique[] = [
   },
 ]
 
+const questions = ref<DojoQuestion[]>([])
+const saved = ref<Record<string, DojoFeedback>>({})
 const questionIndex = ref(0)
-const selectedOption = ref<number | null>(null)
-const answered = ref(false)
-const correctCount = ref(0)
-const streak = ref(0)
-const sessionReward = ref(0)
+const historyQuestion = ref<DojoQuestion>()
+const historyFeedback = ref<DojoFeedback>()
+const technique = ref<Awaited<ReturnType<typeof api.techniques>>>()
+const quizNotice = ref('')
+const techniqueNotice = ref('')
+const loading = ref(false)
+const loadError = ref(false)
+const answering = ref(false)
+const loadingHistory = ref(false)
+const loadingTechnique = ref(false)
 const questionSeconds = 30
 const timeLeft = ref(questionSeconds)
 const sparklesId = useId()
-let timerId: ReturnType<typeof setInterval> | undefined
+let timerId: ReturnType<typeof setInterval>
+let active = true
 
-const currentQuestion = computed(() => questions[questionIndex.value]!)
-const isCorrect = computed(() => selectedOption.value === currentQuestion.value.answer)
-const allAnswered = computed(() => questionIndex.value >= questions.length - 1 && answered.value)
+const currentQuestion = computed(() => historyQuestion.value ?? questions.value[questionIndex.value])
+const feedback = computed(() => historyQuestion.value ? historyFeedback.value : saved.value[currentQuestion.value?.id ?? ''])
+const isCorrect = computed(() => feedback.value?.choice === feedback.value?.correct)
+const correctCount = computed(() => Object.values(saved.value).filter(item => item.choice === item.correct).length)
+const streak = computed(() => {
+  let count = 0
+  for (const question of [...questions.value].reverse()) {
+    const item = saved.value[question.id]
+    if (!item) continue
+    if (item.choice !== item.correct) break
+    count++
+  }
+  return count
+})
 
-function resetTimer() {
-  timeLeft.value = questionSeconds
+async function load() {
+  loading.value = true
+  loadError.value = false
+  try {
+    const data = await api.state()
+    questions.value = data.questions
+    saved.value = Object.fromEntries(data.feedback.map(item => [item.question_id, item]))
+    const next = data.questions.findIndex(question => !saved.value[question.id])
+    questionIndex.value = next < 0 ? Math.max(0, data.questions.length - 1) : next
+    timeLeft.value = questionSeconds
+  } catch {
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
 }
 
-function selectOption(index: number) {
-  if (answered.value) return
-  selectedOption.value = index
-  answered.value = true
-  if (index === currentQuestion.value.answer) {
-    correctCount.value += 1
-    streak.value += 1
-    sessionReward.value += 5
-  } else {
-    streak.value = 0
+async function selectOption(choice: number) {
+  const question = currentQuestion.value
+  if (!question || feedback.value || answering.value || loadingHistory.value) return
+  answering.value = true
+  quizNotice.value = ''
+  try {
+    const result = await api.answer(question.id, choice)
+    if (!active) return
+    if (historyQuestion.value) historyFeedback.value = result
+    else saved.value[question.id] = result
+    if (result.elo_delta > 0) emit('rating-changed')
+  } catch {
+    quizNotice.value = '答案提交失败，请重试。'
+  } finally {
+    answering.value = false
   }
 }
 
 function nextQuestion() {
-  if (!answered.value || allAnswered.value) return
-  questionIndex.value += 1
-  selectedOption.value = null
-  answered.value = false
-  resetTimer()
+  if (historyQuestion.value) {
+    historyQuestion.value = undefined
+    historyFeedback.value = undefined
+  } else {
+    const next = questions.value.findIndex(question => !saved.value[question.id])
+    if (next >= 0) questionIndex.value = next
+  }
+  quizNotice.value = ''
+  timeLeft.value = questionSeconds
+}
+
+async function loadHistoryQuestion() {
+  loadingHistory.value = true
+  quizNotice.value = ''
+  try {
+    const result = await api.history()
+    if (result.question) {
+      historyQuestion.value = result.question
+      historyFeedback.value = result.feedback
+      timeLeft.value = questionSeconds
+    }
+    quizNotice.value = result.notice ?? (result.question ? '' : '暂无可用历史题目，请继续练习内置题。')
+  } catch {
+    quizNotice.value = '历史出题失败，请重试或继续练习内置题。'
+  } finally {
+    loadingHistory.value = false
+  }
+}
+
+async function loadTechnique() {
+  loadingTechnique.value = true
+  techniqueNotice.value = ''
+  try {
+    const result = await api.techniques()
+    technique.value = result.title ? result : undefined
+    techniqueNotice.value = result.notice ?? ''
+  } catch {
+    techniqueNotice.value = '薄弱技法读取失败，请重试。'
+  } finally {
+    loadingTechnique.value = false
+  }
 }
 
 onMounted(() => {
+  void load()
   timerId = setInterval(() => {
-    if (timeLeft.value > 0) timeLeft.value -= 1
+    if (currentQuestion.value && !feedback.value && timeLeft.value > 0) timeLeft.value--
   }, 1000)
 })
-
 onUnmounted(() => {
-  if (timerId) clearInterval(timerId)
+  active = false
+  clearInterval(timerId)
 })
+
 </script>
 
 <template>
@@ -207,12 +195,12 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="quiz-controls">
-            <button class="ai-button history-button" type="button" disabled>
+            <button class="ai-button history-button" type="button" :disabled="answering || loadingHistory" @click="loadHistoryQuestion">
               <svg class="dojo-icon" width="14" height="14" aria-hidden="true"><use :href="`#${sparklesId}`" /></svg>
-              AI 按历史对局出题 <small>待接入</small>
+              {{ loadingHistory ? '正在出题…' : 'AI 按历史对局出题' }}
             </button>
             <div class="quiz-stats">
-              <span class="progress-pill">进度 <span id="dojoProgress">{{ questionIndex + 1 }}/{{ questions.length }}</span></span>
+              <span class="progress-pill">进度 <span id="dojoProgress">{{ questions.length ? questionIndex + 1 : 0 }}/{{ questions.length }}</span></span>
               <span class="streak-pill">连胜 <span id="dojoStreak">{{ streak }}</span></span>
               <span class="timer" :class="{ urgent: timeLeft <= 5 }" role="timer" :aria-label="`剩余 ${timeLeft} 秒`">
                 <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
@@ -226,44 +214,42 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div id="dojoQuizCard" class="quiz-body">
-          <div class="quote" :title="currentQuestion.hint">
+        <p v-if="quizNotice" class="quote" role="status">{{ quizNotice }}</p>
+        <p v-if="loading" role="status">正在加载题库…</p>
+        <div v-else-if="loadError" role="alert">
+          题库读取失败。 <button class="primary-button" type="button" @click="load">重试</button>
+        </div>
+        <div v-else-if="currentQuestion" id="dojoQuizCard" class="quiz-body">
+          <div class="quote">
             <div class="quote-meta">
-              <span>内置题库 · 辩词摘录</span>
-              <span>答对 {{ correctCount }}/{{ questions.length }} · 本地奖励 +{{ sessionReward }}</span>
+              <span>{{ historyQuestion ? '历史对局 · 辩词摘录' : '内置题库 · 辩词摘录' }}</span>
+              <span>内置题答对 {{ correctCount }}/{{ questions.length }}</span>
             </div>
             <p>{{ currentQuestion.quote }}</p>
           </div>
-
-          <div class="options" role="group" :aria-label="currentQuestion.prompt" :aria-description="currentQuestion.hint">
-            <button
-              v-for="(option, index) in currentQuestion.options"
-              :key="option"
-              class="option"
-              :class="{
-                correct: answered && index === currentQuestion.answer,
-                incorrect: answered && index === selectedOption && index !== currentQuestion.answer,
-              }"
-              type="button"
-              :disabled="answered"
-              :aria-pressed="selectedOption === index"
-              @click="selectOption(index)"
-            >
+          <div class="options" role="group" :aria-label="currentQuestion.prompt || '找出辩词中的逻辑谬误'">
+            <button v-for="(option, index) in currentQuestion.options" :key="index"
+              class="option" type="button"
+              :class="{ correct: feedback?.correct === index, incorrect: feedback?.choice === index && !isCorrect }"
+              :disabled="!!feedback || answering || loadingHistory" :aria-pressed="feedback?.choice === index"
+              @click="selectOption(index)">
               {{ option }}
             </button>
           </div>
-
-          <div v-if="answered" class="answer-feedback" :class="{ correct: isCorrect, incorrect: !isCorrect }">
+          <div v-if="feedback" class="answer-feedback" :class="{ correct: isCorrect, incorrect: !isCorrect }">
             <div role="status">
-              <strong>{{ isCorrect ? '回答正确！+5 本地奖励' : '未命中，看看逻辑解析：' }}</strong>
-              <p>{{ currentQuestion.explanation }}</p>
-              <p v-if="allAnswered">本轮练习完成。答对 {{ correctCount }}/{{ questions.length }} 题，累计本地奖励 +{{ sessionReward }}。</p>
+              <strong>{{ isCorrect ? (feedback.elo_delta ? '回答正确！+5 ELO' : '回答正确！') : '未命中，看看逻辑解析' }}</strong>
+              <p>{{ feedback.explanation }}</p>
+              <p v-if="!historyQuestion && Object.keys(saved).length === questions.length">内置题已完成，答对 {{ correctCount }}/{{ questions.length }} 题。</p>
             </div>
-            <div v-if="!allAnswered" class="feedback-actions">
+            <div v-if="!historyQuestion && Object.keys(saved).length < questions.length" class="feedback-actions">
               <button class="primary-button" type="button" @click="nextQuestion">下一题 →</button>
             </div>
           </div>
+          <button v-if="historyQuestion" class="primary-button" type="button" :disabled="answering || loadingHistory" @click="nextQuestion">返回内置题</button>
         </div>
+        <p v-else role="status">暂无可练习的内置题。</p>
+
       </section>
 
       <section class="dojo-card techniques-card" aria-labelledby="techniques-title">
@@ -275,14 +261,21 @@ onUnmounted(() => {
               </svg>
               核心技法库 · 历史实战联动
             </h2>
-            <p id="technique-api-note">历史辩词与 AI 技法总结待接入</p>
+            <p id="technique-api-note">结合你的历史辩词查找薄弱技法</p>
           </div>
-          <button class="ai-button playbook-button" type="button" disabled aria-describedby="technique-api-note">
+          <button class="ai-button playbook-button" type="button" :disabled="loadingTechnique" aria-describedby="technique-api-note" @click="loadTechnique">
             <svg class="dojo-icon" width="14" height="14" aria-hidden="true"><use :href="`#${sparklesId}`" /></svg>
-            AI 总结我的薄弱技法
+            {{ loadingTechnique ? '正在总结…' : 'AI 总结我的薄弱技法' }}
           </button>
         </div>
 
+        <p v-if="techniqueNotice" role="status">{{ techniqueNotice }}</p>
+        <article v-if="technique" class="quote" aria-label="我的薄弱技法" role="status">
+          <strong>我的薄弱技法 · {{ technique.title }}</strong>
+          <p>{{ technique.guide }}</p>
+          <blockquote>{{ technique.quote }}</blockquote>
+          <p>{{ technique.reason }}</p>
+        </article>
         <div id="playbookList" class="technique-list">
           <details v-for="(technique, index) in techniques" :key="technique.name" class="technique" :open="index === 0">
             <summary>

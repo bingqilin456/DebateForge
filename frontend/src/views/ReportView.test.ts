@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue'
+import { createApp, h, nextTick, type App, type Component, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import ReportPage from './ReportPage.vue'
+import { createAuthState } from '../auth/state'
 import ReportView from './ReportView.vue'
 import type { ReportAnnotation } from '../components/debate/ReportAnnotationText.vue'
 import type { DebateDetail, SummaryStatus } from '../types/api'
@@ -38,16 +40,18 @@ function detail(summary_status: SummaryStatus): DebateDetail {
   }
 }
 
-function mount(props: Record<string, unknown>) {
+function mount(props: Record<string, unknown>, component: Component = ReportView) {
   const host = document.createElement('div')
   document.body.append(host)
-  const app = createApp(() => h(ReportView, props))
+  const app = createApp(() => h(component, props))
   app.mount(host)
   mounted.push({ app, host })
   return { app, host }
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
   for (const { app, host } of mounted.splice(0)) {
     app.unmount()
     host.remove()
@@ -55,7 +59,7 @@ afterEach(() => {
 })
 
 describe('ReportView', () => {
-  it('保留未开始总结状态并转发开始事件，演示能力明确标为待接入', async () => {
+  it('保留未开始总结状态并转发开始事件', async () => {
     const start = vi.fn()
     const { host } = mount({
       detail: detail({ status: 'not_started', attempt_version: null }),
@@ -65,10 +69,8 @@ describe('ReportView', () => {
 
     expect(host.querySelector('[data-view="report"]')).not.toBeNull()
     expect(host.textContent).toContain('生成结构化总结')
-    expect(host.textContent).toContain('评分待接入')
-    expect(host.textContent).toContain('雷达评分待接入')
-    expect(host.textContent).toContain('公开复盘到热门榜（待接入）')
-    expect(host.querySelector<HTMLButtonElement>('[data-report-export]')?.disabled).toBe(true)
+    expect(host.textContent).toContain('暂无裁决')
+    expect(host.querySelector('[data-report-export]')).toBeNull()
 
     host.querySelector<HTMLButtonElement>('[data-start-summary]')!.click()
     expect(start).toHaveBeenCalledOnce()
@@ -127,4 +129,243 @@ describe('ReportView', () => {
     host.querySelector<HTMLButtonElement>('[data-retry-summary]')!.click()
     expect(retry).toHaveBeenCalledOnce()
   })
+})
+
+
+it('访客直接查看完整示例，不请求本场或模型', () => {
+  const auth = createAuthState()
+  const request = vi.spyOn(auth.client, 'request')
+  const { host } = mount({ auth, route: '#review=123' }, ReportPage)
+  expect(host.querySelector('[aria-label="完整复盘示例"]')).not.toBeNull()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('根据真实裁决绘制五维图和积分变化', () => {
+  const { host } = mount({
+    detail: detail({ status: 'not_started', attempt_version: null }),
+    verdict: {
+      status: 'completed', seats: [], elo_delta: 12,
+      score: { user: [91, 92, 93, 94, 95], assistant: [70, 71, 72, 73, 74], user_total: 93, assistant_total: 72, outcome: 'win', source: 'ai' },
+    },
+  })
+  expect(host.querySelector('[data-report-score]')?.textContent).toContain('+12 ELO')
+  expect(host.querySelector('.radar-scores')).not.toBeNull()
+  expect(host.querySelector('.radar-value')?.textContent).toBe('91')
+})
+
+
+async function signedIn() {
+  const auth = createAuthState()
+  const request = vi.mocked(vi.spyOn(auth.client, 'request') as unknown as
+    (path: string, options: { method?: string; body?: unknown }) => Promise<unknown>)
+  request.mockResolvedValueOnce({ user: { id: '1', username: 'alice' }, csrf_token: 'test' })
+  await auth.login({ username: 'alice', password: 'example-only' })
+  request.mockClear()
+  return { auth, request }
+}
+
+function clickText(root: ParentNode, text: string) {
+  const button = [...root.querySelectorAll('button')].find(node => node.textContent?.trim() === text)
+  expect(button, text).toBeDefined()
+  button!.click()
+}
+
+it('本场批注读取失败可重试，示例切换不会发起新的请求', async () => {
+  const { auth, request } = await signedIn()
+  const game = detail({ status: 'not_started', attempt_version: null })
+  game.debate.status = 'active'
+  let annotationAttempts = 0
+  request.mockImplementation(async path => {
+    if (path.endsWith('/annotations')) {
+      if (++annotationAttempts === 1) throw new Error('offline')
+      return { items: [] }
+    }
+    return game
+  })
+  const { host } = mount({ auth, route: '#review=123' }, ReportPage)
+  await vi.waitFor(() => expect(host.textContent).toContain('批注加载失败'))
+  expect(host.textContent).toContain('保留原文')
+  expect(host.textContent).not.toContain('当前筛选下暂无批注')
+  clickText(host, '重试批注')
+  await vi.waitFor(() => expect(host.textContent).toContain('当前筛选下暂无批注'))
+  expect(annotationAttempts).toBe(2)
+
+  const callCount = request.mock.calls.length
+  host.querySelector<HTMLButtonElement>('[data-report-toggle-source]')!.click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-message-id]')).toHaveLength(8)
+  expect(request).toHaveBeenCalledTimes(callCount)
+  clickText(host, '当前对局')
+  await nextTick()
+  expect(host.textContent).toContain('保留原文')
+})
+
+it('切换会话后丢弃旧会话迟到的批注错误', async () => {
+  const { auth, request } = await signedIn()
+  const game = detail({ status: 'not_started', attempt_version: null })
+  game.debate.status = 'active'
+  let rejectFirst!: (cause: Error) => void
+  const late = new Promise<never>((_resolve, reject) => { rejectFirst = reject })
+  request.mockImplementation(async path => {
+    if (path.endsWith('/123/annotations')) return late
+    if (path.endsWith('/124/annotations')) return { items: [] }
+    if (path.endsWith('/124')) return { ...game, debate: { ...game.debate, id: '124' } }
+    return game
+  })
+  const route = ref('#review=123')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(() => h(ReportPage, { auth, route: route.value }))
+  app.mount(host)
+  mounted.push({ app, host })
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/debates/123/annotations', expect.anything()))
+  route.value = '#review=124'
+  await vi.waitFor(() => expect(host.textContent).toContain('会话 124'))
+  rejectFirst(new Error('old response'))
+  await Promise.resolve()
+  await nextTick()
+  expect(host.textContent).not.toContain('批注加载失败')
+})
+
+it('裁判团发起裁决并支持单席重试，重评从本人原话提交', async () => {
+  const { auth, request } = await signedIn()
+  const game = detail({ status: 'not_started', attempt_version: null })
+  const onRatingChanged = vi.fn()
+  const path = '/api/v1/debates/123'
+  const judges = ['逻辑主审', '证据裁判', '价值裁判'].map((name, i) => ({ id: 'preset-' + i, name, role: name, official: true, owned: false, public: true }))
+  let verdict: unknown = { status: 'not_started', seats: [] }
+  const version = { id: '1', status: 'completed', rewrite: '修订后的辩词', attempt_version: 1, feedback: { change: '表达更直接', reason: '比较标准清晰', new_problem: '' } }
+  let versions: unknown[] = []
+  request.mockImplementation(async (url, options) => {
+    if (url === path) return game
+    if (url === path + '/annotations') return { items: [] }
+    if (url === path + '/sharing') return { share_id: null, prompt_handled: true, show_prompt: false }
+    if (url === '/api/v1/judges') return { items: judges }
+    if (url === '/api/v1/judges/models') return { items: [{ id: 'demo', alias: '演示裁判', source: 'local' }, { id: '7', alias: '个人模型', source: 'ai' }] }
+    if (url === path + '/verdict' && options.method === 'POST') {
+      verdict = { status: 'failed', seats: [{ id: '1', judge_id: 'preset-0', judge_name: '逻辑主审', model_id: '7', model_alias: '个人模型', status: 'failed', source: 'ai' }] }
+    } else if (url === path + '/verdict/seats/1/retry') {
+      verdict = { status: 'completed', seats: [], elo_delta: 0, score: { user: [80, 81, 82, 83, 84], assistant: [80, 81, 82, 83, 84], user_total: 82, assistant_total: 82, outcome: 'draw', source: 'ai' } }
+    }
+    if (url.includes('/verdict')) return verdict
+    if (url === path + '/repractice' && options.method === 'POST') {
+      versions = [version]
+      return version
+    }
+    if (url === path + '/repractice') return versions
+    throw new Error('Unexpected report request: ' + url)
+  })
+  const { host } = mount({ auth, route: '#review=123', onRatingChanged }, ReportPage)
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-report-judge] input[type=checkbox]')).toHaveLength(3))
+  host.querySelector<HTMLInputElement>('[data-report-judge] input[type=checkbox]')!.click()
+  await nextTick()
+  const model = host.querySelector<HTMLSelectElement>('[data-report-judge] select')!
+  model.value = '7'
+  model.dispatchEvent(new Event('change', { bubbles: true }))
+  clickText(host, '启动裁决')
+  await vi.waitFor(() => expect(host.textContent).toContain('重试此席'))
+  expect(request).toHaveBeenCalledWith(path + '/verdict', expect.objectContaining({ method: 'POST', body: { seats: [{ judge_id: 'preset-0', model_id: '7' }] } }))
+  clickText(host, '重试此席')
+  await vi.waitFor(() => expect(host.querySelector('[data-report-score]')?.textContent).toContain('0 ELO'))
+  expect(onRatingChanged).toHaveBeenCalledOnce()
+
+  clickText(host, '修订并重评')
+  await nextTick()
+  const form = host.querySelector<HTMLFormElement>('.training-repractice form')!
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await nextTick()
+  expect(host.textContent).toContain('请先修改原句')
+  const draft = form.querySelector('textarea')!
+  draft.value = version.rewrite
+  draft.dispatchEvent(new Event('input', { bubbles: true }))
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(host.textContent).toContain(version.feedback.reason))
+  expect(request).toHaveBeenCalledWith(path + '/repractice', expect.objectContaining({
+    method: 'POST', body: expect.objectContaining({ message_id: '11', quote: '<b>保留原文</b>', rewrite: version.rewrite }),
+  }))
+  expect(onRatingChanged).toHaveBeenCalledOnce()
+})
+
+
+it('本人完赛停留 12 秒询问公开，确认后可撤回并导出 Markdown', async () => {
+  const { auth, request } = await signedIn()
+  const game = detail({ status: 'not_started', attempt_version: null })
+  const path = '/api/v1/debates/123/sharing'
+  const shareId = 'a6fac754-30d9-4db9-880e-f3f1a45d90e9'
+  let prompted = false
+  let published = false
+  request.mockImplementation(async (url, options) => {
+    if (url === path) {
+      const action = (options.body as { action?: string } | undefined)?.action
+      const show_prompt = action === 'prompt' && !prompted
+      if (action === 'prompt') prompted = true
+      if (action === 'publish') published = true
+      if (action === 'withdraw') published = false
+      return { share_id: published ? shareId : null, prompt_handled: prompted, show_prompt }
+    }
+    if (url.endsWith('/verdict')) return { status: 'not_started', seats: [] }
+    if (url.endsWith('/repractice')) return []
+    if (url.endsWith('/123')) return game
+    return { items: [] }
+  })
+  vi.useFakeTimers()
+  const { host } = mount({ auth, route: '#review=123' }, ReportPage)
+  await vi.advanceTimersByTimeAsync(0)
+  const dialog = host.querySelector('dialog[aria-labelledby="share-confirm-title"]') as HTMLDialogElement
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => { dialog.open = false }
+  await vi.advanceTimersByTimeAsync(11_999)
+  expect(dialog.open).toBe(false)
+  expect(prompted).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(dialog.open).toBe(true)
+  expect(published).toBe(false)
+
+  clickText(dialog, '确认公开')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(dialog.open).toBe(false)
+  expect(host.querySelector('a[href="#report=' + shareId + '"]')).not.toBeNull()
+  expect(host.querySelector('[data-report-export]')?.getAttribute('href')).toBe(path + '/markdown')
+  clickText(host, '撤回公开')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.querySelector('a[href="#report=' + shareId + '"]')).toBeNull()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(dialog.open).toBe(false)
+})
+
+
+it('自定义裁判以私密状态保存，公开前确认且可以撤回', async () => {
+  const { auth, request } = await signedIn()
+  const game = detail({ status: 'not_started', attempt_version: null })
+  const judge = { id: 'custom-1', name: '交锋裁判', role: '比较双方回应', official: false, public: false, owned: true }
+  request.mockImplementation(async (url, options) => {
+    if (url === '/api/v1/judges' && options.method === 'POST') return judge
+    if (url === '/api/v1/judges/custom-1/visibility') return { ...judge, ...(options.body as { public: boolean }) }
+    if (url.endsWith('/verdict')) return { status: 'not_started', seats: [] }
+    if (url.endsWith('/repractice')) return []
+    if (url.endsWith('/sharing')) return { share_id: null, prompt_handled: true, show_prompt: false }
+    if (url.endsWith('/123')) return game
+    return { items: [] }
+  })
+  const { host } = mount({ auth, route: '#review=123' }, ReportPage)
+  await vi.waitFor(() => expect(host.querySelector('dialog[data-judge-pool]')).not.toBeNull())
+  const dialog = host.querySelector<HTMLDialogElement>('dialog[data-judge-pool]')!
+  dialog.showModal = () => { dialog.open = true }
+  clickText(host, '自定义 AI 裁判风格')
+  expect(dialog.open).toBe(true)
+  for (const [node, value] of [[dialog.querySelector('input')!, judge.name], [dialog.querySelector('textarea')!, judge.role]] as const) {
+    node.value = value
+    node.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(dialog.textContent).toContain('交锋裁判私密'))
+  clickText(dialog, '公开裁判')
+  await nextTick()
+  const visibilityCalls = () => request.mock.calls.filter(([path]) => path.endsWith('/visibility'))
+  expect(visibilityCalls()).toHaveLength(0)
+  clickText(dialog, '确认公开裁判')
+  await vi.waitFor(() => expect(dialog.textContent).toContain('撤回公开'))
+  clickText(dialog, '撤回公开')
+  await vi.waitFor(() => expect(dialog.textContent).toContain('交锋裁判私密'))
+  expect(visibilityCalls().map(([, options]) => options.body)).toEqual([{ public: true }, { public: false }])
 })

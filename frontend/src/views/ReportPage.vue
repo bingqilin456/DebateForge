@@ -7,10 +7,17 @@ import { createDebateApi, isEntityId } from '../api/debate'
 import { GENERATION_POLL_BUDGET_MS, GENERATION_POLL_INTERVAL_MS } from '../shared/limits'
 import type { AnnotationCategory, AnnotationItem, DebateDetail, SummaryStatus } from '../types/api'
 import { annotationEntryKey } from '../debate/annotations'
+import NeonShowcase from '../components/debate/NeonShowcase.vue'
+import type { Verdict } from '../api/jury'
 import ReportView from './ReportView.vue'
 import type { ReportAnnotation, ReportAnnotationCategory } from '../components/debate/ReportAnnotationText.vue'
 
 const props = defineProps<{ auth: AuthState; route: string }>()
+const emit = defineEmits<{ 'rating-changed': [] }>()
+const showcase = ref(false)
+const verdict = ref<Verdict>()
+const annotationLoading = ref(false)
+const annotationError = ref(false)
 const debateApi = createDebateApi(props.auth.client)
 const annotationApi = createAnnotationApi(props.auth.client)
 const detail = ref<DebateDetail | null>(null)
@@ -26,6 +33,12 @@ let summaryPollingSince = 0
 
 const debateId = computed(() => /^#review=([1-9]\d{0,19})$/.exec(props.route)?.[1] ?? '')
 const invalidRoute = computed(() => Boolean(props.route.startsWith('#review=') && (!debateId.value || !isEntityId(debateId.value))))
+const ownerId = computed(() => props.auth.state.status === 'authenticated' ? props.auth.state.user?.id : undefined)
+const hasCurrent = computed(() => Boolean(ownerId.value && debateId.value && !invalidRoute.value))
+function updateVerdict(result: Verdict) {
+  if (result.elo_delta != null && verdict.value && verdict.value.elo_delta == null) emit('rating-changed')
+  verdict.value = result
+}
 const summary = computed<SummaryStatus>(() => detail.value?.summary_status ?? { status: 'not_started', attempt_version: null })
 const canStartSummary = computed(() => Boolean(
   detail.value
@@ -50,8 +63,8 @@ function toReportAnnotation(item: AnnotationItem): ReportAnnotation {
     category: canonicalCategory(item.category),
     label: annotationLabels[item.category],
     quote: item.anchor.quote,
-    start_cp: item.anchor.start_cp,
-    end_cp: item.anchor.end_cp,
+    start_cp: item.anchor.resolved ? item.anchor.start_cp : null,
+    end_cp: item.anchor.resolved ? item.anchor.end_cp : null,
     reason: item.reason,
     improvement: item.improvement,
   }
@@ -90,6 +103,8 @@ async function loadAnnotations(version: number, loadedDetail: DebateDetail) {
     return
   }
   annotationNotice.value = ''
+  annotationError.value = false
+  annotationLoading.value = true
   try {
     const list = await annotationApi.list(loadedDetail.debate.id)
     if (!active || version !== requestVersion) return
@@ -105,8 +120,15 @@ async function loadAnnotations(version: number, loadedDetail: DebateDetail) {
     annotations.value = grouped
   } catch (cause) {
     if (!active || version !== requestVersion) return
-    annotationNotice.value = cause instanceof ApiError ? cause.message : '批注读取失败，报告正文仍可查看。'
+    annotationError.value = true
+    annotationNotice.value = '批注加载失败。' + (cause instanceof ApiError ? cause.message : '')
+  } finally {
+    if (active && version === requestVersion) annotationLoading.value = false
   }
+}
+
+function retryAnnotations() {
+  if (detail.value && !annotationLoading.value) void loadAnnotations(requestVersion, detail.value)
 }
 
 async function load() {
@@ -114,17 +136,24 @@ async function load() {
   error.value = ''
   annotationNotice.value = ''
   annotations.value = {}
+  annotationError.value = false
+  annotationLoading.value = false
+  detail.value = null
+  verdict.value = undefined
+  loading.value = false
+  summaryBusy.value = false
   const version = ++requestVersion
-  if (!debateId.value || invalidRoute.value) {
-    detail.value = null
-    return
-  }
+  if (!hasCurrent.value) return
   loading.value = true
   try {
     const loaded = await debateApi.detail(debateId.value)
     if (!active || version !== requestVersion) return
     detail.value = loaded
-    await loadAnnotations(version, loaded)
+    if (loaded.summary_status.status === 'generating') {
+      summaryPollingSince = Date.now()
+      scheduleSummaryPolling()
+    }
+    void loadAnnotations(version, loaded)
   } catch (cause) {
     if (!active || version !== requestVersion) return
     detail.value = null
@@ -157,7 +186,10 @@ async function requestSummary(retry: boolean) {
   }
 }
 
-watch(() => props.route, () => void load(), { immediate: true })
+watch([() => props.route, ownerId], () => {
+  showcase.value = false
+  void load()
+}, { immediate: true, flush: 'sync' })
 onUnmounted(() => {
   active = false
   requestVersion++
@@ -167,25 +199,36 @@ onUnmounted(() => {
 
 <template>
   <section class="report-page" aria-label="深度复盘">
-    <div v-if="invalidRoute" class="report-page-state" role="alert">
+    <NeonShowcase v-if="showcase || !ownerId || (!hasCurrent && !invalidRoute)" :can-switch="hasCurrent" @switch-source="showcase = false" />
+    <div v-else-if="invalidRoute" class="report-page-state" role="alert">
       <strong>复盘地址无效</strong>
       <p>请从竞技场或本人历史记录打开一场已经保存的辩论。</p>
       <a href="#history">返回个人中心</a>
     </div>
     <div v-else-if="loading && !detail" class="report-page-state" role="status">
       <strong>正在读取深度复盘…</strong>
-      <p>会话正文、真实总结与已保存批注会分别加载。</p>
+      <button type="button" @click="showcase = true">完整示例</button>
     </div>
     <div v-else-if="error && !detail" class="report-page-state" role="alert">
       <strong>复盘暂时无法读取</strong>
       <p>{{ error }}</p>
       <button type="button" @click="load">重新读取</button>
+      <button type="button" @click="showcase = true">完整示例</button>
     </div>
     <template v-else>
       <p v-if="error" class="report-page-notice" role="alert">{{ error }}</p>
-      <p v-else-if="annotationNotice" class="report-page-notice" role="status">{{ annotationNotice }}</p>
       <ReportView
+        v-if="detail"
+        :key="`${ownerId}:${detail.debate.id}`"
         :detail="detail"
+        :client="auth.client"
+        :verdict="verdict"
+        :annotation-loading="annotationLoading"
+        :annotation-error="annotationError"
+        :annotation-notice="annotationNotice"
+        @retry-annotations="retryAnnotations"
+        @verdict="updateVerdict"
+        @switch-source="showcase = true"
         :annotations="annotations"
         :busy="loading || summaryBusy"
         :can-retry="canRetrySummary"

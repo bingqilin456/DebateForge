@@ -11,11 +11,11 @@ const props = withDefaults(defineProps<{
 
 const center = { x: 260, y: 154 }
 const radius = 112
-const angles = props.dimensions.map((_, index) => index * (2 * Math.PI / props.dimensions.length) - Math.PI / 2)
+const angles = computed(() => props.dimensions.map((_, index) => index * (2 * Math.PI / props.dimensions.length) - Math.PI / 2))
 
 function point(index: number, score: number) {
   const ratio = Math.max(0, Math.min(1, (score - props.min) / (100 - props.min)))
-  return { x: center.x + Math.cos(angles[index]) * radius * ratio, y: center.y + Math.sin(angles[index]) * radius * ratio }
+  return { x: center.x + Math.cos(angles.value[index]) * radius * ratio, y: center.y + Math.sin(angles.value[index]) * radius * ratio }
 }
 
 function polygon(scores: number[]) {
@@ -26,12 +26,12 @@ function polygon(scores: number[]) {
 }
 
 const rings = computed(() => props.min === 0 ? [20, 40, 60, 80, 100] : [60, 70, 80, 90, 100])
-const axes = props.dimensions.map((dimension, index) => {
-  const x = center.x + Math.cos(angles[index]) * (radius + 28)
-  const y = center.y + Math.sin(angles[index]) * (radius + 28)
+const axes = computed(() => props.dimensions.map((dimension, index) => {
+  const x = center.x + Math.cos(angles.value[index]) * (radius + 28)
+  const y = center.y + Math.sin(angles.value[index]) * (radius + 28)
   const anchor = x < center.x - 8 ? 'end' : x > center.x + 8 ? 'start' : 'middle'
   return { ...dimension, x, y, anchor }
-})
+}))
 </script>
 
 <template>

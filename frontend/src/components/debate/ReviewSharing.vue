@@ -4,7 +4,7 @@ import { Button } from '@arco-design/web-vue'
 import type { ApiClient } from '../../api/client'
 import { changeReviewSharing, getReviewSharing, ownReportMarkdownURL, publicReportLink } from '../../api/publicReports'
 
-const props = defineProps<{ client: ApiClient; debateId: string }>()
+const props = defineProps<{ client: ApiClient; debateId: string; compact?: boolean }>()
 const shareId = ref<string | null>(null)
 const busy = ref(false)
 const ready = ref(false)
@@ -59,17 +59,17 @@ onBeforeUnmount(() => { active = false; clearTimeout(timer) })
 </script>
 
 <template>
-  <section class="sharing" aria-label="复盘分享">
+  <section class="sharing" :class="{ 'sharing-compact': compact }" aria-label="复盘分享">
     <div class="sharing-actions">
-      <strong>复盘分享</strong>
+      <strong v-if="!compact">复盘分享</strong>
       <template v-if="ready">
         <span v-if="shareId">已公开</span>
         <span v-else>仅自己可见</span>
         <a v-if="shareId" :href="publicReportLink(shareId)" target="_blank" rel="noopener">查看公开复盘</a>
-        <Button v-if="shareId" size="small" :disabled="busy" @click="change('withdraw')">撤回公开</Button>
-        <Button v-else size="small" :disabled="busy" @click="change('prompt', true)">公开复盘</Button>
+        <Button v-if="shareId" size="small" :disabled="busy" data-report-withdraw @click="change('withdraw')">撤回公开</Button>
+        <Button v-else size="small" :disabled="busy" data-report-publish @click="change('prompt', true)">{{ compact ? '公开复盘到热门榜' : '公开复盘' }}</Button>
       </template>
-      <a :href="ownReportMarkdownURL(debateId)" download="siyige-review.md">导出 Markdown</a>
+      <a :href="ownReportMarkdownURL(debateId)" data-report-export download="siyige-review.md">导出复盘报告 (.md)</a>
     </div>
     <p v-if="note" class="muted" role="status">{{ note }}</p>
     <dialog ref="confirmDialog" aria-labelledby="share-confirm-title">
@@ -90,4 +90,8 @@ onBeforeUnmount(() => { active = false; clearTimeout(timer) })
 dialog { width: min(430px, calc(100vw - 36px)); color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border); border-radius: var(--app-radius-panel); padding: 22px; }
 dialog::backdrop { background: rgb(13 19 26 / 48%); }
 dialog h3 { margin-top: 0; }
+.sharing-compact { margin: 0; padding: 0; border: 0; background: transparent; }
+.sharing-compact .sharing-actions { gap: 8px; }
+.sharing-compact [data-report-publish] { color: var(--df-jade); background: var(--df-jade-light); }
+.sharing-compact [data-report-export] { display: inline-flex; align-items: center; min-height: 36px; padding: 8px 14px; border-radius: var(--df-radius-xl); color: var(--df-surface); background: var(--df-pro); font-size: 12px; text-decoration: none; }
 </style>

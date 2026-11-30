@@ -4,6 +4,7 @@ import { Button } from '@arco-design/web-vue'
 import { createRepracticeApi } from '../../api/repractice'
 import { ApiError, type ApiClient } from '../../api/client'
 import type { RepracticeRequest, RepracticeVersion } from '../../types/api'
+import ReportAnnotationText, { type ReportAnnotation } from './ReportAnnotationText.vue'
 import { USER_CONTENT_MAX_CHARS } from '../../shared/limits'
 
 const props = defineProps<{ client: ApiClient; debateId: string }>()
@@ -11,6 +12,8 @@ const api = createRepracticeApi(props.client, props.debateId)
 const items = ref<RepracticeVersion[]>([])
 type Target = Omit<RepracticeRequest, 'client_request_id' | 'rewrite'>
 const target = ref<Target | null>(null)
+const notes = ref<ReportAnnotation[]>([])
+const selectedNote = ref<ReportAnnotation | null>(null)
 const pending = ref<RepracticeRequest | null>(null)
 const draft = ref('')
 const input = ref<HTMLTextAreaElement | null>(null)
@@ -18,9 +21,11 @@ const busy = ref(false)
 const notice = ref('')
 const canSubmit = computed(() => draft.value.trim() && [...draft.value].length <= USER_CONTENT_MAX_CHARS)
 
-async function prepare(value: Target) {
+async function prepare(value: Target, annotations: ReportAnnotation[] = []) {
   if (busy.value || pending.value) return
   target.value = value
+  notes.value = annotations
+  selectedNote.value = null
   draft.value = value.quote
   notice.value = ''
   await nextTick()
@@ -71,8 +76,13 @@ defineExpose({ prepare })
     <h3>修订并重评</h3>
     <p v-if="notice" role="status">{{ notice }}</p>
     <form v-if="target" @submit.prevent="save()">
-      <blockquote>{{ target.quote }}</blockquote>
-      <p>{{ target.goal }}</p>
+      <blockquote><ReportAnnotationText :content="target.quote" :items="notes" @select="selectedNote = $event" /></blockquote>
+      <div v-if="selectedNote" class="revision-note">
+        <strong>{{ selectedNote.label }}</strong>
+        <p>{{ selectedNote.reason }}</p>
+        <p>{{ selectedNote.improvement }}</p>
+      </div>
+      <p>改写目标：{{ target.goal }}</p>
       <label>改写原句<textarea ref="input" v-model="draft" :readonly="busy || Boolean(pending)" rows="4" /></label>
       <Button html-type="submit" :loading="busy" :disabled="!canSubmit || busy">{{ pending ? '重发原请求' : '提交改写' }}</Button>
     </form>
@@ -103,4 +113,5 @@ defineExpose({ prepare })
 label, textarea { display: block; width: 100%; }
 textarea { margin: 8px 0; color: var(--app-text); background: var(--app-surface); }
 blockquote, article { overflow-wrap: anywhere; }
+.revision-note { padding: 10px; border-radius: var(--df-radius-lg); color: var(--df-jade); background: var(--df-jade-light); }
 </style>

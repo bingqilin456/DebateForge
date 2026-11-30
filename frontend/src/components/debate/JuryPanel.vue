@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Button } from '@arco-design/web-vue'
 import { ApiError, type ApiClient } from '../../api/client'
 import { createJuryApi, type Judge, type JuryModel, type SeatChoice, type Verdict } from '../../api/jury'
 
-const props = defineProps<{ client: ApiClient; debateId: string; practice?: boolean }>()
-const emit = defineEmits<{ settled: [] }>()
+const props = defineProps<{ client: ApiClient; debateId: string; practice?: boolean; compact?: boolean }>()
+const emit = defineEmits<{ settled: []; verdict: [value: Verdict] }>()
 const api = createJuryApi(props.client, props.debateId)
 const dimensions = ['逻辑严密性', '论据充分度', '临场反击力', '价值升华', '表达感染力']
 const outcomes = { win: '我方胜出', loss: 'AI 胜出', draw: '平局' }
@@ -18,6 +18,8 @@ const role = ref('')
 const confirmPublish = ref<string>()
 const busy = ref(false)
 const notice = ref('')
+const judgeDialog = ref<HTMLDialogElement | null>(null)
+let active = true
 const canEdit = computed(() => !verdict.value || verdict.value.status === 'not_started')
 const availableModels = computed(() => props.practice ? models.value.filter(model => model.id === 'demo') : models.value)
 
@@ -31,10 +33,14 @@ async function work(action: () => Promise<void>) {
 }
 function refresh() {
   return work(async () => {
-    const [panel, options, result] = await Promise.all([api.catalog(), api.models(), api.verdict()])
-    judges.value = panel.items
-    models.value = options.items
-    applyVerdict(result)
+    const [panel, options, result] = await Promise.allSettled([api.catalog(), api.models(), api.verdict()])
+    if (!active) return
+    if (result.status === 'fulfilled') applyVerdict(result.value)
+    if (panel.status === 'rejected') throw panel.reason
+    if (options.status === 'rejected') throw options.reason
+    if (result.status === 'rejected') throw result.reason
+    judges.value = panel.value.items
+    models.value = options.value.items
     choices.value = choices.value.filter(choice => judges.value.some(judge => judge.id === choice.judge_id))
     for (const choice of choices.value) {
       if (!availableModels.value.some(model => model.id === choice.model_id)) choice.model_id = 'demo'
@@ -70,22 +76,31 @@ function retry(seat: string) {
   return work(async () => { applyVerdict(await api.retry(seat)) })
 }
 function applyVerdict(value: Verdict) {
+  if (!active) return
   if (value.elo_delta != null && verdict.value?.elo_delta == null) emit('settled')
   verdict.value = value
+  emit('verdict', value)
 }
 onMounted(refresh)
+onBeforeUnmount(() => { active = false })
 </script>
 
 <template>
-  <section class="jury" aria-label="AI 裁判团" :aria-busy="busy">
+  <section class="jury" :class="{ 'jury-report': compact }" aria-label="AI 裁判团" :aria-busy="busy" data-report-judge>
     <header>
-      <h3>AI 裁判团</h3>
-      <Button size="small" :disabled="busy" @click="refresh">查询裁决状态</Button>
+      <h3>{{ compact ? 'AI 裁判团分票与多视角评议' : 'AI 裁判团' }}</h3>
+      <div class="jury-actions">
+        <Button size="small" :disabled="busy" @click="refresh">查询裁决状态</Button>
+        <Button v-if="compact && verdict" size="small" class="judge-gold" :disabled="busy" @click="judgeDialog?.showModal()">自定义 AI 裁判风格</Button>
+        <Button v-if="compact && verdict && canEdit" size="small" class="judge-primary" :disabled="busy || !choices.length" @click="send">启动裁决</Button>
+      </div>
     </header>
     <p v-if="notice" role="alert">{{ notice }}</p>
     <template v-if="verdict">
-      <details data-judge-pool>
-        <summary>管理裁判池</summary>
+      <component :is="compact ? 'dialog' : 'details'" ref="judgeDialog" data-judge-pool :aria-label="compact ? '自定义 AI 裁判风格' : undefined">
+        <header v-if="compact"><h4>自定义 AI 裁判风格</h4><Button size="small" @click="judgeDialog?.close()">关闭</Button></header>
+        <summary v-else>管理裁判池</summary>
+        <p v-if="compact && notice" role="alert">{{ notice }}</p>
         <form class="judge-form" @submit.prevent="createJudge">
           <label>裁判名称<input v-model="name" required maxlength="40" /></label>
           <label>评判风格<textarea v-model="role" required maxlength="300" rows="2" /></label>
@@ -106,27 +121,29 @@ onMounted(refresh)
             </template>
           </li>
         </ul>
-      </details>
+      </component>
       <template v-if="canEdit">
         <p>选择 1～3 位裁判，每席可选已保存的模型别名或本地演示。</p>
         <fieldset :disabled="busy">
-          <legend>裁判席位</legend>
+          <legend>{{ compact ? '选择上场评委（已选 ' + choices.length + ' / 3）' : '裁判席位' }}</legend>
           <label v-for="judge in judges" :key="judge.id" class="judge-choice">
             <input type="checkbox" :checked="choices.some(seat => seat.judge_id === judge.id)"
               :disabled="choices.length >= 3 && !choices.some(seat => seat.judge_id === judge.id)" @change="toggle(judge)" />
             {{ judge.name }}
           </label>
         </fieldset>
+        <div class="model-grid">
         <label v-for="(seat, i) in choices" :key="seat.judge_id" class="model-choice">
-          第 {{ i + 1 }} 席模型
+          第 {{ i + 1 }} 席 · {{ judges.find(judge => judge.id === seat.judge_id)?.name }}
           <select v-model="seat.model_id" :disabled="busy">
             <option v-for="model in availableModels" :key="model.id" :value="model.id">{{ model.alias }}</option>
           </select>
         </label>
-        <Button type="primary" :disabled="busy || !choices.length" @click="send">启动裁决</Button>
+        </div>
+        <Button v-if="!compact" type="primary" :disabled="busy || !choices.length" @click="send">启动裁决</Button>
       </template>
       <p v-else-if="verdict.status === 'generating'" role="status">裁判正在评阅。可查询当前结果。</p>
-      <div v-if="verdict.score" class="jury-score">
+      <div v-if="verdict.score && !compact" class="jury-score">
         <h4>{{ outcomes[verdict.score.outcome] }} <span>{{ verdict.score.user_total }} : {{ verdict.score.assistant_total }}</span></h4>
         <p>{{ verdict.score.source === 'ai' ? '模型裁决' : '本地演示评分' }}</p>
         <p v-if="verdict.elo_delta != null">ELO {{ verdict.elo_delta > 0 ? '+' : '' }}{{ verdict.elo_delta }}</p>
@@ -140,11 +157,12 @@ onMounted(refresh)
           </tr></tbody>
         </table>
       </div>
-      <ul v-if="verdict.seats.length" class="pool" aria-label="各席裁判意见">
+      <ul v-if="verdict.seats.length" class="pool seat-results" aria-label="各席裁判意见">
         <li v-for="seat in verdict.seats" :key="seat.id" data-jury-seat>
           <strong>{{ seat.judge_name }}</strong><span>{{ seat.model_alias }}</span>
           <p v-if="seat.source === 'local' || seat.source === 'demo'">本地演示</p>
           <p v-else>个人模型</p>
+          <p v-if="seat.user && seat.assistant">我方 {{ seat.user.join(' / ') }} · AI {{ seat.assistant.join(' / ') }}</p>
           <p v-if="seat.reason">{{ seat.reason }}</p>
           <template v-if="seat.status === 'failed'">
             <p>此席裁决失败，其他席位结果仍可查看。</p>
@@ -175,4 +193,16 @@ summary { cursor: pointer; }
 table { width: 100%; text-align: left; }
 th, td { padding: 4px; }
 meter { width: min(60%, 110px); }
+.jury-report { margin: 0; min-width: 0; padding: 20px; border-color: var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.jury-report h3 { font-size: 16px; }
+.jury-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.jury-report .judge-gold { color: var(--df-amber-900); background: var(--df-gold-light); }
+.jury-report .judge-primary { color: var(--df-surface); background: var(--df-pro); }
+.jury-report fieldset { min-width: 0; padding: 8px 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
+.jury-report .judge-choice { padding: 5px 8px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-lg); background: var(--df-surface); }
+.jury-report .judge-choice:has(input:checked) { border-color: var(--df-pro); color: var(--df-pro); }
+.jury-report .model-grid, .jury-report .seat-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+.jury-report .model-choice, .jury-report .seat-results li { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
+dialog { box-sizing: border-box; width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 20px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); color: var(--df-ink); background: var(--df-surface); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
 </style>

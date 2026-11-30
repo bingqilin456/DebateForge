@@ -3,6 +3,8 @@ import { ref } from 'vue'
 import { createIssueCardPreviewMock } from '../../preview/issueCard/mockIssueCard'
 import NeonRadarChart from './NeonRadarChart.vue'
 
+defineProps<{ canSwitch?: boolean }>()
+const emit = defineEmits<{ 'switch-source': [] }>()
 const { messages } = createIssueCardPreviewMock()
 const transcript = ref<HTMLElement | null>(null)
 const dimensions = [
@@ -34,11 +36,16 @@ function showExampleQuote() {
         <div class="title-row"><h1>赛后深度复盘报告</h1><span>示例复盘</span></div>
         <p>辩题：如何判断一项评价标准公平？</p>
       </div>
-      <button class="quote-action" type="button" @click="showExampleQuote">定位示例原句</button>
+      <div class="title-row">
+        <button class="quote-action" type="button" data-report-toggle-source :disabled="!canSwitch" @click="emit('switch-source')">当前对局</button>
+        <button class="quote-action" type="button" @click="showExampleQuote">定位示例原句</button>
+      </div>
     </header>
     <div class="showcase-review">
       <section class="review-card overview" aria-label="主要争点和改进建议">
-        <h2>这场争在哪</h2>
+        <h2>AI 裁判团综合裁决 <small>示例数据</small></h2>
+        <p class="showcase-score"><strong>87.2</strong> vs <strong>83</strong> · 正方胜出</p>
+        <h3>这场争在哪</h3>
         <p>双方都希望标准可检验。正方强调先约定标准，反方追问验证成本和权重差异。</p>
         <h3>下一次可以怎么改</h3>
         <p>把「标准应当可检验」写成双方都能核对的条件，并给一个能验证的例子。</p>
@@ -54,6 +61,14 @@ function showExampleQuote() {
         </dl>
       </section>
     </div>
+    <section class="review-card" aria-label="示例裁判评议">
+      <h3>AI 裁判团分票与多视角评议 <small>示例数据</small></h3>
+      <dl class="showcase-judges">
+        <div><dt>逻辑主审</dt><dd>正方提出了双方都能检验的标准。</dd></div>
+        <div><dt>证据裁判</dt><dd>反方指出验证成本，提醒双方说明样本范围。</dd></div>
+        <div><dt>价值裁判</dt><dd>正方回应了同一标准下权重不同的问题。</dd></div>
+      </dl>
+    </section>
     <div class="showcase-replay">
     <section ref="transcript" class="showcase-transcript" aria-label="示例原文">
       <h3>四轮全文行内批注复盘</h3>
@@ -103,9 +118,18 @@ function showExampleQuote() {
 .dimension-scores meter::-webkit-meter-optimum-value { border-radius: 999px; background: #c9362b; }
 .dimension-scores meter::-moz-meter-bar { border-radius: 999px; background: #c9362b; }
 .quote-action { color: var(--app-pro); background: var(--app-pro-pale); border: 1px solid currentColor; border-radius: 8px; padding: 7px 12px; min-height: 44px; }
+.quote-action:disabled { opacity: .6; }
+.showcase-transcript { max-height: 540px; overflow: auto; }
 .showcase-transcript article { border-inline-start: 3px solid #b43b30; padding-inline-start: 12px; }
 .showcase-transcript article + article { margin-top: 12px; }
 .showcase-transcript article.assistant { border-color: #2554a1; }
 .showcase-transcript p { overflow-wrap: anywhere; }
 @media (max-width: 850px) { .showcase-review, .showcase-replay { grid-template-columns: 1fr; } }
+.showcase-score { font-size: 18px; }
+.showcase-score strong:first-child { color: var(--df-pro); }
+.showcase-score strong:last-child { color: var(--df-con); }
+.showcase-judges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin-bottom: 0; }
+.showcase-judges div { padding: 12px; border-radius: var(--df-radius-xl); background: var(--df-paper); }
+.showcase-judges dt { font-weight: 600; }
+.showcase-judges dd { margin: 6px 0 0; }
 </style>

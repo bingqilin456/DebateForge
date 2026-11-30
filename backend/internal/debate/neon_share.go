@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -54,21 +55,48 @@ type neonReportAnnotation struct {
 	Round      int    `json:"round"`
 	Side       string `json:"side"`
 	Label      string `json:"label"`
+	Category   string `json:"category,omitempty"`
 	Quote      string `json:"quote"`
 	Reason     string `json:"reason"`
 	Suggestion string `json:"suggestion"`
 }
 
+// neonReportJudgeSeat 是公开复盘中的结构化裁判席位。
+// user / assistant 为五维原始分，user_total / assistant_total 为该席位的平均分。
+type neonReportJudgeSeat struct {
+	Name           string    `json:"name"`
+	Role           string    `json:"role"`
+	UserTotal      float64   `json:"user_total"`
+	AssistantTotal float64   `json:"assistant_total"`
+	Outcome        string    `json:"outcome"`
+	Reason         string    `json:"reason"`
+	User           []float64 `json:"user"`
+	Assistant      []float64 `json:"assistant"`
+}
+
+type neonReportSummaryItem struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+}
+
+type neonReportSummaryGroups struct {
+	Strengths   []neonReportSummaryItem `json:"strengths"`
+	Issues      []neonReportSummaryItem `json:"issues"`
+	Suggestions []neonReportSummaryItem `json:"suggestions"`
+}
+
 // 发布只保存经过筛选的复盘快照。临时变量、私有模型与账户字段不会随详情一起公开。
 type neonPublicReport struct {
-	Title         string                 `json:"title"`
-	UserStance    string                 `json:"user_stance"`
-	AIStance      string                 `json:"ai_stance"`
-	Rounds        []neonReportRound      `json:"rounds"`
-	Annotations   []neonReportAnnotation `json:"annotations"`
-	Feedback      []string               `json:"feedback"`
-	JudgeComments []string               `json:"judge_comments"`
-	Score         *neonVerdictScore      `json:"score,omitempty"`
+	Title         string                   `json:"title"`
+	UserStance    string                   `json:"user_stance"`
+	AIStance      string                   `json:"ai_stance"`
+	Rounds        []neonReportRound        `json:"rounds"`
+	Annotations   []neonReportAnnotation   `json:"annotations"`
+	Feedback      []string                 `json:"feedback"`
+	JudgeComments []string                 `json:"judge_comments"`
+	JudgeSeats    []neonReportJudgeSeat    `json:"judge_seats,omitempty"`
+	SummaryGroups *neonReportSummaryGroups `json:"summary_groups,omitempty"`
+	Score         *neonVerdictScore        `json:"score,omitempty"`
 }
 
 func newNeonReport(detail Detail, review *ai.Review, summary *ai.Summary, verdict neonVerdict, notes []AnnotationItemDTO) neonPublicReport {
@@ -115,10 +143,112 @@ func newNeonReport(detail Detail, review *ai.Review, summary *ai.Summary, verdic
 	for _, note := range notes {
 		report.Annotations = append(report.Annotations, neonReportAnnotation{
 			Round: note.TurnNo, Side: note.Role, Label: note.Label, Quote: note.Anchor.Quote,
-			Reason: note.Reason, Suggestion: note.Improvement,
+			Category: note.Category, Reason: note.Reason, Suggestion: note.Improvement,
 		})
 	}
+	report.JudgeSeats = neonReportJudgeSeats(verdict.Seats)
+	report.SummaryGroups = buildNeonReportSummaryGroups(review, summary)
 	return report
+}
+
+func neonSeatAverage(values []float64) float64 {
+	total := 0.0
+	for _, value := range values {
+		total += value
+	}
+	return neonScoreRound(total / float64(len(values)))
+}
+
+func neonReportJudgeSeats(seats []neonVerdictSeat) []neonReportJudgeSeat {
+	out := make([]neonReportJudgeSeat, 0, len(seats))
+	for _, seat := range seats {
+		if seat.Status != "completed" || len(seat.User) != 5 || len(seat.Assistant) != 5 {
+			continue
+		}
+		userTotal, assistantTotal := neonSeatAverage(seat.User), neonSeatAverage(seat.Assistant)
+		outcome := "draw"
+		if userTotal > assistantTotal {
+			outcome = "win"
+		} else if userTotal < assistantTotal {
+			outcome = "loss"
+		}
+		out = append(out, neonReportJudgeSeat{
+			Name: seat.JudgeName, Role: seat.Role, UserTotal: userTotal, AssistantTotal: assistantTotal,
+			Outcome: outcome, Reason: seat.Reason, User: seat.User, Assistant: seat.Assistant,
+		})
+	}
+	return out
+}
+
+func buildNeonReportSummaryGroups(review *ai.Review, summary *ai.Summary) *neonReportSummaryGroups {
+	if summary != nil {
+		groups := &neonReportSummaryGroups{
+			Strengths: []neonReportSummaryItem{}, Issues: []neonReportSummaryItem{}, Suggestions: []neonReportSummaryItem{},
+		}
+		for _, entry := range summary.Strengths {
+			groups.Strengths = append(groups.Strengths, neonReportSummaryItem{Title: entry.Point, Detail: entry.Reason})
+		}
+		for _, entry := range summary.Issues {
+			groups.Issues = append(groups.Issues, neonReportSummaryItem{Title: entry.Point, Detail: entry.Reason})
+		}
+		for _, entry := range summary.Suggestions {
+			groups.Suggestions = append(groups.Suggestions, neonReportSummaryItem{Title: entry.Action, Detail: entry.Example})
+		}
+		if len(groups.Strengths)+len(groups.Issues)+len(groups.Suggestions) > 0 {
+			return groups
+		}
+	}
+	if review == nil {
+		return nil
+	}
+	groups := &neonReportSummaryGroups{
+		Strengths: []neonReportSummaryItem{}, Issues: []neonReportSummaryItem{}, Suggestions: []neonReportSummaryItem{},
+	}
+	appendReview := func(dst *[]neonReportSummaryItem, entries []ai.ReviewText) {
+		for _, entry := range entries {
+			detail := ""
+			if entry.Quote != nil {
+				detail = entry.Quote.Quote
+			}
+			if isBlankText(entry.Text) && isBlankText(detail) {
+				continue
+			}
+			*dst = append(*dst, neonReportSummaryItem{Title: entry.Text, Detail: detail})
+		}
+	}
+	appendReview(&groups.Strengths, review.Strengths)
+	appendReview(&groups.Issues, review.KeyIssues)
+	appendReview(&groups.Suggestions, review.Improvements)
+	if len(groups.Strengths)+len(groups.Issues)+len(groups.Suggestions) == 0 {
+		return nil
+	}
+	return groups
+}
+
+// populateNeonSeatRoles 兼容旧快照：旧席位没有保存 role，读取时按官方裁判或裁判表只读补齐。
+func populateNeonSeatRoles(tx *gorm.DB, seats []neonVerdictSeat) {
+	for i := range seats {
+		if seats[i].Role != "" {
+			continue
+		}
+		for _, judge := range neonOfficialJudges {
+			if judge.ID == seats[i].JudgeID {
+				seats[i].Role = judge.Role
+				break
+			}
+		}
+		if seats[i].Role != "" {
+			continue
+		}
+		id, err := ParseID(seats[i].JudgeID)
+		if err != nil {
+			continue
+		}
+		var row neonJudgeRow
+		if err := tx.Select("role").Take(&row, "id = ?", id).Error; err == nil {
+			seats[i].Role = row.Role
+		}
+	}
 }
 
 func readNeonReport(tx *gorm.DB, d Debate) (neonPublicReport, error) {
@@ -138,6 +268,7 @@ func readNeonReport(tx *gorm.DB, d Debate) (neonPublicReport, error) {
 	if err != nil {
 		return neonPublicReport{}, dependency(err, false)
 	}
+	populateNeonSeatRoles(tx, verdict.Seats)
 	var rows []TurnAnnotation
 	if err := tx.Where("debate_id = ? AND status = ?", d.ID, AnnotationCompleted).Order("turn_id ASC").Find(&rows).Error; err != nil {
 		return neonPublicReport{}, dependency(err, false)
@@ -278,7 +409,7 @@ func (r *Repository) getNeonPublicReport(ctx context.Context, id string) (neonPu
 		return neonPublicReport{}, ErrNotFound
 	}
 	var row neonShareRow
-	err = r.db.WithContext(ctx).Select("report").Take(&row, "share_id = ? AND published_at IS NOT NULL", id).Error
+	err = r.db.WithContext(ctx).Select("debate_id", "report").Take(&row, "share_id = ? AND published_at IS NOT NULL", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return neonPublicReport{}, ErrNotFound
 	}
@@ -292,7 +423,80 @@ func (r *Repository) getNeonPublicReport(ctx context.Context, id string) (neonPu
 	if err := json.Unmarshal([]byte(*row.Report), &report); err != nil {
 		return report, dependency(err, false)
 	}
+	// 旧快照只保存了反馈文本与批注标签。榜单中的历史复盘不重新调用模型，
+	// 而是按只读方式从当前对局补齐结构化席位、摘要分组与批注分类。
+	if neonReportNeedsBackfill(report) && row.DebateID != 0 {
+		var fresh neonPublicReport
+		err := r.transaction(ctx, true, func(tx *gorm.DB) error {
+			var d Debate
+			if err := tx.Take(&d, "id = ?", row.DebateID).Error; err != nil {
+				return err
+			}
+			var err error
+			fresh, err = readNeonReport(tx, d)
+			return err
+		})
+		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				slog.Warn("public report backfill failed", "debate_id", row.DebateID)
+			}
+		} else {
+			mergeNeonReportLegacy(&report, fresh)
+		}
+	}
 	return report, nil
+}
+
+func neonReportNeedsBackfill(report neonPublicReport) bool {
+	if report.SummaryGroups == nil {
+		return true
+	}
+	if len(report.JudgeSeats) == 0 && (report.Score != nil || len(report.JudgeComments) > 0) {
+		return true
+	}
+	for _, note := range report.Annotations {
+		if note.Category == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeNeonReportLegacy 只补充新字段，不覆盖旧快照里已经公开的文本与顺序。
+func mergeNeonReportLegacy(report *neonPublicReport, fresh neonPublicReport) {
+	if report.SummaryGroups == nil {
+		report.SummaryGroups = fresh.SummaryGroups
+	}
+	if len(report.JudgeSeats) == 0 {
+		report.JudgeSeats = fresh.JudgeSeats
+	}
+	for i := range report.Annotations {
+		if report.Annotations[i].Category != "" {
+			continue
+		}
+		if category, ok := matchNeonAnnotationCategory(fresh.Annotations, report.Annotations[i]); ok {
+			report.Annotations[i].Category = category
+		}
+	}
+}
+
+func matchNeonAnnotationCategory(fresh []neonReportAnnotation, old neonReportAnnotation) (string, bool) {
+	for _, note := range fresh {
+		if note.Round == old.Round && note.Side == old.Side && note.Quote == old.Quote && note.Label == old.Label && note.Category != "" {
+			return note.Category, true
+		}
+	}
+	for _, note := range fresh {
+		if note.Round == old.Round && note.Side == old.Side && note.Quote == old.Quote && note.Category != "" {
+			return note.Category, true
+		}
+	}
+	for _, note := range fresh {
+		if note.Round == old.Round && note.Side == old.Side && note.Label == old.Label && note.Category != "" {
+			return note.Category, true
+		}
+	}
+	return "", false
 }
 
 type NeonShareHandler struct{ repo *Repository }

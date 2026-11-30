@@ -36,6 +36,7 @@ type neonVerdictSeat struct {
 	ID         string    `json:"id"`
 	JudgeID    string    `json:"judge_id"`
 	JudgeName  string    `json:"judge_name"`
+	Role       string    `json:"role,omitempty"`
 	ModelID    string    `json:"model_id"`
 	ModelAlias string    `json:"model_alias"`
 	Status     string    `json:"status"`
@@ -544,7 +545,7 @@ func (h *Handler) postNeonVerdict(c *gin.Context) {
 				serviceError(c, ErrRoundConflict)
 				return
 			}
-			picks = append(picks, neonVerdictSeat{ID: formatID(uint64(i + 1)), JudgeID: judge.ID, JudgeName: judge.Name, ModelID: requested.ModelID, ModelAlias: model.Alias, Source: model.Source})
+			picks = append(picks, neonVerdictSeat{ID: formatID(uint64(i + 1)), JudgeID: judge.ID, JudgeName: judge.Name, Role: judge.Role, ModelID: requested.ModelID, ModelAlias: model.Alias, Source: model.Source})
 		}
 	}
 	now := time.Now()

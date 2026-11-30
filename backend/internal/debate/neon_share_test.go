@@ -42,3 +42,71 @@ func TestNeonSharedReportRedactsPrivateModelConfigurationAndExportsSavedText(t *
 		t.Fatalf("export leaked private content: %s", text)
 	}
 }
+
+func TestNeonSharedReportStructuredGroupsSeatsAndCategories(t *testing.T) {
+	verdict := neonVerdict{
+		Score: &neonVerdictScore{UserTotal: 80, AssistantTotal: 70, Outcome: "win", Source: "ai"},
+		Seats: []neonVerdictSeat{{
+			Status: "completed", JudgeName: "逻辑主审", Role: "逻辑严密性", Reason: "前提拆解更完整",
+			User: []float64{80, 82, 78, 80, 80}, Assistant: []float64{70, 72, 68, 70, 70},
+		}},
+	}
+	summary := &ai.Summary{
+		Strengths:   []ai.SummaryPoint{{RoundNo: 1, Point: "回应直接", Reason: "先复述再反驳"}},
+		Issues:      []ai.SummaryPoint{{RoundNo: 2, Point: "证据单薄", Reason: "缺少可核对来源"}},
+		Suggestions: []ai.SummarySuggestion{{RoundNo: 2, Action: "补证据", Example: "引用公开统计"}},
+	}
+	report := newNeonReport(
+		Detail{Debate: Debate{TopicTitleSnapshot: "校园议题", UserStance: "pro"}},
+		nil, summary, verdict,
+		[]AnnotationItemDTO{{TurnNo: 1, Role: "user", Label: "论据不足", Category: ai.AnnotationInsufficientSupport, Anchor: Anchor{Quote: "原句"}}},
+	)
+	if len(report.Annotations) != 1 || report.Annotations[0].Category != ai.AnnotationInsufficientSupport {
+		t.Fatalf("annotation category missing: %+v", report.Annotations)
+	}
+	if report.SummaryGroups == nil || len(report.SummaryGroups.Strengths) != 1 || report.SummaryGroups.Strengths[0].Title != "回应直接" ||
+		report.SummaryGroups.Strengths[0].Detail != "先复述再反驳" || len(report.SummaryGroups.Suggestions) != 1 {
+		t.Fatalf("summary groups missing: %+v", report.SummaryGroups)
+	}
+	if len(report.JudgeSeats) != 1 || report.JudgeSeats[0].Name != "逻辑主审" || report.JudgeSeats[0].Role != "逻辑严密性" ||
+		report.JudgeSeats[0].UserTotal != 80 || report.JudgeSeats[0].AssistantTotal != 70 || report.JudgeSeats[0].Outcome != "win" {
+		t.Fatalf("judge seats missing: %+v", report.JudgeSeats)
+	}
+	payload, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"category"`, `"summary_groups"`, `"judge_seats"`, `"user_total"`, `"assistant_total"`} {
+		if !strings.Contains(string(payload), field) {
+			t.Fatalf("structured field %s missing: %s", field, payload)
+		}
+	}
+}
+
+func TestNeonSharedReportLegacyBackfillOnlyAddsNewFields(t *testing.T) {
+	old := neonPublicReport{
+		Feedback: []string{"保留的旧评语"},
+		Annotations: []neonReportAnnotation{
+			{Round: 1, Side: "user", Label: "论据不足", Quote: "原句"},
+			{Round: 2, Side: "assistant", Label: "对方亮点", Quote: "对方原句", Category: "strength"},
+		},
+	}
+	fresh := neonPublicReport{
+		SummaryGroups: &neonReportSummaryGroups{Strengths: []neonReportSummaryItem{{Title: "亮点", Detail: "理由"}}},
+		JudgeSeats:    []neonReportJudgeSeat{{Name: "证据裁判", Role: "论据充分度"}},
+		Annotations: []neonReportAnnotation{
+			{Round: 1, Side: "user", Label: "论据不足", Quote: "原句", Category: "insufficient_support"},
+			{Round: 2, Side: "assistant", Label: "对方亮点", Quote: "对方原句", Category: "strength"},
+		},
+	}
+	mergeNeonReportLegacy(&old, fresh)
+	if len(old.Feedback) != 1 || old.Feedback[0] != "保留的旧评语" {
+		t.Fatalf("old feedback overwritten: %+v", old.Feedback)
+	}
+	if old.Annotations[0].Category != "insufficient_support" || old.Annotations[1].Category != "strength" {
+		t.Fatalf("annotation categories not backfilled: %+v", old.Annotations)
+	}
+	if old.SummaryGroups == nil || len(old.JudgeSeats) != 1 {
+		t.Fatalf("structured fields not backfilled: %+v", old)
+	}
+}

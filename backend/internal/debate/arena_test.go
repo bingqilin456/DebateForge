@@ -3,6 +3,7 @@ package debate
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,54 @@ func TestArenaGraphRequiresBothModelAnchors(t *testing.T) {
 	applyArenaGraph(&view, batches)
 	if got := view.Rounds[0]; got.GraphSource != "ai" || got.UserPoint != "原句" || got.AssistantPoint != "原句" || got.Source != "local" {
 		t.Fatalf("unexpected real annotation projection %+v", got)
+	}
+}
+
+func TestArenaPointExcerptSkipsOpeningPleasantries(t *testing.T) {
+	cases := map[string]string{
+		"谢谢主席，各位评委，大家好。我方认为人工智能应进入课堂。": "我方认为人工智能应进入课堂。",
+		"对方辩友你好！我方先说判断标准。":             "我方先说判断标准。",
+		"感谢对方辩友的精彩发言。证据应当可以核对。":        "证据应当可以核对。",
+		"因为存在证据。例如还有后续。":               "因为存在证据。",
+	}
+	for input, want := range cases {
+		if got := pointExcerpt(input); got != want {
+			t.Fatalf("pointExcerpt(%q)=%q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestArenaClashOutputValidation(t *testing.T) {
+	valid := `{"title":"证据能否支撑结论","user_point":"我方认为现有数据足以支持课堂使用","assistant_point":"对方认为缺少长期对照研究","status":"激烈胶着"}`
+	clash, ok := parseArenaClashOutput("```json\n" + valid + "\n```")
+	if !ok || clash.Title != "证据能否支撑结论" || clash.Status != "激烈胶着" {
+		t.Fatalf("valid clash rejected: %+v", clash)
+	}
+	for _, raw := range []string{
+		`{"title":"` + strings.Repeat("长", 25) + `","user_point":"我方","assistant_point":"对方","status":"激烈胶着"}`,
+		`{"title":"焦点","user_point":"` + strings.Repeat("长", 91) + `","assistant_point":"对方","status":"激烈胶着"}`,
+		`{"title":"焦点","user_point":"我方","assistant_point":"对方","status":"未知态势"}`,
+		`{"title":"焦点","user_point":"我方"}`,
+	} {
+		if _, ok := parseArenaClashOutput(raw); ok {
+			t.Fatalf("invalid clash accepted: %s", raw)
+		}
+	}
+}
+
+func TestArenaProjectionProvidesFallbackClashLabels(t *testing.T) {
+	detail := Detail{
+		Debate: Debate{Mode: "standard_4", TopicTitleSnapshot: "人工智能是否会取代教师", UserStance: "pro", CompletedRounds: 1},
+		Turns: []Turn{{RoundNo: 1, Status: "completed", Messages: []Message{
+			{ID: 1, Role: "user", Content: "谢谢主席，我方认为不会取代教师。"},
+			{ID: 2, Role: "assistant", Content: "对方辩友你好，教师角色会被重构。"},
+		}}},
+	}
+	round := projectArena(detail).Rounds[0]
+	if round.ClashTitle == "" || len([]rune(round.ClashTitle)) > 24 || round.ClashStatus == "" {
+		t.Fatalf("fallback clash labels missing: %+v", round)
+	}
+	if round.UserPoint != "我方认为不会取代教师。" || round.AssistantPoint != "教师角色会被重构。" {
+		t.Fatalf("pleasantries not removed: %+v", round)
 	}
 }

@@ -243,30 +243,31 @@ function confirmVisibility() {
 .catalog-editor { margin: 1rem 0; padding: 14px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); }
 summary { cursor: pointer; color: var(--df-ink); font: 600 13px/1.5 var(--df-font-body); }
 .editor-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; padding: 3px; border-radius: 999px; background: var(--df-stone-100); }
-button { padding: 6px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--df-stone-700); font: 600 12px/16px var(--df-font-body); cursor: pointer; }
+button { min-height: 32px; padding: 6px 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--df-stone-700); font: 600 12px/16px var(--df-font-body); cursor: pointer; transition: color .15s, background-color .15s, border-color .15s; }
 button:hover:not(:disabled) { color: var(--df-ink); background: var(--df-stone-50); }
 button[aria-pressed="true"] { border-color: var(--df-stone-200); color: var(--df-ink); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
 button:disabled { opacity: 0.55; cursor: default; }
-.catalog-list { display: grid; gap: 6px; padding-inline-start: 22px; overflow-wrap: anywhere; font-size: 12px; }
+.catalog-list { display: grid; gap: 8px; padding-inline-start: 22px; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; }
 .catalog-list small { display: block; }
 fieldset { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0; border: 0; }
 .visibility { display: flex; align-items: center; gap: 7px; margin-top: 14px; color: var(--df-stone-600); font-size: 12px; }
 .visibility input { width: 15px; height: 15px; accent-color: var(--df-pro); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.editor-actions button { padding: 8px 14px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: var(--df-surface); }
+.editor-actions button { min-height: 38px; padding: 8px 14px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: var(--df-surface); }
 .editor-actions .submit { border-color: var(--df-pro); color: white; background: var(--df-pro); }
 .editor-actions .submit:hover:not(:disabled) { background: var(--df-red-700); }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field label, .field-label { color: var(--df-stone-700); font-size: 12px; font-weight: 600; }
 .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { padding: 6px 12px; border: 1px solid var(--df-stone-200); border-radius: 999px; background: var(--df-card-bg); color: var(--df-stone-600); font: 600 12px/16px var(--df-font-body); }
+.chip { min-height: 32px; padding: 6px 12px; border: 1px solid var(--df-stone-200); border-radius: 999px; background: var(--df-card-bg); color: var(--df-stone-600); font: 600 12px/16px var(--df-font-body); }
 .chip:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); }
 .chip.active { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
-input, textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: var(--df-card-bg); color: var(--df-ink); font: 400 13px/1.5 var(--df-font-body); transition: border-color .15s, box-shadow .15s; }
+input, textarea { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--df-stone-300); border-radius: 10px; background: var(--df-card-bg); color: var(--df-ink); font: 400 14px/1.5 var(--df-font-body); transition: border-color .15s, box-shadow .15s; }
+input:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--df-stone-400); }
 input:focus, textarea:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
 .visibility-confirm { display: grid; gap: 6px; color: var(--df-stone-600); font-size: 13px; line-height: 1.7; }
 .visibility-confirm p { margin: 0; }
-.management-error { margin: 0; padding: 8px 10px; border-radius: 9px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; }
+.management-error { margin: 0; padding: 9px 12px; border-radius: 9px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; line-height: 1.6; }
 :global(.neon-catalog-modal .arco-modal) { border-radius: var(--df-card-radius); border: 1px solid var(--df-card-border); box-shadow: var(--df-card-shadow); }
 :global(.neon-catalog-modal .arco-modal-header) { padding: 18px 20px 8px; }
 :global(.neon-catalog-modal .arco-modal-content) { padding: 12px 20px 20px; }

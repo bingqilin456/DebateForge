@@ -114,25 +114,25 @@ watch([expanded, page, viewVersion], async ([open, selectedPage], _, onCleanup) 
 .past-reports svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .report-list { display: grid; gap: 12px; }
 .report-state { margin: 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.6; }
-.report-list ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.report-list ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .report-list li { display: grid; }
-.report-entry { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--df-stone-200); border-radius: 12px; color: var(--df-ink); background: var(--df-stone-50); text-decoration: none; transition: border-color .15s, background-color .15s; }
-.report-entry:hover { border-color: var(--df-stone-300); background: var(--df-surface); }
+.report-entry { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: 12px; color: var(--df-ink); background: var(--df-stone-50); text-decoration: none; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.report-entry:hover { border-color: var(--df-stone-300); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
 .report-entry-body { display: grid; flex: 1; gap: 4px; min-width: 0; }
 .report-entry-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .report-entry-author { font: 700 13px/1.4 var(--df-font-body); overflow-wrap: anywhere; }
-.badge { padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 16px; }
+.badge { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; }
 .badge.difficulty { color: var(--df-con); background: var(--df-con-light); border: 1px solid var(--df-blue-200); }
-.report-entry-title { margin: 0; color: var(--df-ink); font: 600 13px/1.5 var(--df-font-serif); overflow-wrap: anywhere; }
+.report-entry-title { margin: 0; color: var(--df-ink); font: 600 14px/1.55 var(--df-font-serif); overflow-wrap: anywhere; }
 .report-entry-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.tag { padding: 1px 7px; border-radius: 6px; font-size: 10px; font-weight: 600; line-height: 16px; }
+.tag { padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; line-height: 18px; }
 .tag.stance { color: var(--df-pro); background: var(--df-pro-light); }
 .tag.opponent { color: var(--df-stone-600); background: var(--df-inset-bg); border: 1px solid var(--df-stone-200); }
 .tag.outcome { color: var(--df-stone-600); background: var(--df-inset-bg); border: 1px solid var(--df-stone-200); }
 .tag.outcome[data-outcome='win'] { color: var(--df-jade); background: var(--df-jade-light); border-color: var(--df-teal-200); }
 .tag.outcome[data-outcome='loss'] { color: var(--df-pro); background: var(--df-pro-light); border-color: var(--df-red-200); }
 .tag.outcome[data-outcome='draw'] { color: var(--df-amber-800); background: var(--df-gold-light); border-color: var(--df-amber-200); }
-.report-entry-time { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.report-entry-time { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .report-entry-cta { flex: none; align-self: center; color: var(--df-pro); font: 600 12px/1.4 var(--df-font-body); white-space: nowrap; }
 .report-entry:hover .report-entry-cta { text-decoration: underline; }
 .inline-action { padding: 0; border: 0; color: var(--df-pro); background: transparent; font: 600 12px/1.5 var(--df-font-body); }
@@ -140,7 +140,7 @@ watch([expanded, page, viewVersion], async ([open, selectedPage], _, onCleanup) 
 .report-pager button { min-height: 32px; padding: 5px 12px; border: 1px solid var(--df-stone-200); border-radius: 9px; color: var(--df-stone-700); background: var(--df-surface); font: 600 12px/16px var(--df-font-body); }
 .report-pager button:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
 .report-pager button:disabled { opacity: .45; }
-:global(.neon-report-modal .arco-modal) { border-radius: 16px; border: 1px solid var(--df-stone-200); box-shadow: var(--df-shadow-xl); }
-:global(.neon-report-modal .arco-modal-header) { padding: 18px 20px 8px; }
-:global(.neon-report-modal .arco-modal-content) { padding: 12px 20px 20px; }
+:global(.neon-report-modal .arco-modal) { border-radius: var(--df-card-radius); border: 1px solid var(--df-card-border); background: var(--df-card-bg); box-shadow: var(--df-shadow-xl); }
+:global(.neon-report-modal .arco-modal-header) { padding: 18px 20px 12px; border-bottom: 1px solid var(--df-stone-100); }
+:global(.neon-report-modal .arco-modal-content) { padding: 16px 20px 22px; }
 </style>

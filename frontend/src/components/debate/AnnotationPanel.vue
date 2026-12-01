@@ -422,7 +422,7 @@ defineExpose({ load, messageItems, focusFromMarker })
 <style scoped src="./arena-annotation-colors.css"></style>
 <style scoped>
 .annotation-panel { display: grid; gap: 16px; font-size: 12px; }
-.annotation-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-inset-bg); }
+.annotation-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-inset-bg); }
 .annotation-heading, .annotation-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--df-stone-500); font-size: 11px; line-height: 16px; }
 .annotation-heading h3, .coach-index h3 { margin: 0; color: var(--df-ink); font-size: 12px; line-height: 16px; font-weight: 600; }
 .annotation-heading h3 { display: flex; align-items: center; gap: 6px; color: var(--df-stone-700); }
@@ -431,8 +431,8 @@ defineExpose({ load, messageItems, focusFromMarker })
 .annotation-detail { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid color-mix(in srgb, var(--tone-dot, var(--df-stone-400)) 32%, var(--df-stone-200)); border-radius: 12px; background: var(--df-surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 45%, transparent); }
 .annotation-meta > :last-child { flex: none; }
 .annotation-badge { font-weight: 600; }
-.annotation-section { display: grid; gap: 4px; min-width: 0; padding: 9px 11px; border: 1px solid var(--df-stone-200); border-radius: 10px; }
-.annotation-section h5 { margin: 0; color: var(--df-stone-500); font-size: 10px; line-height: 1.4; font-weight: 700; letter-spacing: .04em; }
+.annotation-section { display: grid; gap: 5px; min-width: 0; padding: 10px 12px; border: 1px solid var(--df-stone-200); border-radius: 10px; }
+.annotation-section h5 { margin: 0; color: var(--df-stone-500); font-size: 11px; line-height: 1.45; font-weight: 700; letter-spacing: .04em; }
 .annotation-section p, .annotation-copy { margin: 0; color: var(--df-stone-700); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .annotation-copy :deep(.safe-markdown) { color: inherit; font: inherit; }
 .quote-section { border-left: 3px solid var(--tone-dot, var(--df-gold)); background: var(--df-inset-bg); }
@@ -440,19 +440,21 @@ defineExpose({ load, messageItems, focusFromMarker })
 .diagnosis-section { background: var(--df-surface); }
 .action-section { border-color: var(--tone-border, var(--df-stone-200)); background: color-mix(in srgb, var(--tone-bg, var(--df-inset-bg)) var(--tone-action-alpha, 70%), transparent); }
 .action-section h5 { color: var(--tone-action, var(--df-ink)); }
-.quote-locate-button { position: relative; display: block; width: 100%; min-height: 34px; padding: 7px 78px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
+.quote-locate-button { position: relative; display: block; width: 100%; min-height: 36px; padding: 8px 84px 8px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
 .quote-locate-button:hover, .quote-locate-button:focus-visible { border-color: var(--tone-border, var(--df-stone-200)); outline: 0; background: color-mix(in srgb, var(--tone-bg, var(--df-paper)) 46%, transparent); }
-.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 1px 5px; border-radius: 999px; color: var(--tone-action, var(--df-stone-500)); background: color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 80%, transparent); font-size: 9px; font-style: normal; font-weight: 700; white-space: nowrap; }
+.quote-locate-button:focus-visible { outline: 2px solid var(--tone-dot, var(--df-pro)); outline-offset: 2px; }
+.quote-locate-cue { position: absolute; top: 8px; right: 8px; padding: 1px 6px; border-radius: 999px; color: var(--tone-action, var(--df-stone-500)); background: color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 80%, transparent); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1.5; white-space: nowrap; }
 .annotation-detail .pending { color: var(--df-amber-800); }
 .coach-index { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--df-stone-100); }
 .coach-index ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .coach-index p { margin: 0; color: var(--df-stone-500); font-style: italic; }
 .empty-round { color: var(--df-stone-500); }
-.annotation-entry { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; color: var(--df-stone-600); background: transparent; font: 400 12px/16px var(--df-font-body); text-align: left; }
+.annotation-entry { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 7px 10px; border: 0; border-radius: 8px; color: var(--df-stone-600); background: transparent; font: 400 12px/16px var(--df-font-body); text-align: left; }
 .annotation-entry:hover { background: var(--df-stone-50); }
+.annotation-entry:focus-visible { outline: 2px solid var(--tone-dot, var(--df-pro)); outline-offset: -2px; }
 .annotation-entry[aria-pressed='true'] { color: var(--df-ink); background: var(--df-stone-100); font-weight: 600; }
 .annotation-entry i { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--tone-dot); }
-.annotation-entry .annotation-badge { flex: none; padding-inline: 6px; font-size: 10px; font-weight: 400; }
+.annotation-entry .annotation-badge { flex: none; padding-inline: 6px; font-size: 11px; font-weight: 400; }
 .entry-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending-block { display: grid; justify-items: start; gap: 8px; }
 .pending-block :deep([data-annotation-retry]) { height: 30px; padding: 0 12px; border-radius: 999px; border-color: var(--df-stone-200); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; font-weight: 600; }

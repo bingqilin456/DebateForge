@@ -4,6 +4,10 @@
 {
 	# 管理接口只留在容器回环，供健康检查与 caddy reload 使用，不对外发布。
 	admin 127.0.0.1:2019
+	# 非 root（UID 10001）在容器内绑定高位端口，宿主机通过 80:8080 与 443:8443 映射，
+	# 兼容全部 Linux 内核而无需 CAP_NET_BIND_SERVICE，不影响 Let's Encrypt 自动签发。
+	http_port 8080
+	https_port 8443
 	# Let's Encrypt 不强制邮箱；需要到期提醒时设置 ACME_EMAIL 并取消下一行注释。
 	# email {$ACME_EMAIL}
 }

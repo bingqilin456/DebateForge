@@ -61,4 +61,4 @@ RUN addgroup -S -g 10001 caddy \
     && chown -R caddy:caddy /data /config \
     && chmod -R a+rX /srv
 USER 10001:10001
-EXPOSE 80 443 443/udp
+EXPOSE 8080 8443 8443/udp

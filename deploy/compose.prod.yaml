@@ -19,10 +19,10 @@ services:
       SITE_HOST: ${SITE_HOST:?set SITE_HOST}
       TZ: UTC
     ports:
-      - "80:80"
-      - "443:443"
+      - "80:8080"
+      - "443:8443"
       # HTTP/3 需要 UDP 443；证书由 caddy-data 卷持久化，重启不重新签发。
-      - "443:443/udp"
+      - "443:8443/udp"
     volumes:
       - caddy-data:/data
       - caddy-config:/config

@@ -8,12 +8,12 @@ const questions = ['one', 'two'].map(id => ({ id, quote: id, source: 'builtin', 
 const feedback = { question_id: 'one', choice: 0, correct: 0, explanation: '解析', rewarded: true, elo_delta: 5 }
 let cleanup: (() => void) | undefined
 
-function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无历史对局' }, answerOverride?: unknown) {
+function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无历史对局' }, answerOverride?: unknown, stateOverride?: unknown) {
   const request = vi.fn(async (path: string, _init?: unknown) => {
     if (path.endsWith('/answer')) return answerOverride ?? { ...feedback, question_id: answers.length ? 'two' : 'one' }
     if (path.endsWith('/history-quiz')) return history
     if (path.endsWith('/techniques')) return { title: '检验依据', guide: '追问证据', quote: '本人原句', reason: '论据不足', source: 'history' }
-    return { questions, feedback: answers }
+    return stateOverride ?? { questions, feedback: answers }
   })
   const ratingChanged = vi.fn()
   const host = document.createElement('div')
@@ -21,6 +21,11 @@ function mountDojo(answers: unknown[] = [], history: unknown = { notice: '暂无
   app.mount(host)
   cleanup = () => app.unmount()
   return { host, request, ratingChanged }
+}
+
+async function openRecords(host: HTMLElement) {
+  host.querySelector<HTMLButtonElement>('[data-dojo-tab="records"]')!.click()
+  await nextTick()
 }
 
 beforeEach(() => { localStorage.clear() })
@@ -150,6 +155,7 @@ it('题号圆点可任意切换，并用绿/红区分已答对与已答错', asy
 it('已练题库只收录已做题，可显隐答案并进入不计分重练', async () => {
   const answers = [{ ...feedback, question_id: 'one', choice: 0, correct: 0, elo_delta: 5 }]
   const { host, request } = mountDojo(answers, { notice: '' }, { ...feedback, question_id: 'one', choice: 0, correct: 0, elo_delta: 0, first_attempt: false })
+  await openRecords(host)
   await vi.waitFor(() => expect(host.querySelectorAll('[data-record-id]')).toHaveLength(1))
   const record = host.querySelector('[data-record-id="one"]')!
   expect(record.textContent).toContain('上次答对')
@@ -174,6 +180,7 @@ it('记录筛选区分错题本与已掌握', async () => {
     { ...feedback, question_id: 'two', choice: 1, correct: 0, elo_delta: 0 },
   ]
   const { host } = mountDojo(answers)
+  await openRecords(host)
   await vi.waitFor(() => expect(host.querySelectorAll('[data-record-id]')).toHaveLength(2))
   host.querySelector<HTMLButtonElement>('[data-record-filter="wrong"]')!.click()
   await nextTick()
@@ -183,6 +190,64 @@ it('记录筛选区分错题本与已掌握', async () => {
   await nextTick()
   expect(host.querySelectorAll('[data-record-id]')).toHaveLength(1)
   expect(host.querySelector('[data-record-id="one"]')).not.toBeNull()
+})
+
+it('技法库与题库使用统一双 Tab，默认停留在核心技法库', async () => {
+  const { host } = mountDojo()
+  await vi.waitFor(() => expect(host.querySelector('[data-dojo-tab="techniques"]')).not.toBeNull())
+  const techniquesTab = host.querySelector<HTMLButtonElement>('[data-dojo-tab="techniques"]')!
+  const recordsTab = host.querySelector<HTMLButtonElement>('[data-dojo-tab="records"]')!
+  expect(techniquesTab.getAttribute('aria-selected')).toBe('true')
+  expect(recordsTab.getAttribute('aria-selected')).toBe('false')
+  expect(host.querySelector<HTMLElement>('#dojo-panel-techniques')?.style.display).not.toBe('none')
+  expect(host.querySelector<HTMLElement>('#dojo-panel-records')?.style.display).toBe('none')
+  expect(host.querySelectorAll('.technique-card')).toHaveLength(4)
+
+  recordsTab.click()
+  await nextTick()
+  expect(recordsTab.getAttribute('aria-selected')).toBe('true')
+  expect(techniquesTab.getAttribute('aria-selected')).toBe('false')
+  expect(host.querySelector<HTMLElement>('#dojo-panel-records')?.style.display).not.toBe('none')
+  expect(host.querySelector<HTMLElement>('#dojo-panel-techniques')?.style.display).toBe('none')
+})
+
+it('题库每页 5 条，翻页与切换筛选时回到第 1 页', async () => {
+  const many = Array.from({ length: 7 }, (_, index) => ({
+    question: {
+      id: `q${index + 1}`,
+      quote: `练习题 ${index + 1}`,
+      source: 'builtin',
+      options: ['A', 'B', 'C', 'D'],
+    },
+    feedback: {
+      ...feedback,
+      question_id: `q${index + 1}`,
+      choice: index === 6 ? 1 : 0,
+      correct: 0,
+      elo_delta: 0,
+    },
+  }))
+  const { host } = mountDojo([], { notice: '' }, undefined, { questions: [], feedback: [], records: many })
+  await openRecords(host)
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-record-id]')).toHaveLength(5))
+  expect(host.querySelector('.record-pagination button.active')?.textContent).toBe('1')
+
+  buttonByText(host, '下一页').click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-record-id]')).toHaveLength(2)
+  expect(host.querySelector('.record-pagination button.active')?.textContent).toBe('2')
+  expect(host.textContent).toContain('第 2 / 2 页')
+
+  host.querySelector<HTMLButtonElement>('[data-record-filter="wrong"]')!.click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-record-id]')).toHaveLength(1)
+  expect(host.querySelector('[data-record-id="q7"]')).not.toBeNull()
+  expect(host.querySelector('.record-pagination')).toBeNull()
+
+  host.querySelector<HTMLButtonElement>('[data-record-filter="all"]')!.click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-record-id]')).toHaveLength(5)
+  expect(host.querySelector('.record-pagination button.active')?.textContent).toBe('1')
 })
 
 function buttonByText(host: HTMLElement, text: string) {

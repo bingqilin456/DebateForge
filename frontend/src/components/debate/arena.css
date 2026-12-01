@@ -107,11 +107,11 @@
 .composer-notice { margin: 0 0 8px; }
 .composer-row { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .composer-input { min-width: 0; }
-.textarea-wrap { position: relative; padding-bottom: 6px; }
-.textarea-wrap textarea { display: block; width: 100%; height: 108px; padding: 10px 14px 28px; border: 1px solid var(--df-stone-300); border-radius: 12px; color: var(--df-ink); background: var(--df-surface); font: 14px/1.625 var(--df-font-body); resize: none; }
+.textarea-wrap { display: flex; flex-direction: column; min-width: 0; }
+.textarea-wrap textarea { display: block; flex: 1 1 auto; width: 100%; height: 108px; padding: 10px 14px; border: 1px solid var(--df-stone-300); border-radius: 12px; color: var(--df-ink); background: var(--df-surface); font: 14px/1.625 var(--df-font-body); resize: none; }
 .textarea-wrap textarea::placeholder { color: var(--df-stone-400); }
 .textarea-wrap textarea:focus { outline: 0; border-color: var(--df-pro); box-shadow: 0 0 0 2px rgb(201 59 43 / .3); }
-.textarea-footer { position: absolute; right: 12px; bottom: 8px; left: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none; }
+.textarea-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; padding: 5px 2px 0; }
 .composer-shortcut { color: var(--df-stone-400); font-size: 11px; }
 .char-count { color: var(--df-stone-500); font-size: 11px; }
 .composer-actions { display: flex; flex-direction: column; gap: 8px; flex: none; width: 100%; }
@@ -161,7 +161,7 @@
   .composer-row { flex-direction: row; align-items: stretch; }
   .composer-input { display: flex; flex: 1 1 0%; flex-direction: column; min-width: 0; }
   .textarea-wrap { flex: 1 1 auto; }
-  .textarea-wrap textarea { height: 100%; min-height: var(--df-composer-action-height); }
+  .textarea-wrap textarea { height: auto; min-height: calc(var(--df-composer-action-height) - 24px); }
   .composer-actions { width: 136px; }
 }
 @media (640px <= width < 1024px) { .arena-shell .stage-track { min-height: 30px; } }
@@ -178,6 +178,7 @@
 @media (prefers-reduced-motion: reduce) {
   .status-dot.live, .stream-text[data-stream-text]:not(:empty)::after { animation: none; }
   .momentum-empty span { transition: none; }
+  :deep([data-located-mark]) { animation: none; }
 }
 .tactical-hints { border: 1px solid rgb(253 230 138 / .85); border-radius: 14px; background: linear-gradient(to bottom, #fffbeb, #fffdf7); overflow: hidden; }
 .tactical-hints summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 11px 13px; list-style: none; cursor: pointer; }
@@ -219,6 +220,12 @@
 .graph-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding-top: 8px; border-top: 1px solid var(--df-stone-100); color: var(--df-stone-500); font-size: 12px; }
 .graph-foot button { padding: 0; border: 0; color: var(--df-pro); background: transparent; font: 600 12px/1.5 var(--df-font-body); }
 .graph-foot button:hover { text-decoration: underline; }
+:deep([data-located-mark]) { animation: arena-located-mark 1.5s ease-out; border-radius: 4px; }
+@keyframes arena-located-mark {
+  0% { background-color: rgb(245 158 11 / .42); box-shadow: 0 0 0 4px rgb(245 158 11 / .28); }
+  55% { background-color: rgb(245 158 11 / .2); box-shadow: 0 0 0 2px rgb(245 158 11 / .12); }
+  100% { background-color: transparent; box-shadow: 0 0 0 0 rgb(245 158 11 / 0); }
+}
 .arena-finish { padding: 14px; border-top: 1px solid var(--df-stone-200); background: color-mix(in srgb, var(--df-inset-bg) 60%, transparent); }
 .finish-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; border: 1px solid var(--df-amber-200); border-radius: 14px; color: var(--df-ink); background: linear-gradient(135deg, var(--df-gold-light) 0%, var(--df-pro-light) 100%); box-shadow: var(--df-shadow-sm); }
 .finish-banner > span { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; color: var(--df-amber-800); background: color-mix(in srgb, var(--df-amber-200) 45%, transparent); }

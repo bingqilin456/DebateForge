@@ -429,6 +429,25 @@ describe('原句与解释双向定位', () => {
     expect(sections[0]!.querySelector('blockquote')?.textContent).toContain('标准应当可检验')
   })
 
+  it('原文、诊断与策略统一用 SafeMarkdown 渲染，不显示裸星号', async () => {
+    const marked = item({
+      anchor: anchor({ quote: '**标准**应当可检验', start_cp: 0, end_cp: 11 }),
+      reason: '这是**重点**诊断。',
+      improvement: '建议**补足证据**。',
+    })
+    const { host } = await mountPanel({
+      api: api(async () => ({ items: [batch({ items: [marked] })] })),
+      detail: detail('**标准**应当可检验'),
+    })
+    host.querySelector<HTMLButtonElement>('[data-annotation-entry]')!.click()
+    await nextTick()
+    const detailNode = host.querySelector<HTMLElement>('[data-annotation-detail]')!
+    expect(detailNode.querySelector('.quote-section strong')?.textContent).toBe('标准')
+    expect(detailNode.querySelector('.diagnosis-section strong')?.textContent).toBe('重点')
+    expect(detailNode.querySelector('.action-section strong')?.textContent).toBe('补足证据')
+    expect(detailNode.textContent).not.toContain('**')
+  })
+
   it('解释入口默认折叠，展开后理由与改进方向可见且可聚焦', async () => {
     const { host } = await mountPanel({ api: api(async () => ({ items: [batch()] })) })
     // 面板自身不含原文副本：原文与高亮由工作台的正式消息流渲染。

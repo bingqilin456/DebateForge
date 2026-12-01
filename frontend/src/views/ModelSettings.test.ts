@@ -6,7 +6,7 @@ import type { ApiClient } from '../api/client'
 
 let cleanup: (() => void) | undefined
 
-function mountSettings() {
+function mountSettings(testResult?: () => Promise<unknown>) {
   const request = vi.fn(async (path: string) => {
     if (path === '/api/v1/settings/model') {
       return { enabled: true, configured: true, provider: 'deepseek', model: 'deepseek-chat', alias: '我的模型', verified: true, used: false }
@@ -19,6 +19,7 @@ function mountSettings() {
         ],
       }
     }
+    if (path.endsWith('/test')) return testResult ? testResult() : { ok: true }
     return { ok: true }
   })
   const host = document.createElement('div')
@@ -30,7 +31,7 @@ function mountSettings() {
 
 afterEach(() => { cleanup?.() })
 
-it('统一展示主模型与裁判席内嵌条，裁判席只保留移除操作', async () => {
+it('统一展示主模型与裁判席内嵌条，裁判席提供测试与移除操作', async () => {
   const { host, request } = mountSettings()
   await vi.waitFor(() => expect(host.textContent).toContain('已配置模型'))
   await vi.waitFor(() => expect(host.textContent).toContain('裁判二号'))
@@ -42,8 +43,23 @@ it('统一展示主模型与裁判席内嵌条，裁判席只保留移除操作'
   expect(mainRow!.textContent).toContain('主模型')
   expect([...mainRow!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['测试', '移除'])
   expect(judgeRow!.textContent).toContain('裁判席')
-  expect([...judgeRow!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['移除'])
-  expect(request).not.toHaveBeenCalledWith('/api/v1/judges/models/7/test', expect.anything())
+  expect([...judgeRow!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['测试', '移除'])
+  judgeRow!.querySelector<HTMLButtonElement>('[data-judge-test]')!.click()
+  await vi.waitFor(() => expect(judgeRow!.querySelector('[data-judge-test-state]')?.getAttribute('data-judge-test-state')).toBe('ok'))
+  expect(judgeRow!.textContent).toContain('已连接')
+  expect(request).toHaveBeenCalledWith('/api/v1/judges/models/7/test', expect.objectContaining({
+    method: 'POST', body: {}, timeoutMs: 70_000,
+  }))
+})
+
+it('裁判席测试失败时在行内显示连接失败', async () => {
+  const { host } = mountSettings(async () => { throw new Error('offline') })
+  await vi.waitFor(() => expect(host.textContent).toContain('裁判二号'))
+  const judgeRow = [...host.querySelectorAll<HTMLElement>('.model-row')][1]!
+  judgeRow.querySelector<HTMLButtonElement>('[data-judge-test]')!.click()
+  await vi.waitFor(() => expect(judgeRow.querySelector('[data-judge-test-state]')?.getAttribute('data-judge-test-state')).toBe('fail'))
+  expect(judgeRow.textContent).toContain('连接失败')
+  expect(judgeRow.querySelector('.state-dot')?.classList.contains('fail')).toBe(true)
 })
 
 it('点击服务商卡时填充模型预设并展示对应官方教程', async () => {

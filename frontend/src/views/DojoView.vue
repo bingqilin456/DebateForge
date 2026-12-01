@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import ArenaIcon from '../components/debate/ArenaIcon.vue'
 import type { ApiClient } from '../api/client'
 import { createDojoApi, type DojoFeedback, type DojoQuestion, type DojoRecord } from '../api/dojo'
@@ -107,8 +107,12 @@ const streak = computed(() => {
 })
 
 type RecordFilter = 'all' | 'wrong' | 'mastered'
+type DojoTab = 'techniques' | 'records'
 const recordFilter = ref<RecordFilter>('all')
 const revealedIds = ref<Set<string>>(new Set())
+const activeTab = ref<DojoTab>('techniques')
+const RECORDS_PAGE_SIZE = 5
+const recordPage = ref(1)
 
 /** 仅收录已作答的题：服务端 records + 本地内置题的 saved，未做题绝不出现。 */
 const practiceRecords = computed<DojoRecord[]>(() => {
@@ -129,6 +133,11 @@ const filteredRecords = computed(() => practiceRecords.value.filter(record => {
   const mastered = record.feedback.choice === record.feedback.correct
   return recordFilter.value === 'all' || (recordFilter.value === 'mastered' ? mastered : !mastered)
 }))
+const recordPageCount = computed(() => Math.max(1, Math.ceil(filteredRecords.value.length / RECORDS_PAGE_SIZE)))
+const pagedRecords = computed(() => {
+  const start = (recordPage.value - 1) * RECORDS_PAGE_SIZE
+  return filteredRecords.value.slice(start, start + RECORDS_PAGE_SIZE)
+})
 
 function recordStatus(questionId: string): 'correct' | 'wrong' | 'todo' {
   const item = saved.value[questionId]
@@ -155,6 +164,15 @@ function toggleReveal(questionId: string) {
   if (next.has(questionId)) next.delete(questionId)
   else next.add(questionId)
   revealedIds.value = next
+}
+
+function selectRecordFilter(filter: RecordFilter) {
+  recordFilter.value = filter
+  recordPage.value = 1
+}
+
+function goRecordPage(page: number) {
+  recordPage.value = Math.min(recordPageCount.value, Math.max(1, page))
 }
 
 function upsertRecord(question: DojoQuestion, item: DojoFeedback) {
@@ -380,6 +398,10 @@ onUnmounted(() => {
   if (eloBurstTimer) clearTimeout(eloBurstTimer)
 })
 
+watch(() => filteredRecords.value.length, () => {
+  if (recordPage.value > recordPageCount.value) recordPage.value = recordPageCount.value
+})
+
 </script>
 
 <template>
@@ -394,7 +416,7 @@ onUnmounted(() => {
       <p>每天 3 分钟碎片化微训练：识别辩论高频逻辑谬误，掌握即学即用的攻防句式。</p>
     </header>
 
-    <div class="dojo-layout">
+    <div class="dojo-stack">
       <section class="dojo-card quiz-card" aria-labelledby="dojo-quiz-title">
         <div class="quiz-head">
           <div class="quiz-heading">
@@ -495,117 +517,176 @@ onUnmounted(() => {
 
       </section>
 
-      <section class="dojo-card techniques-card" aria-labelledby="techniques-title">
-        <div class="techniques-head">
-          <div>
-            <h2 id="techniques-title">
-              <svg class="dojo-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
-              </svg>
-              核心技法库 · 历史实战联动
-            </h2>
-            <p id="technique-api-note">结合你的历史辩词查找薄弱技法</p>
-          </div>
-          <button class="ai-button playbook-button" type="button" :disabled="loadingTechnique" aria-describedby="technique-api-note" @click="loadTechnique">
-            <svg class="dojo-icon" width="14" height="14" aria-hidden="true"><use :href="`#${sparklesId}`" /></svg>
-            {{ loadingTechnique ? '正在总结…' : 'AI 总结我的薄弱技法' }}
+      <section class="dojo-card sink-card" aria-label="技法与题库沉淀区">
+        <div class="sink-tabs" role="tablist" aria-label="道场沉淀内容">
+          <button
+            id="dojo-tab-techniques"
+            type="button"
+            role="tab"
+            data-dojo-tab="techniques"
+            aria-controls="dojo-panel-techniques"
+            :aria-selected="activeTab === 'techniques'"
+            :class="{ active: activeTab === 'techniques' }"
+            @click="activeTab = 'techniques'"
+          >
+            <ArenaIcon name="book-open" :size="15" />
+            核心技法库 · 历史实战联动
+          </button>
+          <button
+            id="dojo-tab-records"
+            type="button"
+            role="tab"
+            data-dojo-tab="records"
+            aria-controls="dojo-panel-records"
+            :aria-selected="activeTab === 'records'"
+            :class="{ active: activeTab === 'records' }"
+            @click="activeTab = 'records'"
+          >
+            <ArenaIcon name="history" :size="15" />
+            已练习题库 · 答题记录 ({{ recordCounts.all }})
           </button>
         </div>
 
-        <p v-if="techniqueNotice" role="status">{{ techniqueNotice }}</p>
-        <div v-if="techniqueHistory.length" class="weakness-list" aria-label="我的薄弱技法历史总结">
-          <details v-for="(item, index) in techniqueHistory" :key="item.id" class="weakness-card" :open="index === 0">
+        <div
+          v-show="activeTab === 'techniques'"
+          id="dojo-panel-techniques"
+          class="sink-panel techniques-panel"
+          role="tabpanel"
+          aria-labelledby="dojo-tab-techniques"
+        >
+          <div class="techniques-head">
+            <div>
+              <h2 id="techniques-title">核心技法库 · 历史实战联动</h2>
+              <p id="technique-api-note">结合你的历史辩词查找薄弱技法</p>
+            </div>
+            <button class="ai-button playbook-button" type="button" :disabled="loadingTechnique" aria-describedby="technique-api-note" @click="loadTechnique">
+              <svg class="dojo-icon" width="14" height="14" aria-hidden="true"><use :href="`#${sparklesId}`" /></svg>
+              {{ loadingTechnique ? '正在总结…' : 'AI 总结我的薄弱技法' }}
+            </button>
+          </div>
+
+          <p v-if="techniqueNotice" class="technique-notice" role="status">{{ techniqueNotice }}</p>
+          <details class="weakness-panel" :open="techniqueHistory.length > 0">
             <summary>
-              <span class="weakness-heading">
-                <span class="weakness-source" :class="item.source">{{ techniqueSourceLabel(item.source) }}</span>
-                <strong>{{ item.title }}</strong>
+              <span class="weakness-panel-title">
+                <ArenaIcon name="sparkles" :size="14" />
+                AI 薄弱技法历史总结
+                <span class="weakness-count">{{ techniqueHistory.length }}</span>
               </span>
               <ArenaIcon name="chevron-down" :size="16" class="details-chevron" />
             </summary>
-            <div class="weakness-body">
-              <section class="weakness-section quote-section">
-                <h4>我的历史原话</h4>
-                <blockquote>{{ item.quote }}</blockquote>
-              </section>
-              <div class="weakness-grid">
-                <section class="weakness-section">
-                  <h4>问题诊断</h4>
-                  <p>{{ item.reason }}</p>
-                </section>
-                <section class="weakness-section improvement">
-                  <h4>实战改进技法</h4>
-                  <p>{{ item.guide }}</p>
-                </section>
-              </div>
-              <div class="weakness-footer">
-                <span>{{ new Date(item.createdAt).toLocaleString() }}</span>
-                <button class="weakness-delete" type="button" @click="removeTechnique(item.id)">删除这条总结</button>
-              </div>
+            <div class="weakness-list" aria-label="我的薄弱技法历史总结">
+              <details v-for="(item, index) in techniqueHistory" :key="item.id" class="weakness-card" :open="index === 0">
+                <summary>
+                  <span class="weakness-heading">
+                    <span class="weakness-source" :class="item.source">{{ techniqueSourceLabel(item.source) }}</span>
+                    <strong>{{ item.title }}</strong>
+                  </span>
+                  <ArenaIcon name="chevron-down" :size="16" class="details-chevron" />
+                </summary>
+                <div class="weakness-body">
+                  <section class="weakness-section quote-section">
+                    <h4>我的历史原话</h4>
+                    <blockquote>{{ item.quote }}</blockquote>
+                  </section>
+                  <div class="weakness-grid">
+                    <section class="weakness-section">
+                      <h4>问题诊断</h4>
+                      <p>{{ item.reason }}</p>
+                    </section>
+                    <section class="weakness-section improvement">
+                      <h4>实战改进技法</h4>
+                      <p>{{ item.guide }}</p>
+                    </section>
+                  </div>
+                  <div class="weakness-footer">
+                    <span>{{ new Date(item.createdAt).toLocaleString() }}</span>
+                    <button class="weakness-delete" type="button" @click="removeTechnique(item.id)">删除这条总结</button>
+                  </div>
+                </div>
+              </details>
+              <p v-if="!techniqueHistory.length" class="weakness-empty">点击「AI 总结我的薄弱技法」，新结果会保留在这里，可展开对照或单条删除。</p>
             </div>
           </details>
-        </div>
-        <p v-else class="weakness-empty">点击「AI 总结我的薄弱技法」，新结果会保留在这里，可展开对照或单条删除。</p>
-        <div id="playbookList" class="technique-list">
-          <details v-for="(technique, index) in techniques" :key="technique.name" class="technique" :open="index === 0">
-            <summary>
-              <span class="technique-label"><span class="technique-stage">{{ technique.stage }}</span>{{ technique.name }}</span>
-              <ArenaIcon name="chevron-down" :size="16" class="details-chevron" />
-            </summary>
-            <div class="technique-body">
+
+          <div id="playbookList" class="technique-grid">
+            <article v-for="technique in techniques" :key="technique.name" class="technique-card">
+              <span class="technique-stage">{{ technique.stage }}</span>
+              <h3>{{ technique.name }}</h3>
               <p>{{ technique.description }}</p>
               <blockquote>{{ technique.example }}</blockquote>
+            </article>
+          </div>
+        </div>
+
+        <div
+          v-show="activeTab === 'records'"
+          id="dojo-panel-records"
+          class="sink-panel records-panel"
+          role="tabpanel"
+          aria-labelledby="dojo-tab-records"
+          data-dojo-records
+        >
+          <div class="records-head">
+            <div>
+              <h2 id="dojo-records-title">已练习题库 · 答题记录 ({{ recordCounts.all }})</h2>
+              <p>只收录你已经做过的题（内置 + 历史对局），未练习的题不会显示答案。</p>
             </div>
-          </details>
+            <div class="records-filters" role="group" aria-label="答题记录筛选">
+              <button type="button" data-record-filter="all" :aria-pressed="recordFilter === 'all'" @click="selectRecordFilter('all')">全部 {{ recordCounts.all }}</button>
+              <button type="button" data-record-filter="wrong" :aria-pressed="recordFilter === 'wrong'" @click="selectRecordFilter('wrong')">错题本 {{ recordCounts.wrong }}</button>
+              <button type="button" data-record-filter="mastered" :aria-pressed="recordFilter === 'mastered'" @click="selectRecordFilter('mastered')">已掌握 {{ recordCounts.mastered }}</button>
+            </div>
+          </div>
+          <p v-if="!practiceRecords.length" class="records-empty">还没有答题记录，先在上方排雷区作答吧。</p>
+          <p v-else-if="!filteredRecords.length" class="records-empty">该分类下暂无记录。</p>
+          <ul v-else class="record-list">
+            <li v-for="record in pagedRecords" :key="record.question.id" class="record-item" :data-record-id="record.question.id">
+              <div class="record-main">
+                <div class="record-meta">
+                  <span class="record-result" :class="record.feedback.choice === record.feedback.correct ? 'correct' : 'wrong'">
+                    {{ record.feedback.choice === record.feedback.correct ? '上次答对' : '上次答错' }}
+                  </span>
+                  <span class="record-source">{{ sourceLabel(record.question) }}</span>
+                  <span v-if="questionNumber(record.question.id)" class="record-number">第 {{ questionNumber(record.question.id) }} 题</span>
+                  <span v-if="record.question.topic_title" class="record-topic">《{{ record.question.topic_title }}》<template v-if="record.question.round_no"> · 第 {{ record.question.round_no }} 轮</template></span>
+                </div>
+                <p class="record-quote">{{ record.question.quote }}</p>
+                <div v-if="isRevealed(record.question.id)" class="record-answer">
+                  <p><strong>正确答案：{{ 'ABCD'[record.feedback.correct] }} · {{ record.question.options[record.feedback.correct] }}</strong></p>
+                  <p>{{ record.feedback.explanation }}</p>
+                </div>
+              </div>
+              <div class="record-actions">
+                <button type="button" class="record-toggle" :aria-expanded="isRevealed(record.question.id)" @click="toggleReveal(record.question.id)">
+                  {{ isRevealed(record.question.id) ? '隐藏答案' : '显示答案与解析' }}
+                </button>
+                <button type="button" class="record-retry" :disabled="answering" @click="retryRecord(record)">去重练（不计分）</button>
+              </div>
+            </li>
+          </ul>
+          <nav v-if="recordPageCount > 1" class="record-pagination" aria-label="答题记录分页">
+            <button type="button" :disabled="recordPage <= 1" @click="goRecordPage(recordPage - 1)">上一页</button>
+            <button
+              v-for="page in recordPageCount"
+              :key="page"
+              type="button"
+              :class="{ active: page === recordPage }"
+              :aria-current="page === recordPage ? 'page' : undefined"
+              @click="goRecordPage(page)"
+            >{{ page }}</button>
+            <button type="button" :disabled="recordPage >= recordPageCount" @click="goRecordPage(recordPage + 1)">下一页</button>
+            <span class="record-page-summary">第 {{ recordPage }} / {{ recordPageCount }} 页</span>
+          </nav>
         </div>
       </section>
     </div>
-
-    <section class="dojo-card records-card" aria-labelledby="dojo-records-title" data-dojo-records>
-      <div class="records-head">
-        <div>
-          <h2 id="dojo-records-title">已练习题库 · 答题记录</h2>
-          <p>只收录你已经做过的题（内置 + 历史对局），未练习的题不会显示答案。</p>
-        </div>
-        <div class="records-filters" role="group" aria-label="答题记录筛选">
-          <button type="button" data-record-filter="all" :aria-pressed="recordFilter === 'all'" @click="recordFilter = 'all'">全部 {{ recordCounts.all }}</button>
-          <button type="button" data-record-filter="wrong" :aria-pressed="recordFilter === 'wrong'" @click="recordFilter = 'wrong'">错题本 {{ recordCounts.wrong }}</button>
-          <button type="button" data-record-filter="mastered" :aria-pressed="recordFilter === 'mastered'" @click="recordFilter = 'mastered'">已掌握 {{ recordCounts.mastered }}</button>
-        </div>
-      </div>
-      <p v-if="!practiceRecords.length" class="records-empty">还没有答题记录，先在上方排雷区作答吧。</p>
-      <p v-else-if="!filteredRecords.length" class="records-empty">该分类下暂无记录。</p>
-      <ul v-else class="record-list">
-        <li v-for="record in filteredRecords" :key="record.question.id" class="record-item" :data-record-id="record.question.id">
-          <div class="record-main">
-            <div class="record-meta">
-              <span class="record-result" :class="record.feedback.choice === record.feedback.correct ? 'correct' : 'wrong'">
-                {{ record.feedback.choice === record.feedback.correct ? '上次答对' : '上次答错' }}
-              </span>
-              <span class="record-source">{{ sourceLabel(record.question) }}</span>
-              <span v-if="questionNumber(record.question.id)" class="record-number">第 {{ questionNumber(record.question.id) }} 题</span>
-              <span v-if="record.question.topic_title" class="record-topic">《{{ record.question.topic_title }}》<template v-if="record.question.round_no"> · 第 {{ record.question.round_no }} 轮</template></span>
-            </div>
-            <p class="record-quote">{{ record.question.quote }}</p>
-            <div v-if="isRevealed(record.question.id)" class="record-answer">
-              <p><strong>正确答案：{{ 'ABCD'[record.feedback.correct] }} · {{ record.question.options[record.feedback.correct] }}</strong></p>
-              <p>{{ record.feedback.explanation }}</p>
-            </div>
-          </div>
-          <div class="record-actions">
-            <button type="button" class="record-toggle" :aria-expanded="isRevealed(record.question.id)" @click="toggleReveal(record.question.id)">
-              {{ isRevealed(record.question.id) ? '隐藏答案' : '显示答案与解析' }}
-            </button>
-            <button type="button" class="record-retry" :disabled="answering" @click="retryRecord(record)">去重练（不计分）</button>
-          </div>
-        </li>
-      </ul>
-    </section>
   </section>
 </template>
 
 <style scoped>
 :global(.main-content:has(> .dojo-view)) { padding: 16px; }
-.dojo-view, .dojo-card, .quiz-body, .technique-list { display: grid; min-width: 0; }
+.dojo-view, .dojo-card, .quiz-body, .sink-panel, .technique-grid { display: grid; min-width: 0; }
 .dojo-view { gap: 24px; }
 .icon-defs { position: absolute; }
 .dojo-icon {
@@ -624,12 +705,7 @@ h1, h2, h4, p, blockquote { margin: 0; }
   font-size: 14px;
   line-height: 20px;
 }
-.dojo-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
+.dojo-stack { display: grid; gap: 20px; width: 100%; }
 .dojo-card {
   padding: 20px;
   border: 1px solid var(--df-stone-200);
@@ -637,6 +713,38 @@ h1, h2, h4, p, blockquote { margin: 0; }
   background: var(--df-surface);
   box-shadow: var(--df-shadow-sm);
 }
+.quiz-card { width: 100%; margin-inline: auto; }
+.sink-card {
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--df-paper) 90%, #fff) 0%, var(--df-paper) 100%);
+}
+.sink-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 14px 0;
+  border-bottom: 1px solid var(--df-stone-200);
+  background: color-mix(in srgb, var(--df-surface) 72%, transparent);
+}
+.sink-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  color: var(--df-stone-600);
+  background: transparent;
+  font: 600 12px/1.4 var(--df-font-body);
+}
+.sink-tabs button:hover { color: var(--df-ink); background: color-mix(in srgb, var(--df-surface) 72%, transparent); }
+.sink-tabs button.active { border-color: var(--df-stone-200); color: var(--df-ink); background: var(--df-paper); }
+.sink-panel { display: grid; gap: 14px; min-width: 0; padding: 18px; }
 .quiz-card, .quiz-body { gap: 16px; }
 .quiz-head, .quiz-heading, .quiz-controls, .quiz-stats, .techniques-head { display: flex; align-items: center; gap: 8px; }
 .quiz-stats { position: relative; }
@@ -757,7 +865,6 @@ h1, h2, h4, p, blockquote { margin: 0; }
 .secondary-button { display: inline-flex; align-items: center; justify-content: center; justify-self: start; height: 32px; padding: 0 14px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-700); background: var(--df-surface); font: 600 12px/16px var(--df-font-body); }
 .secondary-button:enabled:hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
 .secondary-button:disabled { opacity: .5; }
-.records-card { gap: 14px; }
 .records-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
 .records-head h2 { color: var(--df-ink); font: 700 14px/20px var(--df-font-body); }
 .records-head p { margin-top: 2px; color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
@@ -783,6 +890,21 @@ h1, h2, h4, p, blockquote { margin: 0; }
 .record-retry { border: 1px solid var(--df-red-200); color: var(--df-pro); background: var(--df-surface); }
 .record-retry:enabled:hover { background: var(--df-pro-light); }
 .record-retry:disabled { opacity: .5; }
+.record-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }
+.record-pagination button {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--df-stone-200);
+  border-radius: 8px;
+  color: var(--df-stone-600);
+  background: var(--df-surface);
+  font: 600 10px/1 var(--df-font-body);
+}
+.record-pagination button:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.record-pagination button.active { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
+.record-pagination button:disabled { cursor: not-allowed; opacity: .4; }
+.record-page-summary { margin-left: auto; color: var(--df-stone-400); font: 600 10px/1.4 var(--df-font-mono); }
 .options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .option {
   display: flex;
@@ -838,18 +960,37 @@ h1, h2, h4, p, blockquote { margin: 0; }
   line-height: 16px;
 }
 .primary-button:hover { border-color: var(--df-red-700); background: var(--df-red-700); }
-.techniques-card { gap: 14px; }
+.techniques-panel { align-content: start; }
 .techniques-head { flex-wrap: wrap; justify-content: space-between; }
 .techniques-head h2 { display: flex; align-items: center; gap: 6px; }
 .techniques-head h2 .dojo-icon { color: var(--df-con); }
 .techniques-head p { margin-top: 2px; font-size: 11px; line-height: 1.5; }
+.technique-notice { padding: 9px 11px; border: 1px solid var(--df-blue-200); border-radius: 10px; color: var(--df-con); background: var(--df-con-light); font-size: 11px; line-height: 1.6; }
 .playbook-button {
   padding-block: 6px;
   color: var(--df-con);
   background: var(--df-con-light);
   border-color: var(--df-blue-200);
 }
-.weakness-list { display: grid; gap: 10px; }
+.weakness-panel { overflow: hidden; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-surface); }
+.weakness-panel > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  color: var(--df-ink);
+  font: 700 12px/1.5 var(--df-font-body);
+  cursor: pointer;
+  list-style: none;
+}
+.weakness-panel > summary::-webkit-details-marker { display: none; }
+.weakness-panel[open] > summary { border-bottom: 1px solid var(--df-stone-100); }
+.weakness-panel[open] > summary .details-chevron { transform: rotate(180deg); }
+.weakness-panel-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.weakness-panel-title .arena-icon { color: var(--df-gold); }
+.weakness-count { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; color: var(--df-stone-500); background: var(--df-stone-100); font: 700 9px/1 var(--df-font-mono); }
+.weakness-list { display: grid; gap: 10px; padding: 12px; background: color-mix(in srgb, var(--df-paper) 52%, transparent); }
 .weakness-card {
   overflow: hidden;
   border: 1px solid var(--df-stone-200);
@@ -928,30 +1069,21 @@ h1, h2, h4, p, blockquote { margin: 0; }
   font-size: 12px;
   line-height: 1.7;
 }
-.technique-list { gap: 10px; }
-.technique {
+.technique-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: stretch; }
+.technique-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
   border: 1px solid var(--df-stone-200);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--df-paper) 50%, transparent);
-  transition: background-color .15s;
+  background: var(--df-surface);
 }
-.technique[open] { background: var(--df-surface); }
-.technique summary, .technique-label { display: flex; align-items: center; gap: 8px; }
-.technique summary {
-  justify-content: space-between;
-  padding: 12px 14px;
-  color: var(--df-ink);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 700;
-  cursor: pointer;
-  list-style: none;
-}
-.technique summary::-webkit-details-marker { display: none; }
 .details-chevron { color: var(--df-stone-400); transition: transform .15s; }
-.technique[open] .details-chevron { transform: rotate(180deg); }
+.technique-card h3 { margin: 0; color: var(--df-ink); font: 700 13px/1.5 var(--df-font-body); overflow-wrap: anywhere; }
 .technique-stage {
-  flex: none;
+  align-self: flex-start;
   padding: 2px 8px;
   border-radius: 4px;
   color: var(--df-con);
@@ -960,21 +1092,16 @@ h1, h2, h4, p, blockquote { margin: 0; }
   line-height: 15px;
   font-weight: 600;
 }
-.technique-body {
-  display: grid;
-  gap: 8px;
-  padding: 4px 14px 14px;
-  border-top: 1px solid var(--df-stone-100);
-  color: var(--df-stone-600);
-  font-size: 12px;
-  line-height: 1.625;
-}
-.technique blockquote {
+.technique-card p { margin: 0; color: var(--df-stone-600); font-size: 12px; line-height: 1.65; }
+.technique-card blockquote {
+  margin-top: auto;
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--df-stone-200) 80%, transparent);
   border-radius: 8px;
   color: var(--df-ink);
   background: var(--df-stone-50);
+  font-size: 12px;
+  line-height: 1.65;
   font-family: var(--df-font-serif);
 }
 
@@ -984,15 +1111,17 @@ h1, h2, h4, p, blockquote { margin: 0; }
   .option { font-size: 14px; line-height: 20px; }
 }
 @media (min-width: 1024px) {
-  .dojo-layout { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-  .quiz-card { grid-column: span 7; }
-  .techniques-card { grid-column: span 5; }
+  .sink-panel { padding: 20px; }
+  .technique-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 639px) {
   .quiz-icon { width: 24px; }
   .quiz-controls { display: grid; flex: none; justify-items: end; }
   .quiz-stats { gap: 4px; }
   .progress-pill, .streak-pill { padding-inline: 6px; }
+  .sink-tabs { flex-direction: column; gap: 4px; padding: 10px 10px 0; }
+  .sink-tabs button { width: 100%; border-radius: 10px 10px 0 0; }
+  .sink-panel { padding: 14px; }
 }
 @media (max-width: 374px) {
   .quiz-head { align-items: flex-start; flex-direction: column; }

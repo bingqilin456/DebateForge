@@ -55,6 +55,7 @@ const key = ref('')
 const pending = ref<'load' | 'save' | 'test' | 'remove' | 'save-judge' | null>(null)
 const judgeBusy = ref('')
 const judgeModels = ref<JuryModel[]>([])
+const judgeTestState = ref<Record<string, 'testing' | 'ok' | 'fail'>>({})
 const notice = ref('')
 const error = ref('')
 const confirmRemove = ref(false)
@@ -101,7 +102,10 @@ async function getJudgeModels() {
   try {
     const { items } = await juryApi.models()
     if (!active) return
-    judgeModels.value = items.filter(item => /^[1-9]\d*$/.test(item.id))
+    const saved = items.filter(item => /^[1-9]\d*$/.test(item.id))
+    judgeModels.value = saved
+    const ids = new Set(saved.map(item => item.id))
+    judgeTestState.value = Object.fromEntries(Object.entries(judgeTestState.value).filter(([id]) => ids.has(id)))
   } catch (cause) {
     if (active && cause instanceof ApiError && cause.status !== 404) error.value = cause.message
   }
@@ -149,7 +153,34 @@ function removeJudgeModel(id: string) {
     } catch (cause) {
       if (active) error.value = cause instanceof ApiError ? cause.message : '裁判模型移除失败，请重试。'
     } finally {
-      judgeBusy.value = ''
+      if (active) {
+        judgeBusy.value = ''
+        const next = { ...judgeTestState.value }
+        delete next[id]
+        judgeTestState.value = next
+      }
+    }
+  })()
+}
+
+function testJudgeModel(id: string) {
+  if (judgeBusy.value || pending.value) return
+  judgeBusy.value = id
+  judgeTestState.value = { ...judgeTestState.value, [id]: 'testing' }
+  error.value = ''
+  notice.value = ''
+  void (async () => {
+    try {
+      await juryApi.testModel(id)
+      if (!active) return
+      judgeTestState.value = { ...judgeTestState.value, [id]: 'ok' }
+      notice.value = '裁判席模型已通过连接测试。'
+    } catch (cause) {
+      if (!active) return
+      judgeTestState.value = { ...judgeTestState.value, [id]: 'fail' }
+      error.value = cause instanceof ApiError ? cause.message : '裁判席模型连接测试失败，请重试。'
+    } finally {
+      if (active) judgeBusy.value = ''
     }
   })()
 }
@@ -212,12 +243,22 @@ onUnmounted(() => { active = false; key.value = '' })
             <div class="model-row-head">
               <span class="role-tag">裁判席</span>
               <strong>{{ item.alias }}</strong>
-              <span class="model-state"><i class="state-dot ok" aria-hidden="true"></i>已保存</span>
+              <span class="model-state" :data-judge-test-state="judgeTestState[item.id] ?? 'saved'" role="status">
+                <i
+                  class="state-dot"
+                  :class="judgeTestState[item.id] === 'fail' ? 'fail' : judgeTestState[item.id] === 'testing' ? 'warn' : 'ok'"
+                  aria-hidden="true"
+                ></i>
+                {{ judgeTestState[item.id] === 'testing' ? '测试中' : judgeTestState[item.id] === 'ok' ? '已连接' : judgeTestState[item.id] === 'fail' ? '连接失败' : '已保存' }}
+              </span>
             </div>
             <p class="usage">用于多模型裁判团分票，不替代主模型。</p>
             <div class="row-actions">
+              <button type="button" class="row-btn" data-judge-test :disabled="!!judgeBusy || pending !== null" @click="testJudgeModel(item.id)">
+                {{ judgeTestState[item.id] === 'testing' ? '测试中…' : '测试' }}
+              </button>
               <button type="button" class="row-btn danger" :disabled="!!judgeBusy || pending !== null" @click="removeJudgeModel(item.id)">
-                {{ judgeBusy === item.id ? '移除中…' : '移除' }}
+                {{ judgeBusy === item.id && judgeTestState[item.id] !== 'testing' ? '移除中…' : '移除' }}
               </button>
             </div>
           </article>
@@ -349,6 +390,7 @@ onUnmounted(() => { active = false; key.value = '' })
 .state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--df-stone-300); }
 .state-dot.ok { background: var(--df-jade); }
 .state-dot.warn { background: var(--df-gold); }
+.state-dot.fail { background: var(--df-pro); }
 .usage { grid-column: 1; margin: 0; color: var(--df-stone-500); font-size: 11px; line-height: 1.55; }
 .row-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 4px; }
 .row-btn {

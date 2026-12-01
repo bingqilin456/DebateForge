@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import ReportView from '../../views/ReportView.vue'
 import { showcaseData } from '../../preview/showcase/showcaseDebate'
+import { formatShowcaseData } from '../../debate/neonShowcase'
 
 const props = defineProps<{ canSwitch?: boolean }>()
 const emit = defineEmits<{ 'switch-source': [] }>()
-const { detail, summary, annotations, verdict } = showcaseData
+const { detail, summary, annotations, verdict } = formatShowcaseData(showcaseData, showcaseData.detail.debate.user_stance)
 
 function switchSource() {
   if (props.canSwitch !== false) emit('switch-source')

@@ -82,18 +82,20 @@ describe('ReportView', () => {
       attempt_version: 1,
       schema_version: 1,
       content: {
-        strengths: [{ round_no: 1, point: '论点清楚', reason: '说明完整' }],
-        issues: [{ round_no: 1, point: '证据不足', reason: '需要补充材料' }],
-        suggestions: [{ round_no: 1, action: '补充数据', example: '加入来源明确的案例' }],
+        strengths: [{ round_no: 1, point: 'user 论点清楚', reason: 'assistant 说明完整' }],
+        issues: [{ round_no: 1, point: 'user 证据不足', reason: 'assistant 需要补充材料' }],
+        suggestions: [{ round_no: 1, action: 'user 补充数据', example: 'assistant 加入来源明确的案例' }],
       },
     }
     const { host } = mount({ detail: detail(completed) })
 
     expect(host.querySelector('[data-summary-completed]')).not.toBeNull()
-    expect(host.querySelector('[data-summary-group="strengths"]')?.textContent).toContain('论点清楚')
+    expect(host.querySelector('[data-summary-group="strengths"]')?.textContent).toContain('正方 论点清楚')
+    expect(host.querySelector('[data-summary-group="strengths"]')?.textContent).toContain('反方 说明完整')
+    expect(host.querySelector('[data-summary-completed]')?.textContent).not.toMatch(/\b(user|assistant)\b/i)
     expect(host.querySelectorAll('[data-round-no="1"]')).toHaveLength(2)
     expect(host.textContent).toContain('<b>保留原文</b>')
-    expect(host.querySelector('b')).toBeNull()
+    expect(host.querySelector('.transcript-message b')).toBeNull()
   })
 
   it('按原文码点区间渲染批注标记并联动检查器', async () => {
@@ -104,8 +106,8 @@ describe('ReportView', () => {
       quote: '保留原文',
       start_cp: 3,
       end_cp: 7,
-      reason: '引用保持了原文边界。',
-      improvement: '可以继续补充可核验的证据。',
+      reason: '**引用**保持了原文边界。',
+      improvement: '可以继续补充 **可核验** 的证据。',
     }
     const { host } = mount({ detail: detail({ status: 'not_started', attempt_version: null }), annotations: { '11': [annotation] } })
     await nextTick()
@@ -113,8 +115,9 @@ describe('ReportView', () => {
     expect(marker?.textContent).toBe('保留原文')
     marker?.click()
     await Promise.resolve()
-    expect(host.textContent).toContain('引用保持了原文边界。')
-    expect(host.textContent).toContain('可以继续补充可核验的证据。')
+    expect(host.querySelector('.diagnosis strong')?.textContent).toBe('引用')
+    expect(host.querySelector('.inspector-suggestion .safe-markdown strong')?.textContent).toBe('可核验')
+    expect(host.querySelector('[data-report-inspector]')?.textContent).not.toContain('**')
   })
 
   it('进入复盘时默认选中第一条批注，右栏不再空白', async () => {

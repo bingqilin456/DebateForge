@@ -56,7 +56,7 @@ export function createJuryApi(client: ApiClient, debateId: string) {
       method: 'POST', body, expectedStatus: 201, validate: isModel,
     }),
     testModel: (id: string) => client.request(`${catalog}/models/${encodeURIComponent(id)}/test`, {
-      method: 'POST', body: {}, expectedStatus: 200,
+      method: 'POST', body: {}, expectedStatus: 200, timeoutMs: GENERATION_TIMEOUT_MS,
       validate: (value): value is { ok: true } => isRecord(value) && value.ok === true,
     }),
     removeModel: (id: string) => client.request(`${catalog}/models/${encodeURIComponent(id)}/remove`, {

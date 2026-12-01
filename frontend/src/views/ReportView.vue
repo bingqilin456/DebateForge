@@ -8,9 +8,12 @@ import NeonRadarChart from '../components/debate/NeonRadarChart.vue'
 import JuryPanel from '../components/debate/JuryPanel.vue'
 import RepracticePanel from '../components/debate/RepracticePanel.vue'
 import ReviewSharing from '../components/debate/ReviewSharing.vue'
+import SafeMarkdown from '../components/SafeMarkdown.vue'
 import type { ApiClient } from '../api/client'
 import type { Verdict } from '../api/jury'
 import ArenaIcon from '../components/debate/ArenaIcon.vue'
+import { formatDebateCopy } from '../utils/debateCopy'
+import { scrollMarkIntoCenter } from '../utils/scrollToMark'
 
 export interface ReportViewProps {
   detail?: DebateDetail | null
@@ -72,6 +75,7 @@ const hasTranscript = computed(() => transcript.value.length > 0 || (props.detai
 const selectedAnnotation = ref<ReportAnnotation | null>(null)
 const locatedAnnotationId = ref<string | null>(null)
 const messageElements = new Map<string, HTMLElement>()
+const transcriptList = ref<HTMLElement | null>(null)
 type ReportFilter = 'all' | ReportAnnotation['category']
 const activeFilter = ref<ReportFilter>('all')
 const filteredTranscript = computed(() => transcript.value.map(message => ({
@@ -80,23 +84,11 @@ const filteredTranscript = computed(() => transcript.value.map(message => ({
 })))
 const dimensions = ['逻辑严密性', '论据充分度', '临场反击力', '价值升华', '表达感染力']
 const outcomes = { win: '我方胜出', loss: 'AI 胜出', draw: '平局' }
+const userStance = computed(() => props.detail?.debate.user_stance ?? 'pro')
 const score = computed(() => activeVerdict.value?.score)
 const radar = computed(() => dimensions.map((title, index) => ({ title, score: score.value?.user[index] ?? 0 })))
 const radarOpponent = computed(() => score.value?.assistant ?? [0, 0, 0, 0, 0])
 const canWrite = computed(() => props.detail?.debate.status === 'completed' && !isPreview.value && Boolean(props.client))
-const kpis = computed(() => {
-  const notes = filteredTranscript.value.flatMap(message => message.annotations.map(annotation => ({ annotation, content: message.content })))
-  const aligned = notes.filter(({ annotation: { start_cp, end_cp, quote }, content }) => {
-    const points = [...content]
-    return start_cp !== null && end_cp !== null && start_cp >= 0 && end_cp <= points.length
-      && end_cp > start_cp && points.slice(start_cp, end_cp).join('') === quote
-  })
-  return {
-    strengths: notes.filter(({ annotation }) => annotation.category === 'strength').length,
-    issues: notes.filter(({ annotation }) => annotation.category === 'fallacy').length,
-    alignment: notes.length ? Math.round(aligned.length * 100 / notes.length) + '%' : '—',
-  }
-})
 const visibleAnnotations = computed(() => filteredTranscript.value
   .flatMap(message => message.annotations)
   .filter(annotation => activeFilter.value === 'all' || annotation.category === activeFilter.value))
@@ -105,18 +97,36 @@ const eloText = computed(() => {
   if (typeof delta === 'number') return `${delta > 0 ? '+' : ''}${delta} ELO`
   return score.value ? 'ELO 待结算' : 'ELO 待裁决'
 })
+function formatCopy(text: string) {
+  return formatDebateCopy(text, userStance.value)
+}
+const displaySummary = computed<SummaryStatus>(() => {
+  const value = summary.value
+  if (value.status !== 'completed') return value
+  const copy = (text: string) => formatCopy(text)
+  return {
+    ...value,
+    content: {
+      strengths: value.content.strengths.map(item => ({ ...item, point: copy(item.point), reason: copy(item.reason) })),
+      issues: value.content.issues.map(item => ({ ...item, point: copy(item.point), reason: copy(item.reason) })),
+      suggestions: value.content.suggestions.map(item => ({ ...item, action: copy(item.action), example: copy(item.example) })),
+    },
+  }
+})
+function compactCopy(text: string, max = 118) {
+  const points = [...formatCopy(text).replace(/\s+/g, ' ').trim()]
+  return points.length > max ? `${points.slice(0, max).join('')}…` : points.join('')
+}
 const verdictNarrative = computed(() => {
-  const completedSeats = activeVerdict.value?.seats
+  const firstSeatReason = activeVerdict.value?.seats
     .filter(seat => seat.status === 'completed' && seat.reason?.trim())
-    .map(seat => seat.reason!.trim()) ?? []
-  if (completedSeats.length) return completedSeats.slice(0, 2).join(' ')
+    .map(seat => seat.reason!.trim())[0]
+  const result = score.value ? `${outcomes[score.value.outcome]}，总分 ${score.value.user_total} : ${score.value.assistant_total}。` : ''
+  if (firstSeatReason) return compactCopy(`${result}${firstSeatReason}`)
   if (summary.value.status === 'completed') {
     const content = summary.value.content
-    const parts: string[] = []
-    if (content.strengths[0]) parts.push(`亮点：${content.strengths[0].point}，${content.strengths[0].reason}`)
-    if (content.issues[0]) parts.push(`需要留意：${content.issues[0].point}，${content.issues[0].reason}`)
-    if (content.suggestions[0]) parts.push(`下一次：${content.suggestions[0].action}，${content.suggestions[0].example}`)
-    if (parts.length) return parts.join(' ')
+    const first = content.strengths[0] ?? content.issues[0]
+    if (first) return compactCopy(`${result}亮点：${first.point}。${first.reason}`)
   }
   if (score.value) return `本场裁决已完成：我方 ${score.value.user_total} 分，AI 对手 ${score.value.assistant_total} 分。点击左侧高亮句查看逐句诊断。`
   if (activeVerdict.value?.status === 'generating') return 'AI 裁判团正在评阅本场发言，完成后将展示分票、五维表现与改写建议。'
@@ -176,12 +186,14 @@ async function locateSelectedAnnotation() {
   await nextTick()
   const message = messageElements.get(annotation.message_id)
   if (!message) return
-  message.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-  message.querySelector<HTMLElement>(`[data-annotation-id="${annotation.id}"]`)?.focus({ preventScroll: true })
+  const mark = Array.from(message.querySelectorAll<HTMLElement>('[data-annotation-id]'))
+    .find(element => element.dataset.annotationId === annotation.id) ?? null
+  scrollMarkIntoCenter(transcriptList.value, mark, message)
+  mark?.focus({ preventScroll: true })
   locatedAnnotationId.value = annotation.id
   window.setTimeout(() => {
     if (locatedAnnotationId.value === annotation.id) locatedAnnotationId.value = null
-  }, 800)
+  }, 1500)
 }
 
 function downloadPreview() {
@@ -248,26 +260,29 @@ onUnmounted(() => {
 
     <div class="overview-grid">
       <section class="report-card verdict-card" aria-labelledby="verdict-heading">
-        <div>
-          <div class="score-zone" :data-report-score="score ? '' : undefined">
-            <div class="verdict-topline">
-              <span class="card-kicker">AI 裁判团综合裁决</span>
-              <span v-if="score" class="elo-pill">{{ eloText }}</span>
-            </div>
-            <div v-if="score" class="score-line">
-              <strong class="score-pro">{{ score.user_total }}</strong>
-              <span class="score-vs">vs</span>
-              <strong class="score-con">{{ score.assistant_total }}</strong>
-              <span class="winner-badge">{{ outcomes[score.outcome] }}</span>
-            </div>
-            <div v-else class="score-line score-placeholder"><strong>待裁决</strong><span>AI 裁判团尚未完成评分</span></div>
+        <div class="score-zone" :data-report-score="score ? '' : undefined">
+          <div class="verdict-topline">
+            <span class="card-kicker">AI 裁判团综合裁决</span>
+            <span v-if="score" class="elo-pill">{{ eloText }}</span>
           </div>
-          <p id="verdict-heading" class="verdict-description">{{ verdictNarrative }}</p>
+          <div v-if="score" class="score-line">
+            <strong class="score-pro">{{ score.user_total }}</strong>
+            <span class="score-vs">vs</span>
+            <strong class="score-con">{{ score.assistant_total }}</strong>
+            <span class="winner-badge">{{ outcomes[score.outcome] }}</span>
+          </div>
+          <div v-else class="score-line score-placeholder"><strong>待裁决</strong><span>AI 裁判团尚未完成评分</span></div>
         </div>
-        <div class="kpi-grid">
-          <div class="kpi kpi-jade"><strong>{{ annotationLoading || annotationError ? '—' : kpis.strengths }}</strong><span>有效交锋亮点</span></div>
-          <div class="kpi kpi-pro"><strong>{{ annotationLoading || annotationError ? '—' : kpis.issues }}</strong><span>检出逻辑隐患</span></div>
-          <div class="kpi kpi-gold"><strong>{{ annotationLoading || annotationError ? '—' : kpis.alignment }}</strong><span>原文跨度对齐</span></div>
+        <p id="verdict-heading" class="verdict-description">{{ verdictNarrative }}</p>
+        <div class="dimension-bars" aria-label="五维得分">
+          <div v-for="(label, index) in dimensions" :key="label" class="dimension-row">
+            <span class="dimension-label">{{ label }}</span>
+            <strong>{{ score ? score.user[index] : '—' }}</strong>
+            <div class="dimension-track" aria-hidden="true">
+              <i :style="{ width: `${score?.user[index] ?? 0}%` }"></i>
+              <b :style="{ left: `${score?.assistant[index] ?? 0}%` }"></b>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -276,7 +291,9 @@ onUnmounted(() => {
           <h3 id="radar-heading">五维思辨能力雷达图</h3>
           <span class="card-note">我方表现 vs AI 对手</span>
         </div>
-        <NeonRadarChart :dimensions="radar" :opponent-scores="radarOpponent" :min="0" :empty="!score" />
+        <div class="radar-canvas">
+          <NeonRadarChart :dimensions="radar" :opponent-scores="radarOpponent" :min="0" :empty="!score" />
+        </div>
       </section>
     </div>
 
@@ -286,6 +303,7 @@ onUnmounted(() => {
       :client="client"
       :debate-id="detail.debate.id"
       :practice="detail.debate.practice"
+      :user-stance="userStance"
       compact
       @verdict="emit('verdict', $event)"
     />
@@ -295,6 +313,7 @@ onUnmounted(() => {
       compact
       read-only
       :preview-verdict="activeVerdict"
+      :user-stance="userStance"
     />
 
     <div class="transcript-grid">
@@ -316,7 +335,7 @@ onUnmounted(() => {
           {{ annotationNotice }} <button type="button" @click="emit('retry-annotations')">重试批注</button>
         </div>
         <p v-else-if="annotationLoading || annotationNotice" class="transcript-status" role="status">{{ annotationLoading ? '正在读取批注…' : annotationNotice }}</p>
-        <div id="reportTranscriptList" class="transcript-list" data-report-transcript>
+        <div id="reportTranscriptList" ref="transcriptList" class="transcript-list" data-report-transcript>
           <template v-if="hasTranscript">
             <article
               v-for="message in filteredTranscript"
@@ -358,12 +377,15 @@ onUnmounted(() => {
           <div class="quote-box">
             <div>精准定位原文片段</div>
             <blockquote>
-              <button v-if="selectedAnnotation.message_id" type="button" data-inspector-locate @click="locateSelectedAnnotation">“{{ selectedAnnotation.quote }}”</button>
+              <button v-if="selectedAnnotation.message_id" type="button" data-inspector-locate @click="locateSelectedAnnotation">
+                <SafeMarkdown :content="`“${selectedAnnotation.quote}”`" inline />
+                <span class="quote-locate-cue">定位原文 ↗</span>
+              </button>
               <template v-else>“{{ selectedAnnotation.quote }}”</template>
             </blockquote>
           </div>
-          <div class="diagnosis"><h4>逻辑与策略诊断</h4><p>{{ selectedAnnotation.reason }}</p></div>
-          <div class="inspector-suggestion"><strong><ArenaIcon name="wand-2" :size="14" />进阶改写示范</strong><p>{{ selectedAnnotation.improvement }}</p></div>
+          <div class="diagnosis"><h4>逻辑与策略诊断</h4><SafeMarkdown :content="formatCopy(selectedAnnotation.reason)" /></div>
+          <div class="inspector-suggestion"><strong><ArenaIcon name="wand-2" :size="14" />进阶改写示范</strong><SafeMarkdown :content="formatCopy(selectedAnnotation.improvement)" /></div>
         </div>
         <div v-else class="inspector-placeholder" role="status">
           <ArenaIcon name="microscope" :size="24" />
@@ -374,7 +396,7 @@ onUnmounted(() => {
     </div>
 
     <div class="summary-status-section">
-      <SummaryPanel :summary="summary" :busy="busy" :can-retry="canRetry" :can-start="canStart" @retry="emit('retry-summary')" @start="emit('start-summary')" />
+      <SummaryPanel :summary="displaySummary" :busy="busy" :can-retry="canRetry" :can-start="canStart" @retry="emit('retry-summary')" @start="emit('start-summary')" />
     </div>
   </section>
 </template>
@@ -413,8 +435,10 @@ onUnmounted(() => {
 .report-actions :deep(.sharing-compact) { display: contents; }
 
 .overview-grid, .transcript-grid { display: grid; gap: 16px; }
+.overview-grid { align-items: stretch; }
+.overview-grid > .report-card { height: 100%; }
 .report-card { min-width: 0; padding: 20px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
-.verdict-card { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+.verdict-card { display: flex; flex-direction: column; gap: 13px; }
 .score-zone { display: grid; gap: 12px; }
 .verdict-topline { justify-content: space-between; gap: 12px; }
 .card-kicker { color: var(--df-stone-500); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
@@ -427,19 +451,20 @@ onUnmounted(() => {
 .winner-badge { margin-left: auto; padding: 6px 12px; border-radius: var(--df-radius-lg); color: var(--df-surface); background: var(--df-pro); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .score-placeholder strong { color: var(--df-stone-400); font-size: 30px; }
 .score-placeholder span { color: var(--df-stone-400); font-size: 13px; }
-.verdict-description { margin: 14px 0 0; color: var(--df-stone-600); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
-.kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }
-.kpi { padding: 10px 8px; border-radius: var(--df-radius-xl); text-align: center; }
-.kpi strong, .kpi span { display: block; }
-.kpi strong { font-size: 18px; }
-.kpi span { margin-top: 3px; color: var(--df-stone-600); font-size: 11px; }
-.kpi-jade { background: var(--df-jade-light); color: var(--df-jade); }
-.kpi-pro { background: var(--df-pro-light); color: var(--df-pro); }
-.kpi-gold { background: var(--df-gold-light); color: var(--df-gold); }
+.verdict-description { display: -webkit-box; min-height: 3.8em; margin: 0; overflow: hidden; color: var(--df-stone-600); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.dimension-bars { display: grid; gap: 7px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }
+.dimension-row { display: grid; grid-template-columns: 74px 34px minmax(0, 1fr); align-items: center; gap: 7px; }
+.dimension-label { color: var(--df-stone-500); font-size: 10px; white-space: nowrap; }
+.dimension-row strong { color: var(--df-ink); font: 700 10px/1 var(--df-font-mono); text-align: right; }
+.dimension-track { position: relative; height: 6px; overflow: visible; border-radius: 999px; background: var(--df-stone-100); }
+.dimension-track i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: linear-gradient(to right, var(--df-pro), var(--df-red-400)); }
+.dimension-track b { position: absolute; top: 50%; width: 8px; height: 8px; border: 2px solid var(--df-surface); border-radius: 50%; background: var(--df-con); box-shadow: 0 0 0 1px var(--df-blue-200); transform: translate(-50%, -50%); }
 .card-heading { justify-content: space-between; margin-bottom: 4px; }
 .card-heading h3, .transcript-heading h3, .inspector-heading h3 { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--df-ink); font-size: 14px; line-height: 1.45; font-weight: 700; }
 .card-note, .inspector-heading > span { color: var(--df-stone-400); font-size: 12px; }
 .radar-card { display: flex; flex-direction: column; }
+.radar-canvas { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; }
+.radar-canvas :deep(.neon-radar) { margin-block: auto; }
 
 .transcript-grid { align-items: start; }
 .transcript-card { display: grid; gap: 12px; }
@@ -482,18 +507,25 @@ onUnmounted(() => {
 .quote-box { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
 .quote-box > div { color: var(--df-stone-500); font-size: 11px; font-weight: 600; }
 .quote-box blockquote { margin: 6px 0 0; color: var(--df-ink); font-size: 13px; font-style: italic; line-height: 1.7; }
-.quote-box button { display: block; width: 100%; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; font-style: inherit; text-align: left; cursor: pointer; }
-.quote-box button:focus-visible { outline: 2px solid var(--df-con); outline-offset: 3px; }
+.quote-box button { position: relative; display: block; width: 100%; padding: 7px 76px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; font-style: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.quote-box button:hover, .quote-box button:focus-visible { border-color: var(--df-blue-200); outline: 0; background: var(--df-con-light); }
+.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 1px 5px; border-radius: 999px; color: var(--df-con); background: var(--df-surface); font-size: 9px; font-style: normal; font-weight: 700; white-space: nowrap; }
 .diagnosis h4 { margin: 0 0 6px; color: var(--df-ink); font-size: 13px; }
-.diagnosis p { margin: 0; color: var(--df-stone-600); font-size: 12px; line-height: 1.7; }
+.diagnosis p, .diagnosis :deep(.safe-markdown) { margin: 0; color: var(--df-stone-600); font-size: 12px; line-height: 1.7; }
 .inspector-suggestion { padding: 12px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-xl); color: var(--df-jade); background: var(--df-jade-light); }
 .inspector-suggestion strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.inspector-suggestion p { margin: 6px 0 0; color: inherit; font-size: 12px; line-height: 1.7; }
+.inspector-suggestion p, .inspector-suggestion :deep(.safe-markdown) { margin: 6px 0 0; color: inherit; font-size: 12px; line-height: 1.7; }
 .summary-status-section { margin-top: -4px; }
 .summary-status-section :deep(.summary-panel) { margin-top: 0; padding: 18px; border-radius: var(--df-radius-2xl); }
+:deep([data-located-mark]) { animation: report-located-mark 1.5s ease-out; border-radius: 4px; }
+@keyframes report-located-mark {
+  0% { background: rgb(245 158 11 / .4); box-shadow: 0 0 0 4px rgb(245 158 11 / .24); }
+  60% { background: rgb(245 158 11 / .2); box-shadow: 0 0 0 2px rgb(245 158 11 / .12); }
+  100% { background: transparent; box-shadow: 0 0 0 0 rgb(245 158 11 / 0); }
+}
 
 @media (min-width: 1024px) {
-  .overview-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .transcript-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
 }
 
@@ -501,8 +533,10 @@ onUnmounted(() => {
   .report-header { flex-direction: column; }
   .report-actions { width: 100%; justify-content: flex-start; }
   .report-action, .report-actions :deep([data-report-publish]), .report-actions :deep([data-report-withdraw]), .report-actions :deep([data-report-export]) { flex: 1 1 100%; }
-  .kpi-grid { grid-template-columns: 1fr; }
   .score-pro { font-size: 34px; }
   .score-con { font-size: 27px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :deep([data-located-mark]) { animation: none; }
 }
 </style>

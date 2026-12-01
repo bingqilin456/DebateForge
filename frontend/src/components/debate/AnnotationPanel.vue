@@ -6,6 +6,7 @@ import type { AnnotationApi } from '../../api/annotations'
 import type { AnnotationBatch, AnnotationItem, DebateDetail } from '../../types/api'
 import { ANNOTATION_STYLES, annotationEntryKey, projectAnnotations, type AnnotationStyle } from '../../debate/annotations'
 import ArenaIcon from './ArenaIcon.vue'
+import SafeMarkdown from '../SafeMarkdown.vue'
 import { GENERATION_POLL_BUDGET_MS, GENERATION_POLL_INTERVAL_MS } from '../../shared/limits'
 
 /**
@@ -331,17 +332,22 @@ defineExpose({ load, messageItems, focusFromMarker })
               >
                 <section class="annotation-section quote-section">
                   <h5>原文定位</h5>
-                  <blockquote>“{{ item.anchor.quote }}”</blockquote>
+                  <blockquote>
+                    <button v-if="item.anchor.resolved" type="button" class="quote-locate-button" title="定位原文" @click="emit('locate', annotationEntryKey(item))">
+                      <SafeMarkdown :content="`“${item.anchor.quote}”`" inline />
+                      <span class="quote-locate-cue">定位原文 ↗</span>
+                    </button>
+                    <template v-else>“{{ item.anchor.quote }}”</template>
+                  </blockquote>
                 </section>
                 <section class="annotation-section diagnosis-section">
                   <h5>诊断分析</h5>
-                  <p>{{ item.reason }}</p>
+                  <div class="annotation-copy"><SafeMarkdown :content="item.reason" /></div>
                 </section>
                 <section class="annotation-section action-section">
                   <h5>{{ actionTitles[styleOf(item).className] ?? '策略建议' }}</h5>
-                  <p>{{ item.improvement }}</p>
+                  <div class="annotation-copy"><SafeMarkdown :content="item.improvement" /></div>
                 </section>
-                <Button v-if="item.anchor.resolved" type="text" size="small" @click="emit('locate', annotationEntryKey(item))">定位原文</Button>
                 <p v-if="!item.anchor.resolved" class="pending" role="status">
                   原文待核对：该引用在原文中不唯一、位置与保存坐标不一致，或当前浏览器无法判定字素边界，因此不高亮。
                 </p>
@@ -367,17 +373,20 @@ defineExpose({ load, messageItems, focusFromMarker })
         <section class="annotation-section quote-section">
           <h5>原文定位</h5>
           <blockquote>
-            <button v-if="currentItem.anchor.resolved" type="button" title="定位原文" @click="emit('locate', annotationEntryKey(currentItem))">“{{ currentItem.anchor.quote }}”<span class="sr-only">定位原文</span></button>
+            <button v-if="currentItem.anchor.resolved" type="button" class="quote-locate-button" title="定位原文" @click="emit('locate', annotationEntryKey(currentItem))">
+              <SafeMarkdown :content="`“${currentItem.anchor.quote}”`" inline />
+              <span class="quote-locate-cue">定位原文 ↗</span>
+            </button>
             <template v-else>“{{ currentItem.anchor.quote }}”</template>
           </blockquote>
         </section>
         <section class="annotation-section diagnosis-section">
           <h5>诊断分析</h5>
-          <p>{{ currentItem.reason }}</p>
+          <div class="annotation-copy"><SafeMarkdown :content="currentItem.reason" /></div>
         </section>
         <section class="annotation-section action-section">
           <h5>{{ actionTitles[styleOf(currentItem).className] ?? '策略建议' }}</h5>
-          <p>{{ currentItem.improvement }}</p>
+          <div class="annotation-copy"><SafeMarkdown :content="currentItem.improvement" /></div>
         </section>
         <p v-if="!canLocate" class="pending" role="status">原文待核对，暂时无法定位。</p>
       </div>
@@ -419,19 +428,21 @@ defineExpose({ load, messageItems, focusFromMarker })
 .annotation-heading h3 { display: flex; align-items: center; gap: 6px; color: var(--df-stone-700); }
 .annotation-heading svg { color: var(--df-gold); }
 .annotation-card p { margin: 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.625; overflow-wrap: anywhere; }
-.annotation-detail { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-surface); }
+.annotation-detail { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid color-mix(in srgb, var(--tone-dot, var(--df-stone-400)) 32%, var(--df-stone-200)); border-radius: 12px; background: var(--df-surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 45%, transparent); }
 .annotation-meta > :last-child { flex: none; }
 .annotation-badge { font-weight: 600; }
 .annotation-section { display: grid; gap: 4px; min-width: 0; padding: 9px 11px; border: 1px solid var(--df-stone-200); border-radius: 10px; }
 .annotation-section h5 { margin: 0; color: var(--df-stone-500); font-size: 10px; line-height: 1.4; font-weight: 700; letter-spacing: .04em; }
-.annotation-section p { margin: 0; color: var(--df-stone-700); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.annotation-section p, .annotation-copy { margin: 0; color: var(--df-stone-700); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.annotation-copy :deep(.safe-markdown) { color: inherit; font: inherit; }
 .quote-section { border-left: 3px solid var(--tone-dot, var(--df-gold)); background: var(--df-inset-bg); }
 .quote-section blockquote { margin: 0; color: var(--df-ink); font-size: 12px; line-height: 1.7; font-style: italic; overflow-wrap: anywhere; }
 .diagnosis-section { background: var(--df-surface); }
 .action-section { border-color: var(--tone-border, var(--df-stone-200)); background: color-mix(in srgb, var(--tone-bg, var(--df-inset-bg)) var(--tone-action-alpha, 70%), transparent); }
 .action-section h5 { color: var(--tone-action, var(--df-ink)); }
-.annotation-detail blockquote button { padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: left; }
-.annotation-detail blockquote button:hover { text-decoration: underline; }
+.quote-locate-button { position: relative; display: block; width: 100%; min-height: 34px; padding: 7px 78px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
+.quote-locate-button:hover, .quote-locate-button:focus-visible { border-color: var(--tone-border, var(--df-stone-200)); outline: 0; background: color-mix(in srgb, var(--tone-bg, var(--df-paper)) 46%, transparent); }
+.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 1px 5px; border-radius: 999px; color: var(--tone-action, var(--df-stone-500)); background: color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 80%, transparent); font-size: 9px; font-style: normal; font-weight: 700; white-space: nowrap; }
 .annotation-detail .pending { color: var(--df-amber-800); }
 .coach-index { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--df-stone-100); }
 .coach-index ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -444,13 +455,13 @@ defineExpose({ load, messageItems, focusFromMarker })
 .annotation-entry .annotation-badge { flex: none; padding-inline: 6px; font-size: 10px; font-weight: 400; }
 .entry-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending-block { display: grid; justify-items: start; gap: 8px; }
-.pending-block :deep([data-annotation-retry]) { height: 32px; padding: 0 14px; border-radius: 999px; border-color: var(--df-stone-200); color: var(--df-stone-700); background: var(--df-surface); font-weight: 600; }
+.pending-block :deep([data-annotation-retry]) { height: 30px; padding: 0 12px; border-radius: 999px; border-color: var(--df-stone-200); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; font-weight: 600; }
 .pending-block :deep([data-annotation-retry]:hover) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
 .round-block { display: grid; gap: 8px; }
 .round-block h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0; color: var(--df-ink); font-size: 12px; }
 .round-block .count, .round-block .empty { color: var(--df-stone-500); font-size: 11px; font-weight: 400; }
 .legacy-annotation-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .legacy-detail p { margin: 0; color: var(--df-stone-600); line-height: 1.625; }
-.legacy-detail.is-focused { outline: 2px solid var(--df-ink); outline-offset: 2px; }
+.legacy-detail.is-focused { border-color: color-mix(in srgb, var(--tone-dot, var(--df-pro)) 48%, var(--df-stone-200)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone-bg, var(--df-pro-light)) 60%, transparent); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 </style>

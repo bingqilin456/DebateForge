@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Button, Modal } from '@arco-design/web-vue'
 import { ApiError, type ApiClient } from '../../api/client'
 import { createJuryApi, type Judge, type JuryModel, type SeatChoice, type Verdict } from '../../api/jury'
+import { formatDebateCopy } from '../../utils/debateCopy'
 import ArenaIcon from './ArenaIcon.vue'
 
 const props = defineProps<{
@@ -12,6 +13,7 @@ const props = defineProps<{
   compact?: boolean
   readOnly?: boolean
   previewVerdict?: Verdict
+  userStance?: 'pro' | 'con'
 }>()
 const emit = defineEmits<{ settled: []; verdict: [value: Verdict] }>()
 const api = computed(() => props.client && props.debateId ? createJuryApi(props.client, props.debateId) : null)
@@ -28,6 +30,8 @@ const busy = ref(false)
 const notice = ref('')
 const customOpen = ref(false)
 const modelOpen = ref<string | null>(null)
+const judgePage = ref(1)
+const JUDGES_PER_PAGE = 6
 let active = true
 
 const canEdit = computed(() => !props.readOnly && verdict.value.status === 'not_started')
@@ -38,6 +42,13 @@ const selectedJudgeIds = computed(() => {
 })
 const selectedCount = computed(() => Math.min(selectedJudgeIds.value.length, 3))
 const ownedCustomJudges = computed(() => judges.value.filter(judge => judge.owned && !judge.official))
+const officialJudges = computed(() => judges.value.filter(judge => judge.official))
+const otherJudges = computed(() => judges.value.filter(judge => !judge.official))
+const judgePageCount = computed(() => Math.max(1, Math.ceil(otherJudges.value.length / JUDGES_PER_PAGE)))
+const pagedOtherJudges = computed(() => {
+  const start = (judgePage.value - 1) * JUDGES_PER_PAGE
+  return otherJudges.value.slice(start, start + JUDGES_PER_PAGE)
+})
 const voteBadge = computed(() => {
   const completed = verdict.value.seats.filter(seat => seat.status === 'completed' && seat.user && seat.assistant)
   if (completed.length) {
@@ -65,7 +76,7 @@ const seatCards = computed(() => {
         modelAlias: seat.model_alias,
         modelId: seat.model_id,
         status: seat.status,
-        reason: seat.reason ?? '',
+        reason: formatDebateCopy(seat.reason ?? '', props.userStance ?? 'pro'),
         user: seat.user,
         assistant: seat.assistant,
       }
@@ -190,6 +201,10 @@ function chooseModel(judgeId: string, modelId: string) {
   modelOpen.value = null
 }
 
+function goJudgePage(page: number) {
+  judgePage.value = Math.min(judgePageCount.value, Math.max(1, page))
+}
+
 function closeModelMenu(event: FocusEvent) {
   const current = event.currentTarget as HTMLElement | null
   const next = event.relatedTarget as Node | null
@@ -226,6 +241,9 @@ watch(() => props.previewVerdict, value => {
   }
 }, { immediate: true, deep: true })
 
+watch(() => otherJudges.value.length, () => { judgePage.value = 1 })
+watch(judgePageCount, max => { if (judgePage.value > max) judgePage.value = max })
+
 onMounted(() => { if (!props.readOnly) void refresh() })
 onBeforeUnmount(() => { active = false })
 </script>
@@ -261,24 +279,59 @@ onBeforeUnmount(() => { active = false })
         <span>选择上场评委 · 最多 3 位</span>
         <strong>已选 {{ selectedCount }} / 3</strong>
       </div>
-      <div class="judge-chips">
-        <button
-          v-for="judge in judges"
-          :key="judge.id"
-          type="button"
-          class="judge-chip"
-          :class="{ selected: isSelected(judge.id) }"
-          :disabled="busy || !canEdit"
-          :aria-pressed="isSelected(judge.id)"
-          data-judge-chip
-          @click="toggle(judge)"
-        >
-          {{ judge.name }}
-          <span v-if="judge.official">官方</span>
-          <span v-else-if="judge.public">公开</span>
-        </button>
-        <span v-if="!judges.length" class="pool-empty">正在读取裁判池…</span>
+      <div v-if="officialJudges.length" class="judge-group">
+        <span class="judge-group-label">官方裁判</span>
+        <div class="judge-chips">
+          <button
+            v-for="judge in officialJudges"
+            :key="judge.id"
+            type="button"
+            class="judge-chip"
+            :class="{ selected: isSelected(judge.id) }"
+            :disabled="busy || !canEdit"
+            :aria-pressed="isSelected(judge.id)"
+            :title="judge.name"
+            data-judge-chip
+            @click="toggle(judge)"
+          >
+            <span class="judge-name">{{ judge.name }}</span>
+            <span class="judge-origin">官方</span>
+          </button>
+        </div>
       </div>
+      <div v-if="otherJudges.length" class="judge-group">
+        <span class="judge-group-label">公开与自定义裁判</span>
+        <div class="judge-chips">
+          <button
+            v-for="judge in pagedOtherJudges"
+            :key="judge.id"
+            type="button"
+            class="judge-chip"
+            :class="{ selected: isSelected(judge.id) }"
+            :disabled="busy || !canEdit"
+            :aria-pressed="isSelected(judge.id)"
+            :title="judge.name"
+            data-judge-chip
+            @click="toggle(judge)"
+          >
+            <span class="judge-name">{{ judge.name }}</span>
+            <span class="judge-origin">{{ judge.public ? '公开' : '私密' }}</span>
+          </button>
+        </div>
+      </div>
+      <span v-if="!judges.length" class="pool-empty">正在读取裁判池…</span>
+      <nav v-if="otherJudges.length > JUDGES_PER_PAGE" class="judge-pagination" aria-label="裁判池分页">
+        <button type="button" :disabled="judgePage <= 1" @click="goJudgePage(judgePage - 1)">上一页</button>
+        <button
+          v-for="page in judgePageCount"
+          :key="page"
+          type="button"
+          :class="{ active: page === judgePage }"
+          :aria-current="page === judgePage ? 'page' : undefined"
+          @click="goJudgePage(page)"
+        >{{ page }}</button>
+        <button type="button" :disabled="judgePage >= judgePageCount" @click="goJudgePage(judgePage + 1)">下一页</button>
+      </nav>
     </section>
 
     <div class="seat-grid">
@@ -405,12 +458,20 @@ onBeforeUnmount(() => { active = false })
 .judge-pool { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-inset-bg); }
 .pool-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--df-stone-700); font-size: 11px; font-weight: 600; }
 .pool-heading strong { color: var(--df-pro); font-size: 11px; }
-.judge-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.judge-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 5px 11px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-pill); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; transition: background-color .15s, color .15s, border-color .15s; }
-.judge-chip span { padding: 1px 5px; border-radius: 999px; color: var(--df-stone-500); background: var(--df-stone-100); font-size: 9px; }
+.judge-group + .judge-group { margin-top: 10px; }
+.judge-group-label { display: block; color: var(--df-stone-500); font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+.judge-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.judge-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 30px; padding: 5px 11px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-pill); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; transition: background-color .15s, color .15s, border-color .15s; }
+.judge-name { min-width: 0; max-width: min(220px, 55vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.judge-chip .judge-origin { flex: none; padding: 1px 5px; border-radius: 999px; color: var(--df-stone-500); background: var(--df-stone-100); font-size: 9px; }
 .judge-chip.selected { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
-.judge-chip.selected span { color: var(--df-ink); background: var(--df-stone-100); }
+.judge-chip.selected .judge-origin { color: var(--df-ink); background: var(--df-stone-100); }
 .judge-chip:disabled { cursor: not-allowed; }
+.judge-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--df-stone-200); }
+.judge-pagination button { min-width: 28px; height: 26px; padding: 0 8px; border: 1px solid var(--df-stone-200); border-radius: 8px; color: var(--df-stone-600); background: var(--df-surface); font: 600 10px/1 var(--df-font-body); }
+.judge-pagination button:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.judge-pagination button.active { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
+.judge-pagination button:disabled { cursor: not-allowed; opacity: .4; }
 .pool-empty { color: var(--df-stone-400); font-size: 12px; }
 .seat-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .seat-card { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-surface); }

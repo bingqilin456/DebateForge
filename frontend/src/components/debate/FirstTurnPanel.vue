@@ -7,10 +7,10 @@ import { AI_STYLE_LABELS } from '../../debate/styles'
 import type { AuthState } from '../../auth/state'
 import { createDebate, createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
 import { createFirstTurnState } from '../../debate/firstTurn'
-import { locateAnnotationMarker, locateQuoteText } from '../../shared/locateQuote'
 import { localFrameworks, sampleArguments, useArena } from '../../debate/arena'
 import { useArenaVoice } from '../../debate/arenaVoice'
 import { playArenaSound } from '../../debate/arenaSound'
+import { scrollMarkIntoCenter } from '../../utils/scrollToMark'
 import ArenaIcon from './ArenaIcon.vue'
 import ArenaProgress from './ArenaProgress.vue'
 import AnnotatedText from './AnnotatedText.vue'
@@ -49,6 +49,9 @@ const streamLog = ref<string[]>([])
 const optimistic = ref<{ round: number; content: string; createdAt: string } | null>(null)
 let loadedSessionId = ''
 let lastAnnotationCount = 0
+const ARENA_DRAFT_PREFIX = 'siyige.arena.draft.'
+let suppressDraftSave = false
+let lastDraftKey = ''
 const outputRate = computed(() => {
   const sample = timing.value
   if (!sample?.first || sample.elapsed <= sample.first) return null
@@ -121,6 +124,11 @@ async function restart() {
   }
 }
 const count = computed(() => [...input.value].length)
+const activeDraftKey = computed(() => {
+  const debateId = detail.value?.debate.id
+  const round = nextRound.value
+  return debateId && round !== null ? `${ARENA_DRAFT_PREFIX}${debateId}.${round}` : ''
+})
 const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null)
 const sendable = computed(() => canSend.value && !locked.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
 const timerText = computed(() => `${String(Math.floor(secondsLeft.value / 60)).padStart(2, '0')}:${String(secondsLeft.value % 60).padStart(2, '0')}`)
@@ -168,9 +176,25 @@ watch(draft, value => {
   // 只有查询恢复出的待重发草稿才回填，避免用户误以为点击发送没有生效。
   if (value && !busy.value && !streaming.value) input.value = value
 })
+watch(input, value => {
+  if (suppressDraftSave || !activeDraftKey.value) return
+  writeDraft(activeDraftKey.value, value)
+})
+watch(activeDraftKey, key => {
+  const previous = lastDraftKey
+  lastDraftKey = key
+  if (!key || key === previous || suppressDraftSave) return
+  if (previous && input.value) writeDraft(previous, input.value)
+  if (draft.value) {
+    input.value = draft.value
+    return
+  }
+  const saved = readDraft(key)
+  input.value = saved
+  if (!saved) return
+  draftNotice.value = '已恢复上次未发送的草稿。'
+}, { immediate: true, flush: 'post' })
 watch(nextRound, () => {
-  // 成功进入下一轮时才清空输入；429/400 等明确拒绝时 nextRound 不变，原文必须保留。
-  input.value = ''
   resetTimer()
   frameworkDialog.value = false
   draftNotice.value = ''
@@ -189,6 +213,9 @@ watch(streamText, value => {
 watch(detail, value => {
   if (!value || value.debate.id === loadedSessionId) return
   loadedSessionId = value.debate.id
+  for (const turn of value.turns) {
+    clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
+  }
   addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
 }, { immediate: true })
 
@@ -207,15 +234,43 @@ function addLog(text: string) {
   streamLog.value.push(`[${stamp()}] ${text}`)
 }
 
+function readDraft(key: string) {
+  try {
+    return sessionStorage.getItem(key) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function writeDraft(key: string, value: string) {
+  try {
+    if (value) sessionStorage.setItem(key, value)
+    else sessionStorage.removeItem(key)
+  } catch {
+    return
+  }
+}
+
+function clearDraft(key: string) {
+  if (!key) return
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    return
+  }
+}
+
 async function submit() {
   if (!sendable.value) return
   stopVoice()
   playArenaSound()
   const round = nextRound.value
   if (round === null) return
+  const draftKey = activeDraftKey.value
   const content = draft.value || input.value
   if (!hasNonWhitespace(content)) return
   optimistic.value = { round, content, createdAt: new Date().toISOString() }
+  suppressDraftSave = true
   input.value = ''
   followFeed.value = true
   timing.value = { round, start: performance.now(), first: 0, elapsed: 0 }
@@ -223,14 +278,21 @@ async function submit() {
   addLog('教练扫描：开始生成本轮批注与攻防建议')
   await nextTick()
   await scrollFeedToBottom()
-  await panel.submit(content)
+  try {
+    await panel.submit(content)
+  } finally {
+    suppressDraftSave = false
+  }
+  if (!active) return
   const turn = detail.value?.turns.find(item => item.round_no === round)
   if (!turn) {
     // 服务端明确拒绝或尚未落库：撤回乐观气泡并把原文还给输入框，绝不丢字。
     optimistic.value = null
     input.value = content
+    writeDraft(draftKey, content)
     addLog('本轮未确认落库，已恢复发言草稿')
   } else {
+    clearDraft(draftKey)
     optimistic.value = null
     const completed = turn.status === 'completed'
     addLog(completed ? `第 ${round} 轮已保存，AI 流式响应结束` : `第 ${round} 轮状态待确认，可查询会话`)
@@ -280,18 +342,17 @@ async function focusAnnotation(keys: string[]) {
 
 async function locateAnnotation(key: string) {
   selectedAnnotation.value = key
-  locateAnnotationMarker(feedRef.value, key)
-}
-
-function locateReviewQuote(messageId: string, startCp: number, endCp: number) {
-  return locateQuoteText(feedRef.value, messageId, startCp, endCp)
+  const marker = Array.from(feedRef.value?.querySelectorAll<HTMLElement>('[data-annotation-keys]') ?? [])
+    .find(element => element.dataset.annotationKeys?.split('\u0001').includes(key)) ?? null
+  const message = marker?.closest<HTMLElement>('[data-message-id]') ?? null
+  scrollMarkIntoCenter(feedRef.value, marker, message)
+  marker?.focus({ preventScroll: true })
 }
 
 function locateArenaMessage(messageId: string) {
   const message = Array.from(feedRef.value?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
     .find(element => element.dataset.messageId === messageId)
-  const text = message?.querySelector<HTMLElement>('[data-message-content]')?.textContent
-  if (text) locateReviewQuote(messageId, 0, [...text].length)
+  if (message) scrollMarkIntoCenter(feedRef.value, null, message)
 }
 
 function pauseTimer() {

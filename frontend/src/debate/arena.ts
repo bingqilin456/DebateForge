@@ -75,7 +75,9 @@ export function useArena(client: ApiClient, id: Ref<string | null>, completed: R
     const version = ++generation
     arenaLoading.value = true
     try {
-      const data = await client.request(url(), { expectedStatus: 200, validate: isArenaWorkspace })
+      const data = await client.request(url(), {
+        expectedStatus: 200, validate: isArenaWorkspace, timeoutMs: GENERATION_TIMEOUT_MS,
+      })
       if (active && version === generation) arena.value = data
     } catch {
       // 历史服务未提供辅助接口时，仍可使用辩论和本地快捷辩词。

@@ -394,10 +394,16 @@ body {
   color: var(--df-ink);
 }
 
-:root[data-theme="dark"] body :is(input, textarea, select, .arco-input, .arco-input-inner-wrapper, .arco-textarea, .arco-select-view) {
+:root[data-theme="dark"] body :is(input:not(.arco-input), textarea:not(.arco-textarea), select, .arco-input-wrapper, .arco-textarea-wrapper, .arco-select-view) {
   border-color: var(--df-inset-border);
   color: var(--df-ink);
   background-color: var(--df-inset-bg);
+}
+
+:root[data-theme="dark"] body :is(.arco-input, .arco-textarea) {
+  border-color: transparent;
+  color: var(--df-ink);
+  background-color: transparent;
 }
 
 :root[data-theme="dark"] body :is(input, textarea)::placeholder { color: var(--df-stone-400); }
@@ -427,9 +433,17 @@ body {
   background: #252220;
 }
 
-:root[data-theme="dark"] .masthead-actions .showcase-button {
-  color: #121110;
-  background: #f3efe8;
+:root[data-theme="dark"] .masthead-actions .showcase-button,
+:root[data-theme="dark"] :is(.export-button, [data-report-export]) {
+  border-color: #4a443f;
+  color: #f3efe8;
+  background: #2c2925;
+}
+
+:root[data-theme="dark"] :is(.masthead-actions .showcase-button, .export-button, [data-report-export]):hover {
+  border-color: var(--df-pro);
+  color: #fff;
+  background: #3a2724;
 }
 
 :root[data-theme="dark"] :is(.view-nav button[aria-current='page'], .theme-switch button[aria-pressed='true'], .stance-switch button[aria-pressed='true']) {
@@ -470,7 +484,7 @@ body {
 }
 
 :root[data-theme="dark"] :is(.stage-item.current, .winner-badge, .outcome-badge) { color: #fff; }
-:root[data-theme="dark"] .stage-item.current { background: var(--df-ink); }
+:root[data-theme="dark"] .stage-item.current { border-color: var(--df-pro); background: #a73024; }
 
 :root[data-theme="dark"] .neon-model-dialog .arco-modal-header { background: #1c1a18; }
 

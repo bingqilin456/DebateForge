@@ -51,6 +51,10 @@ func requestBudgetFor(method, fullPath string) time.Duration {
 			return ai.DefaultRequestBudget
 		}
 	}
+	// GET /arena 会在首次读取新完成轮次时按需调用 BYOK 模型提炼交锋焦点并持久化，需要完整生成预算。
+	if method == http.MethodGet && fullPath == "/api/v1/debates/:id/arena" {
+		return ai.DefaultRequestBudget
+	}
 	return OrdinaryRequestBudget
 }
 

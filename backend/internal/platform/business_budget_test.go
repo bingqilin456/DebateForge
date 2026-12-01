@@ -36,13 +36,16 @@ func TestRequestBudgetCoversEveryRealModelRoute(t *testing.T) {
 			t.Fatalf("%s 预算 = %v，期望 %v", route, got, ai.DefaultRequestBudget)
 		}
 	}
+	if got := requestBudgetFor(http.MethodGet, "/api/v1/debates/:id/arena"); got != ai.DefaultRequestBudget {
+		t.Fatalf("GET /api/v1/debates/:id/arena 预算 = %v，期望 %v", got, ai.DefaultRequestBudget)
+	}
 }
 
 func TestRequestBudgetKeepsOrdinaryRoutesShort(t *testing.T) {
 	cases := []struct {
 		method, path string
 	}{
-		{http.MethodGet, "/api/v1/debates/:id/arena"},
+		{http.MethodGet, "/api/v1/debates/:id"},
 		{http.MethodPost, "/api/v1/debates"},
 		{http.MethodPost, "/api/v1/debates/:id/sharing"},
 		{http.MethodPost, "/api/v1/profile"},

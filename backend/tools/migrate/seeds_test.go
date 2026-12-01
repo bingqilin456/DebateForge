@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -96,7 +96,7 @@ func TestMySQLTopicSeeds(t *testing.T) {
 			t.Fatal("种子重跑不是空操作", err)
 		}
 		assertTopicSeeds(t, db)
-		if !reflect.DeepEqual(before, versionHistory(t, db, "goose_db_version")) || counts != rowCounts(t, db) {
+		if !slices.Equal(before, versionHistory(t, db, "goose_db_version")) || !slices.Equal(counts, rowCounts(t, db)) {
 			t.Fatal("重跑改变历史或行数")
 		}
 	}

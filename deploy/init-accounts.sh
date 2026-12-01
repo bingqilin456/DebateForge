@@ -14,6 +14,6 @@ migrator_password="$(cat /run/secrets/migrator_password)"
 bash /opt/siyige/mysql-client.sh root <<SQL
 CREATE USER 'siyige_deploy_app'@'%' IDENTIFIED BY '${app_password}';
 CREATE USER 'siyige_deploy_migrator'@'%' IDENTIFIED BY '${migrator_password}';
-GRANT SELECT, INSERT, CREATE, ALTER, INDEX, REFERENCES ON \`siyige\_deploy\`.* TO 'siyige_deploy_migrator'@'%';
+GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON \`siyige\_deploy\`.* TO 'siyige_deploy_migrator'@'%';
 SQL
 )

@@ -34,7 +34,7 @@ pwsh -NoProfile -File infra/sse/start-local.ps1 -PasswordFile '<当前固定测�
 
 触发步骤见下文 **B1 手工触发与查询**：失败账号每个新会话首次策略 503 并持久 failed，查询版本后明确点击重试才成功；延迟账号生成约 8 秒，期间另一标签页/HTTP 客户端 GET 为 generating，重复 POST 为 202。前端同一面板的防重锁不应为了观察 202 而移除。首次悬挂请求保持到返回，再查询 completed；已 completed 会话不重新生成，复测需新会话并保留数据。
 
-本轮已在上述固定 test 地址/库及 Fake 下用独占新数据卷实测 HTTP/Service/Repository，结果见 [装配记录的固定 test 复核](../../docs/acceptance/P3_A_STRATEGY_FAKE_ACCEPTANCE.md#整合后固定-test-目标复核)。这不是 B 浏览器补测通过，也不改变正式配额。
+本轮已在上述固定 test 地址/库及 Fake 下用独占新数据卷实测 HTTP/Service/Repository，结果见 [装配记录的固定 test 复核](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/P3_A_STRATEGY_FAKE_ACCEPTANCE.md#整合后固定-test-目标复核)。这不是 B 浏览器补测通过，也不改变正式配额。
 
 ## 独占 demo 精确资源与启动
 
@@ -108,4 +108,4 @@ docker --context desktop-linux compose -f infra/strategy-fake/compose.yaml stop 
 
 普通后端检查清除 SIYIGE_INTEGRATION/SIYIGE_MIGRATION_TEST，AI_MODE=disabled，执行 `go test ./...`、`go vet ./...`、`go build ./...`。专用 HTTP 探针承担本次实际 MySQL/Service/Repository/Gate 端到端验证；不把 demo 库传入固定 13307 测试入口。
 
-实际结果见 [本次交接](../../docs/acceptance/P3_A_STRATEGY_FAKE_ACCEPTANCE.md)。无新增依赖或迁移；Compose 复用现有版本。Windows Demo Bash 的 LF 检出规则已补齐。
+实际结果见 [本次交接](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/P3_A_STRATEGY_FAKE_ACCEPTANCE.md)。无新增依赖或迁移；Compose 复用现有版本。Windows Demo Bash 的 LF 检出规则已补齐。

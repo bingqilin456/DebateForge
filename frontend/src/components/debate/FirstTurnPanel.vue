@@ -1,65 +1,137 @@
 <script setup lang="ts">
+import { ApiError } from '../../api/client'
 import { USER_CONTENT_MAX_CHARS } from '../../shared/limits'
-import { locateAnnotationMarker, locateQuoteText } from '../../shared/locateQuote'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Button, Switch } from '@arco-design/web-vue'
+import { Button, Modal } from '@arco-design/web-vue'
 import { AI_STYLE_LABELS } from '../../debate/styles'
 import type { AuthState } from '../../auth/state'
-import { createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
-import { createAnnotationApi } from '../../api/annotations'
-import { createReviewApi } from '../../api/review'
+import { createDebate, createDebateApi, hasNonWhitespace, isEntityId } from '../../api/debate'
 import { createFirstTurnState } from '../../debate/firstTurn'
-import { createReviewState } from '../../debate/review'
-import type { AnnotationItem, ReviewQuote } from '../../types/api'
-import AnnotationPanel from './AnnotationPanel.vue'
-import AnnotatedText from './AnnotatedText.vue'
-import ReviewPanel from './ReviewPanel.vue'
-import ReviewSharing from './ReviewSharing.vue'
-import RepracticePanel from './RepracticePanel.vue'
-import JuryPanel from './JuryPanel.vue'
-import SummaryPanel from './SummaryPanel.vue'
-import StrategyPanel from './StrategyPanel.vue'
-import { localFramework, sampleArguments, useArena } from '../../debate/arena'
+import { localFrameworks, sampleArguments, useArena } from '../../debate/arena'
 import { useArenaVoice } from '../../debate/arenaVoice'
 import { playArenaSound } from '../../debate/arenaSound'
+import { scrollMarkIntoCenter } from '../../utils/scrollToMark'
+import ArenaIcon from './ArenaIcon.vue'
+import ArenaProgress from './ArenaProgress.vue'
+import AnnotatedText from './AnnotatedText.vue'
+import SafeMarkdown from '../SafeMarkdown.vue'
+import AnnotationPanel from './AnnotationPanel.vue'
+import { createAnnotationApi } from '../../api/annotations'
+import type { AnnotationItem, MessageRole, Debate, PersonalModelStatus } from '../../types/api'
+import { ANNOTATION_STYLES, annotationEntryKey, projectAnnotations } from '../../debate/annotations'
 
-const props = defineProps<{ auth: AuthState; route: string; focusReport?: boolean }>()
+const props = defineProps<{ auth: AuthState; route: string; modelStatus?: PersonalModelStatus }>()
 const emit = defineEmits<{
   'new-practice': []
   'open-history': []
-  'cup-changed': []
+  restarted: [debate: Debate]
+  'restart-pending': [pending: boolean]
 }>()
 const api = createDebateApi(props.auth.client)
-// 批注与轮次共用同一认证客户端；它只在详情就绪后读取，不自动补做。
 const annotationApi = createAnnotationApi(props.auth.client)
-// 复盘同样是独立能力：读取已有状态，只有用户显式点击才生成或重试。
-const reviewApi = createReviewApi(props.auth.client)
 const panel = createFirstTurnState(api)
-const review = createReviewState(reviewApi)
 const {
   detail, busy, uncertain, draft, notice, id, streamText, streaming, streamRound,
-  nextRound, canSend, canRetryTurn, canRetrySummary,
+  nextRound, canSend, canRetryTurn,
 } = panel
-const {
-  status: reviewStatus, loading: reviewLoading, busy: reviewBusy, notice: reviewNotice,
-  unavailable: reviewUnavailable, canGenerate: canGenerateReview, canRetry: canRetryReview,
-} = review
 const input = ref('')
-const juryOpen = ref(false)
-const focusedReportId = ref<string | null>(null)
+const feedRef = ref<HTMLElement | null>(null)
+const followFeed = ref(true)
+const railTab = ref<'coach' | 'clash' | 'stream'>('coach')
+const annotationPanelRef = ref<InstanceType<typeof AnnotationPanel> | null>(null)
+const annotationItems = ref<Map<string, AnnotationItem[]>>(new Map())
+const selectedAnnotation = ref<string | null>(null)
+const showAnnotations = ref(true)
+const draftNotice = ref('')
+const frameworkDialog = ref(false)
+const timing = ref<{ round: number; start: number; first: number; elapsed: number }>()
+const streamLog = ref<string[]>([])
+const optimistic = ref<{ round: number; content: string; createdAt: string } | null>(null)
+let loadedSessionId = ''
+let lastAnnotationCount = 0
+const ARENA_DRAFT_PREFIX = 'siyige.arena.draft.'
+let suppressDraftSave = false
+let lastDraftKey = ''
+const outputRate = computed(() => {
+  const sample = timing.value
+  if (!sample?.first || sample.elapsed <= sample.first) return null
+  const turn = detail.value?.turns.find(item => item.round_no === sample.round && item.status === 'completed')
+  return turn?.output_tokens == null ? null : turn.output_tokens * 1000 / (sample.elapsed - sample.first)
+})
+const alignment = computed(() => {
+  let total = 0
+  let matched = 0
+  for (const message of detail.value?.turns.flatMap(turn => turn.messages) ?? []) {
+    const items = annotationItems.value.get(message.id) ?? []
+    total += items.length
+    matched += projectAnnotations(message.content, items).resolved.length
+  }
+  return total ? Math.round(matched * 100 / total) : null
+})
+const secondsLeft = ref(120)
+const timerRunning = ref(false)
+const timerNotice = ref('')
+let timer: ReturnType<typeof setInterval> | undefined
+
 const completedRounds = computed(() => detail.value?.debate.completed_rounds ?? 0)
 const { arena, current: momentum, hint, pending: arenaPending, arenaLoading, error: arenaError, assist } =
   useArena(props.auth.client, id, completedRounds, nextRound)
-const draftNotice = ref('')
-const frameworkDialog = ref(false)
-const focusView = ref<'coach' | 'graph' | 'progress'>('coach')
+const engineLabel = computed(() => {
+  const status = props.modelStatus
+  if (status?.enabled && status.configured) {
+    const provider = { deepseek: 'DeepSeek', openai: 'OpenAI', doubao: '豆包', custom: '自定义模型' }[status.provider ?? 'custom']
+    const model = status.alias || status.model
+    return model ? `${provider} · ${model}` : provider
+  }
+  if (arena.value.rounds.some(round => round.source === 'ai' || round.graph_source === 'ai')) return '服务端 AI 引擎'
+  return '本地演示引擎'
+})
 const speech = useArenaVoice(text => {
   if (canAdjustDraft.value) setDraft(input.value ? `${input.value}\n${text}` : text)
 })
 const { listening, voiceNotice, toggleVoice, stopVoice } = speech
-const timing = ref<{ start: number; first: number; elapsed: number; chars: number } | null>(null)
-const cupStageNames: Record<string, string> = { prelim: '初赛', quarter: '复赛', semi: '半决赛', final: '决赛' }
-const cupStage = computed(() => cupStageNames[detail.value?.debate.cup_stage ?? ''])
+
+const routineNotice = computed(() => /^已完成 \d+ \/ \d+ 轮，请继续发送第 \d+ 轮发言。$/.test(notice.value))
+const roundIndex = computed(() => Math.min(Math.max((nextRound.value ?? 1) - 1, 0), localFrameworks.length - 1))
+const strongDraft = computed(() => sampleArguments.strong[roundIndex.value] ?? sampleArguments.strong[0]!)
+const flawedDraft = computed(() => sampleArguments.flawed[roundIndex.value] ?? sampleArguments.flawed[0]!)
+const frameworkDraft = computed(() => localFrameworks[roundIndex.value] ?? localFrameworks[0])
+const restarting = ref(false)
+const restartError = ref('')
+const restartUncertain = ref(false)
+const locked = computed(() => busy.value || restarting.value || props.auth.state.pending)
+async function restart() {
+  const debate = detail.value?.debate
+  if (!debate || locked.value || restartUncertain.value) return
+  const topic: { neon_topic_id: string } | { topic_id: string } | { custom_topic: { title: string; background: string } } = debate.neon_topic_id
+    ? { neon_topic_id: debate.neon_topic_id }
+    : debate.topic.id ? { topic_id: debate.topic.id } : { custom_topic: { title: debate.topic.title, background: debate.topic.description } }
+  restarting.value = true
+  emit('restart-pending', true)
+  restartError.value = ''
+  try {
+    const created = await createDebate({ ...topic, user_stance: debate.user_stance, ai_style: debate.ai_style,
+      difficulty: debate.difficulty, practice: debate.practice, cup_stage: debate.cup_stage,
+      neon_opponent_id: debate.neon_opponent_id }, props.auth.client)
+    if (active) emit('restarted', created)
+  } catch (error) {
+    if (!active) return
+    restartUncertain.value = !(error instanceof ApiError && error.kind === 'http' && [400, 401, 403, 404, 429].includes(error.status ?? 0))
+    restartError.value = restartUncertain.value ? '未能确认新局是否创建，请先查看历史。' : error instanceof ApiError ? error.message : '新局创建失败。'
+  } finally {
+    restarting.value = false
+    emit('restart-pending', false)
+  }
+}
+const count = computed(() => [...input.value].length)
+const activeDraftKey = computed(() => {
+  const debateId = detail.value?.debate.id
+  const round = nextRound.value
+  return debateId && round !== null ? `${ARENA_DRAFT_PREFIX}${debateId}.${round}` : ''
+})
+const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null)
+const sendable = computed(() => canSend.value && !locked.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
+const timerText = computed(() => `${String(Math.floor(secondsLeft.value / 60)).padStart(2, '0')}:${String(secondsLeft.value % 60).padStart(2, '0')}`)
 const streamStatus = computed(() => {
   if (streaming.value) return '正在接收 AI 回复'
   if (busy.value) return '正在处理请求'
@@ -68,6 +140,174 @@ const streamStatus = computed(() => {
   if (detail.value?.turns.at(-1)?.status === 'failed') return '等待重试'
   return nextRound.value === null ? '等待会话状态' : `第 ${nextRound.value} 轮 · 等待发言`
 })
+const initialId = /^#debate=([1-9]\d{0,19})$/.exec(props.route)?.[1]
+const invalidRoute = Boolean(props.route && (!initialId || !isEntityId(initialId)))
+const stageItems = computed(() => {
+  const debate = detail.value?.debate
+  if (!debate) return []
+  return Array.from({ length: debate.total_rounds }, (_, index) => ({
+    round: index + 1,
+    label: index === 0 ? '一辩立论' : index === debate.total_rounds - 1 ? (debate.total_rounds === 3 ? '三辩结辩' : '四辩结辩') : index === 1 ? '二辩攻辩' : '自由交锋',
+    short: index === 0 ? '立论' : index === debate.total_rounds - 1 ? '结辩' : index === 1 ? '攻辩' : '交锋',
+    objective: index === 0 ? '确立核心定义、价值判准与 2 个主论点' : index === debate.total_rounds - 1 ? '总结全场战场胜负，完成价值升华' : index === 1 ? '拆解对方前提，提出反例并巩固我方逻辑链' : '围绕核心争议点短兵相接，举证并反制谬误',
+  }))
+})
+const currentStageIndex = computed(() => {
+  const total = detail.value?.debate.total_rounds ?? 0
+  if (!total) return -1
+  return detail.value?.debate.status === 'completed'
+    ? total - 1
+    : Math.max(0, (nextRound.value ?? total) - 1)
+})
+const currentStage = computed(() => stageItems.value[currentStageIndex.value])
+const stageCompleted = (index: number) => detail.value?.debate.status === 'completed' || index < currentStageIndex.value
+const stageCurrent = (index: number) => detail.value?.debate.status !== 'completed' && index === currentStageIndex.value
+let active = true
+let lastFeedScrollTop = 0
+
+watch(id, value => {
+  if (value && active) {
+    history.replaceState(null, '', `${location.pathname}${location.search}#debate=${value}`)
+    addLog(`打开会话 #${value}`)
+  }
+})
+watch(draft, value => {
+  // 发送中的 draft 是服务端请求快照，不应把刚清空的输入框重新填回；
+  // 只有查询恢复出的待重发草稿才回填，避免用户误以为点击发送没有生效。
+  if (value && !busy.value && !streaming.value) input.value = value
+})
+watch(input, value => {
+  if (suppressDraftSave || !activeDraftKey.value) return
+  writeDraft(activeDraftKey.value, value)
+})
+watch(activeDraftKey, key => {
+  const previous = lastDraftKey
+  lastDraftKey = key
+  if (!key || key === previous || suppressDraftSave) return
+  if (previous && input.value) writeDraft(previous, input.value)
+  if (draft.value) {
+    input.value = draft.value
+    return
+  }
+  const saved = readDraft(key)
+  input.value = saved
+  if (!saved) return
+  draftNotice.value = '已恢复上次未发送的草稿。'
+}, { immediate: true, flush: 'post' })
+watch(nextRound, () => {
+  resetTimer()
+  frameworkDialog.value = false
+  draftNotice.value = ''
+  stopVoice()
+})
+watch(streamText, value => {
+  if (!timing.value || !value) return
+  const elapsed = performance.now() - timing.value.start
+  if (!timing.value.first) {
+    timing.value.first = elapsed
+    addLog(`AI 流式响应开始：${Math.round(elapsed)} ms 收到首段`)
+  }
+  timing.value.elapsed = elapsed
+}, { flush: 'sync' })
+
+watch(detail, value => {
+  if (!value || value.debate.id === loadedSessionId) return
+  loadedSessionId = value.debate.id
+  for (const turn of value.turns) {
+    clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
+  }
+  addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
+}, { immediate: true })
+
+watch(annotationItems, items => {
+  let total = 0
+  for (const list of items.values()) total += list.length
+  if (total > lastAnnotationCount) addLog(`教练扫描：累计命中 ${total} 条批注`)
+  lastAnnotationCount = total
+})
+
+function stamp() {
+  return new Date().toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+function addLog(text: string) {
+  streamLog.value.push(`[${stamp()}] ${text}`)
+}
+
+function readDraft(key: string) {
+  try {
+    return sessionStorage.getItem(key) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function writeDraft(key: string, value: string) {
+  try {
+    if (value) sessionStorage.setItem(key, value)
+    else sessionStorage.removeItem(key)
+  } catch {
+    return
+  }
+}
+
+function clearDraft(key: string) {
+  if (!key) return
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    return
+  }
+}
+
+async function submit() {
+  if (!sendable.value) return
+  stopVoice()
+  playArenaSound()
+  const round = nextRound.value
+  if (round === null) return
+  const draftKey = activeDraftKey.value
+  const content = draft.value || input.value
+  if (!hasNonWhitespace(content)) return
+  optimistic.value = { round, content, createdAt: new Date().toISOString() }
+  suppressDraftSave = true
+  input.value = ''
+  followFeed.value = true
+  timing.value = { round, start: performance.now(), first: 0, elapsed: 0 }
+  addLog(`第 ${round} 轮提交发言（${[...content].length} 字）`)
+  addLog('教练扫描：开始生成本轮批注与攻防建议')
+  await nextTick()
+  await scrollFeedToBottom()
+  try {
+    await panel.submit(content)
+  } finally {
+    suppressDraftSave = false
+  }
+  if (!active) return
+  const turn = detail.value?.turns.find(item => item.round_no === round)
+  if (!turn) {
+    // 服务端明确拒绝或尚未落库：撤回乐观气泡并把原文还给输入框，绝不丢字。
+    optimistic.value = null
+    input.value = content
+    writeDraft(draftKey, content)
+    addLog('本轮未确认落库，已恢复发言草稿')
+  } else {
+    clearDraft(draftKey)
+    optimistic.value = null
+    const completed = turn.status === 'completed'
+    addLog(completed ? `第 ${round} 轮已保存，AI 流式响应结束` : `第 ${round} 轮状态待确认，可查询会话`)
+  }
+}
+
+function submitShortcut(event: KeyboardEvent) {
+  if (event.isComposing || !event.ctrlKey) return
+  event.preventDefault()
+  void submit()
+}
+
+function newPractice() {
+  emit('new-practice')
+}
 
 function setDraft(value: string) {
   draftNotice.value = ''
@@ -89,37 +329,30 @@ async function requestDraft(action: 'teammate' | 'framework') {
   }
 }
 
+function updateAnnotationItems(items: Map<string, AnnotationItem[]>) {
+  annotationItems.value = items
+}
+
+async function focusAnnotation(keys: string[]) {
+  selectedAnnotation.value = keys.includes(selectedAnnotation.value ?? '') ? selectedAnnotation.value : keys[0] ?? null
+  railTab.value = 'coach'
+  await nextTick()
+  await annotationPanelRef.value?.focusFromMarker()
+}
+
+async function locateAnnotation(key: string) {
+  selectedAnnotation.value = key
+  const marker = Array.from(feedRef.value?.querySelectorAll<HTMLElement>('[data-annotation-keys]') ?? [])
+    .find(element => element.dataset.annotationKeys?.split('\u0001').includes(key)) ?? null
+  const message = marker?.closest<HTMLElement>('[data-message-id]') ?? null
+  scrollMarkIntoCenter(feedRef.value, marker, message)
+  marker?.focus({ preventScroll: true })
+}
+
 function locateArenaMessage(messageId: string) {
-  const message = Array.from(transcript.value?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
+  const message = Array.from(feedRef.value?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
     .find(element => element.dataset.messageId === messageId)
-  if (!message) return
-  const text = message.querySelector('[data-message-content]')?.textContent
-  if (text) locateQuoteText(transcript.value, messageId, 0, [...text].length)
-}
-// 场中批注开关只控展示，不控生成与保存。
-const showAnnotations = ref(true)
-const showCoach = computed(() => focusView.value === 'coach')
-// 侧栏暴露 messageItems/focusFromMarker：标记点击后由它展开并聚焦对应解释。
-const annotationPanel = ref<InstanceType<typeof AnnotationPanel> | null>(null)
-const transcript = ref<HTMLElement | null>(null)
-const following = ref(true)
-const secondsLeft = ref(120)
-const timerRunning = ref(false)
-const timerNotice = ref('')
-let timer: ReturnType<typeof setInterval> | undefined
-
-function followLatest() {
-  if (following.value && transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight
-}
-
-function onTranscriptScroll() {
-  const element = transcript.value
-  if (element) following.value = element.scrollHeight - element.scrollTop - element.clientHeight <= 24
-}
-
-function jumpToLatest() {
-  following.value = true
-  followLatest()
+  if (message) scrollMarkIntoCenter(feedRef.value, null, message)
 }
 
 function pauseTimer() {
@@ -149,579 +382,451 @@ function toggleTimer() {
   }, 1000)
 }
 
-const timerText = computed(() => `${String(Math.floor(secondsLeft.value / 60)).padStart(2, '0')}:${String(secondsLeft.value % 60).padStart(2, '0')}`)
-const roundLabels = computed(() => {
-  const debate = detail.value?.debate
-  if (!debate) return []
-  const labels = debate.mode === 'quick_3' ? ['立论', '攻辩', '结辩'] : ['立论', '攻辩', '交锋', '结辩']
-  return Array.from({ length: debate.total_rounds }, (_, index) => labels[index] ?? `第 ${index + 1} 轮`)
-})
-
-function jumpToReview() {
-  if (detail.value?.debate.status === 'completed') focusedReportId.value = detail.value.debate.id
-  const workbench = transcript.value?.closest('.debate-main')
-  const target = workbench?.querySelector<HTMLElement>('[data-match-review]')
-    ?? workbench?.querySelector<HTMLElement>('[data-completed-summary]')
-  target?.scrollIntoView?.({ block: 'start' })
-}
-
-watch(nextRound, resetTimer)
-watch([detail, streamText], followLatest, { flush: 'post' })
-watch(() => props.focusReport && detail.value?.debate.status === 'completed', ready => {
-  if (ready) jumpToReview()
-}, { flush: 'post' })
-const repracticePanel = ref<InstanceType<typeof RepracticePanel> | null>(null)
-
-function canRepractice(quote: ReviewQuote | null) {
-  return !!quote?.resolved && !!detail.value?.turns.some(turn =>
-    turn.messages.some(message => message.id === quote.message_id && message.role === 'user'))
-}
-
-function prepareRepractice(improvement: string, quote: ReviewQuote | null) {
-  if (!quote || !canRepractice(quote) || quote.start_cp === null || quote.end_cp === null) return
-  const located = locateQuoteText(transcript.value, quote.message_id, quote.start_cp, quote.end_cp)
-  if (located?.quote !== quote.quote) return
-  void repracticePanel.value?.prepare({
-    message_id: quote.message_id, start_cp: quote.start_cp, end_cp: quote.end_cp, quote: quote.quote, goal: improvement,
-  })
-}
-
-function reviseMessage(messageId: string, content: string) {
-  const annotation = messageAnnotations(messageId).find(item => item.anchor.resolved && item.improvement)
-  const anchor = annotation?.anchor
-  const goal = annotation?.improvement ?? '让这段发言的论点和理由更清晰。'
-  const fullText: ReviewQuote = {
-    message_id: messageId, quote: content, start_cp: 0, end_cp: [...content].length, resolved: true,
-  }
-  prepareRepractice(goal, anchor ?? fullText)
-}
-
-function messageAnnotations(messageId: string): AnnotationItem[] {
-  return annotationPanel.value?.messageItems(messageId) ?? []
-}
-
-/** 标记点击：把该段全部条目键交给侧栏，由侧栏展开并聚焦第一条解释。 */
-function onMarkerSelect(keys: string[]) {
-  focusView.value = 'coach'
-  void nextTick(() => annotationPanel.value?.focusFromMarker(keys))
-}
-
-function locateAnnotation(key: string) {
-  locateAnnotationMarker(transcript.value, key)
-}
-
-/**
- * 把复盘引用定位到正式消息原文。
- *
- * 落点语义与视觉已收敛到 shared/locateQuote + styles/theme.css，和争点卡预览共用同一套：
- * 坐标是 Unicode 码点半开区间，命中后只给整段原文加外框，不改动原文、不复制第二份文本。
- */
-function locateReviewQuote(messageId: string, startCp: number, endCp: number) {
-  locateQuoteText(transcript.value, messageId, startCp, endCp)
-}
-
-const locked = computed(() => busy.value || props.auth.state.pending)
-const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null)
-const count = computed(() => [...input.value].length)
-const sendable = computed(() => canSend.value && !locked.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
-const initialId = /^#debate=([1-9]\d{0,19})$/.exec(props.route)?.[1]
-const invalidRoute = Boolean(props.route && (!initialId || !isEntityId(initialId)))
-let active = true
-
-watch(id, value => {
-  if (value && active) history.replaceState(null, '', `${location.pathname}${location.search}#debate=${value}`)
-})
-// 会话就绪后读取复盘状态；未完成会话也读取，但面板只在完赛后展示。
-// 生成入口完全由用户点击触发，这里绝不自动请求生成。
-watch(id, value => {
-  if (!value) return
-  void review.open(value)
-})
-watch(draft, value => {
-  if (value) input.value = value
-  else if (detail.value?.turns.length) input.value = ''
-})
-
-async function submit() {
-  if (!sendable.value) return
-  stopVoice()
-  playArenaSound()
-  timing.value = { start: performance.now(), first: 0, elapsed: 0, chars: 0 }
-  await panel.submit(draft.value || input.value)
-}
-
-watch(streamText, value => {
-  if (!timing.value || !value) return
-  const elapsed = performance.now() - timing.value.start
-  timing.value.first ||= elapsed
-  timing.value.elapsed = elapsed
-  timing.value.chars = [...value].length
-}, { flush: 'sync' })
-
-watch(nextRound, () => { frameworkDialog.value = false; draftNotice.value = ''; stopVoice() })
-
-function submitShortcut(event: KeyboardEvent) {
-  if (event.isComposing || !event.ctrlKey) return
-  event.preventDefault()
-  void submit()
-}
-
-function newPractice() {
-  emit('new-practice')
+function messageLabel(role: MessageRole, round: number) {
+  const stance = role === 'user' ? detail.value?.debate.user_stance : detail.value?.debate.ai_stance
+  const side = stance === 'pro' ? '正方' : '反方'
+  const name = role === 'user' ? '我方' : detail.value ? AI_STYLE_LABELS[detail.value.debate.ai_style] : 'AI 对手'
+  const speaker = ['一辩', '二辩', '三辩', '四辩'][round - 1] ?? ''
+  return `${side}${speaker}（${name}）`
 }
 
 function localTime(value: string) {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+  return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
+function feedAtBottom(element: HTMLElement) {
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= 12
+}
+function handleFeedScroll(event: Event) {
+  const element = event.currentTarget as HTMLElement
+  if (element.scrollTop < lastFeedScrollTop) followFeed.value = false
+  else if (feedAtBottom(element)) followFeed.value = true
+  lastFeedScrollTop = element.scrollTop
+}
+function handleFeedWheel(event: WheelEvent) {
+  if (event.deltaY < 0) followFeed.value = false
+}
+function handleFeedTouch() {
+  followFeed.value = false
+}
+async function scrollFeedToBottom() {
+  await nextTick()
+  if (feedRef.value) {
+    feedRef.value.scrollTop = feedRef.value.scrollHeight
+    lastFeedScrollTop = feedRef.value.scrollTop
+  }
+  followFeed.value = true
+}
+async function keepFeedPosition() {
+  const element = feedRef.value
+  if (!element || !followFeed.value) return
+  await scrollFeedToBottom()
+}
+watch([() => detail.value?.turns.length, streamText], () => { void keepFeedPosition() })
 
 onMounted(() => {
   if (initialId && !invalidRoute) void panel.open(initialId)
 })
-onUnmounted(() => { active = false; pauseTimer(); panel.dispose(); review.dispose() })
+onUnmounted(() => {
+  active = false
+  pauseTimer()
+  stopVoice()
+  panel.dispose()
+})
 </script>
 
 <template>
   <section v-if="invalidRoute" class="card">
     <h2>会话地址无效</h2>
-    <Button @click="newPractice">返回选题</Button>
+    <button type="button" class="empty-secondary" @click="newPractice">返回选题</button>
   </section>
   <template v-else>
-    <p v-if="notice" class="panel-notice" role="status" aria-live="polite">{{ notice }}</p>
     <section v-if="!id" class="card">
       <h2>开始一次辩论练习</h2>
       <p>请前往辩题列表选择辩题、立场和流派。</p>
       <div class="heading-actions">
-        <Button type="primary" :disabled="locked" @click="newPractice">开始新的练习</Button>
-        <Button data-open-history :disabled="locked" @click="emit('open-history')">查看历史会话</Button>
+        <button type="button" class="empty-start" :disabled="locked" @click="newPractice">开始新的练习</button>
+        <button type="button" class="empty-secondary" data-open-history :disabled="locked" @click="emit('open-history')">查看历史会话</button>
       </div>
     </section>
 
-    <div v-else class="neon-arena">
-      <section class="neon-match-card" :aria-busy="busy">
-        <div class="neon-match-top">
-          <div class="neon-match-title">
-            <div v-if="detail" class="neon-tags">
-              <span v-if="cupStage" class="gold">思弈杯 · {{ cupStage }}</span>
-              <span v-if="arena.practice || detail.debate.practice" data-practice-label>本地练习 · 不计正式积分</span>
-              <span v-if="detail.debate.status === 'completed'">已完成</span>
-              <span :class="detail.debate.user_stance">我方：{{ detail.debate.user_stance === 'pro' ? '正方' : '反方' }}</span>
-              <span :class="detail.debate.ai_stance">
-                AI {{ detail.debate.ai_stance === 'pro' ? '正方' : '反方' }}：{{ detail.debate.opponent_name || AI_STYLE_LABELS[detail.debate.ai_style] }}
-              </span>
+    <section v-else class="arena-shell card" :aria-busy="busy" aria-label="竞技场工作区">
+      <header class="arena-score-card" data-arena-score-card>
+        <div class="debate-heading">
+          <div>
+            <div v-if="detail" class="meta-tags">
+              <span class="meta-tag">{{ detail.debate.mode === 'standard_4' ? '四轮标准赛' : '三轮快速赛' }}</span>
+              <span class="meta-tag">{{ detail.debate.status === 'completed' ? '已完成' : '进行中' }}</span>
+              <span class="meta-tag" :class="detail.debate.user_stance">我方：{{ detail.debate.user_stance === 'pro' ? '正方' : '反方' }}</span>
+              <span class="meta-tag" :class="detail.debate.ai_stance" :data-ai-style="detail.debate.ai_style">AI {{ detail.debate.ai_stance === 'pro' ? '正方' : '反方' }}：{{ AI_STYLE_LABELS[detail.debate.ai_style] }}</span>
+              <span class="sr-only">会话 {{ id }}</span>
             </div>
-            <h1>{{ detail?.debate.topic.title ?? '正在读取会话' }}</h1>
+            <h2>{{ detail?.debate.topic.title ?? '正在读取会话' }}</h2>
           </div>
-          <div class="neon-match-actions">
-            <div v-if="detail?.debate.status === 'active'" class="neon-timer-control">
-              <span aria-hidden="true">◷</span>
-              <strong>{{ timerText }}</strong>
-              <Button size="small" :aria-label="timerRunning ? '暂停计时' : '开始计时'" :disabled="!secondsLeft" @click="toggleTimer">
-                {{ timerRunning ? 'Ⅱ' : '▷' }}
-              </Button>
-              <Button size="small" aria-label="重置计时" @click="resetTimer">↻</Button>
+          <div class="heading-actions">
+            <div v-if="detail?.debate.status === 'active'" class="unavailable-tool" data-timer>
+              <ArenaIcon name="timer" :size="16" />
+              <span class="timer-display">{{ timerText }}</span>
+              <button type="button" :aria-label="timerRunning ? '暂停计时' : '开始计时'" :disabled="!secondsLeft" @click="toggleTimer">
+                <ArenaIcon :name="timerRunning ? 'pause' : 'play'" :size="14" />
+              </button>
+              <button type="button" aria-label="重置计时" @click="resetTimer"><ArenaIcon name="rotate-ccw" :size="14" /></button>
             </div>
-            <Button size="small" :disabled="locked" @click="newPractice">开始新的练习</Button>
-            <Button size="small" :disabled="locked" @click="panel.refresh">查询状态</Button>
+            <Button :disabled="locked" @click="panel.refresh"><ArenaIcon name="refresh-cw" :size="14" />查询状态</Button>
+            <Button :disabled="locked" @click="newPractice"><ArenaIcon name="shuffle" :size="14" />换辩题</Button>
+            <Button :disabled="locked || !detail || restartUncertain" :loading="restarting" @click="restart"><ArenaIcon name="rotate-ccw" :size="14" />重开本局</Button>
           </div>
         </div>
+        <p v-if="restartError" role="alert">{{ restartError }}</p>
         <p v-if="timerNotice" class="muted" role="status">{{ timerNotice }}</p>
-        <div v-if="detail" class="neon-step-row">
-          <ol class="neon-stepper" aria-label="单场轮次">
-            <li
-              v-for="(label, index) in roundLabels"
-              :key="index"
-              :class="{ current: index + 1 === nextRound, done: index < completedRounds }"
-              :aria-current="index + 1 === nextRound ? 'step' : undefined"
-            ><b>{{ index + 1 }}</b>{{ label }}</li>
-          </ol>
-          <div class="neon-momentum">
-            <div>
-              <strong>正方 {{ momentum?.pro_percent ?? 50 }}%</strong>
-              <span>实时说服力博弈</span>
-              <strong>{{ 100 - (momentum?.pro_percent ?? 50) }}% 反方气势</strong>
+        <div class="score-card-lower">
+          <div class="stage-track-wrap">
+            <ol v-if="detail" id="roundStepper" class="stage-track" data-stage-track aria-label="辩论阶段轨">
+              <template v-for="(stage, index) in stageItems" :key="stage.round">
+                <li v-if="index > 0" class="stage-separator" aria-hidden="true">›</li>
+                <li
+                  :class="['stage-item', { done: stageCompleted(index), current: stageCurrent(index) }]"
+                  :data-stage="stage.label"
+                >
+                  <span class="stage-dot">{{ stageCompleted(index) ? '✓' : stage.round }}</span>
+                  <span class="stage-name">{{ stage.label }}</span>
+                </li>
+              </template>
+            </ol>
+          </div>
+          <div class="score-summary">
+            <div class="momentum-head">
+              <span>正方气势 {{ momentum?.pro_percent ?? 50 }}%</span>
+              <span title="实时说服力博弈">{{ momentum ? '实时说服力博弈' : '暂用中立显示，等待气势数据' }}</span>
+              <span>{{ 100 - (momentum?.pro_percent ?? 50) }}% 反方气势</span>
             </div>
-            <div class="neon-momentum-bar" aria-hidden="true">
-              <i :style="{ width: (momentum?.pro_percent ?? 50) + '%' }"></i>
-              <i :style="{ width: (100 - (momentum?.pro_percent ?? 50)) + '%' }"></i>
+            <div class="momentum-empty" :aria-label="momentum ? '双方实时气势' : '暂无气势数据，当前显示中立比例'">
+              <span :style="{ flex: momentum?.pro_percent ?? 50 }"></span>
+              <span :style="{ flex: 100 - (momentum?.pro_percent ?? 50) }"></span>
             </div>
+            <span v-if="detail" class="sr-only">已完成 {{ detail.debate.completed_rounds }} / {{ detail.debate.total_rounds }} 轮</span>
           </div>
         </div>
-      </section>
+      </header>
 
-      <section v-if="detail" class="neon-workspace">
-        <article class="neon-stage debate-main" role="region" :aria-busy="busy" aria-label="首轮辩论面板">
-          <div class="neon-stage-head">
-            <div><span class="live-dot" aria-hidden="true"></span>{{ streamStatus }}</div>
-            <div class="neon-legend">
-              <span><i class="jade"></i>我方亮点</span>
-              <span><i class="red"></i>我方漏洞</span>
-              <span><i class="gold-line"></i>论据补强</span>
-              <span><i class="violet"></i>敌方破绽</span>
-              <span><i class="blue"></i>敌方杀招</span>
+      <div class="arena-grid" data-arena-grid>
+        <main class="arena-main" aria-label="首轮辩论面板">
+          <div class="arena-statusbar">
+            <div>
+              <span class="status-dot" :class="{ live: streaming, done: detail?.debate.status === 'completed' }"></span>
+              <span :title="detail ? `已完成 ${detail.debate.completed_rounds} / ${detail.debate.total_rounds} 轮` : undefined">{{ streaming ? '正在接收回复' : detail?.debate.status === 'completed' ? '本场已完成' : currentStage ? `当前环节：第 ${currentStage.round} 轮 · ${currentStage.label} — ${currentStage.objective}` : '正在读取阶段' }}</span>
+            </div>
+            <div class="annotation-legend" aria-label="批注图例">
+              <span><i class="annotation-swatch strength"></i>我方亮点</span>
+              <span><i class="annotation-swatch fallacy"></i>我方漏洞</span>
+              <span><i class="annotation-swatch evidence"></i>论据补强</span>
+              <span><i class="annotation-swatch weakness"></i>敌方破绽</span>
+              <span><i class="annotation-swatch threat"></i>敌方杀招</span>
             </div>
           </div>
-          <p class="muted neon-session-meta">
-            <span :data-ai-style="detail.debate.ai_style">流派：{{ AI_STYLE_LABELS[detail.debate.ai_style] }}（{{ detail.debate.ai_style }}）</span>
-            · 已完成 {{ completedRounds }} / {{ detail.debate.total_rounds }} 轮 · 会话 {{ id }}
-          </p>
-          <div ref="transcript" class="neon-feed debate-transcript" tabindex="0" aria-label="交锋记录" @scroll="onTranscriptScroll">
-            <div class="neon-chair">
-              <b>⚑ 主席台 · 赛制引导</b>
-              本场共 {{ detail.debate.total_rounds }} 轮。你代表「{{ detail.debate.user_stance === 'pro' ? '正方' : '反方' }}」。
-              <p v-if="detail.debate.topic.description">{{ detail.debate.topic.description }}</p>
-            </div>
-            <div v-if="!detail.turns.length && !streaming" class="neon-empty">
-              <div><strong>准备好了吗？</strong><p>从界定辩题中的关键概念开始，写下你的第一轮立论。</p></div>
-            </div>
-            <div v-for="turn in detail?.turns" :key="turn.id" class="turn-block" :data-round-no="turn.round_no">
-              <div class="round-title">第 {{ turn.round_no }} 轮（尝试 v{{ turn.attempt_version }}）</div>
-              <article
-                v-for="message in turn.messages"
-                :key="message.id"
-                :class="['message', message.role]"
-                :data-stance="message.role === 'user' ? detail?.debate.user_stance : detail?.debate.ai_stance"
-                :data-message-id="message.id"
-              >
-                <div class="message-label">{{ message.role === 'user' ? '你的发言' : 'AI 回复 · 仅供练习参考' }}</div>
-                <!-- 批注标记渲染在正式消息原文上，侧栏只放解释，不复制第二份原文。
-                     tabindex=-1 只允许程序化聚焦（复盘定位后把焦点交给该段原文），不进 Tab 顺序。 -->
-                <p data-message-content tabindex="-1">
-                  <AnnotatedText
-                    :content="message.content"
-                    :items="messageAnnotations(message.id)"
-                    :show-markers="showAnnotations"
-                    @select="onMarkerSelect"
-                  />
-                </p>
-                <time :datetime="message.created_at">{{ localTime(message.created_at) }}</time>
-                <Button v-if="detail?.debate.status === 'completed' && message.role === 'user' && !reviewUnavailable"
-                  type="text" size="mini" @click="reviseMessage(message.id, message.content)">
-                  修订并重评
-                </Button>
-              </article>
-              <p v-if="turn.status === 'generating'" class="turn-generating" role="status">
-                第 {{ turn.round_no }} 轮正在生成 AI 回复（v{{ turn.attempt_version }}）…
-              </p>
-              <div v-else-if="turn.status === 'failed'" class="turn-failed" role="alert">
-                <p>
-                  第 {{ turn.round_no }} 轮生成未完成（错误码：{{ turn.error_code }} · 当前版本 v{{ turn.attempt_version }}），你的发言原文已保存。
-                </p>
-                <Button
-                  type="primary"
-                  data-retry-turn
-                  :disabled="locked || !canRetryTurn"
-                  :loading="busy"
-                  @click="panel.retryTurn"
+          <p v-if="notice" v-show="!routineNotice" class="notice-inline" role="status" aria-live="polite">{{ notice }}</p>
+
+          <div class="feed-wrap">
+            <div
+              id="debateFeed"
+              ref="feedRef"
+              class="speech-feed"
+              @scroll="handleFeedScroll"
+              @wheel.passive="handleFeedWheel"
+              @touchmove.passive="handleFeedTouch"
+            >
+              <div v-for="turn in detail?.turns" :key="turn.id" class="turn-block" :data-round-no="turn.round_no">
+                <article
+                  v-for="message in turn.messages"
+                  :key="message.id"
+                  :class="['message', message.role]"
+                  :data-message-id="message.id"
                 >
-                  重试第 {{ turn.round_no }} 轮（v{{ turn.attempt_version }}）
-                </Button>
+                  <div class="message-heading">
+                    <div>
+                      <span class="message-label" :title="message.role === 'assistant' ? 'AI 回复 · 仅供练习参考' : undefined">{{ messageLabel(message.role, turn.round_no) }}</span>
+                      <span class="message-stage">第 {{ turn.round_no }} 轮 · {{ stageItems[turn.round_no - 1]?.short }}</span>
+                    </div>
+                    <time :datetime="message.created_at">{{ localTime(message.created_at) }}</time>
+                  </div>
+                  <div class="message-body" data-message-content tabindex="-1">
+                    <AnnotatedText
+                      v-if="annotationItems.get(message.id)?.length"
+                      :content="message.content"
+                      :items="annotationItems.get(message.id) ?? []"
+                      :show-markers="showAnnotations"
+                      :selected-key="selectedAnnotation"
+                      @select="focusAnnotation"
+                    />
+                    <SafeMarkdown v-else :content="message.content" />
+                  </div>
+                  <div v-if="annotationItems.get(message.id)?.length" class="message-tags">
+                    <button
+                      v-for="item in annotationItems.get(message.id)"
+                      :key="annotationEntryKey(item)"
+                      type="button"
+                      class="annotation-badge"
+                      :class="`tone-${ANNOTATION_STYLES[item.category].className}`"
+                      @click="focusAnnotation([annotationEntryKey(item)])"
+                    >[{{ ANNOTATION_STYLES[item.category].label }}] {{ item.label }}</button>
+                  </div>
+                </article>
+                <p v-if="turn.status === 'generating'" class="turn-generating" role="status">
+                  第 {{ turn.round_no }} 轮正在生成 AI 回复（v{{ turn.attempt_version }}）…
+                </p>
+                <div v-else-if="turn.status === 'failed'" class="turn-failed" role="alert">
+                  <p>
+                    第 {{ turn.round_no }} 轮生成未完成（错误码：{{ turn.error_code }} · 当前版本 v{{ turn.attempt_version }}），你的发言原文已保存。
+                  </p>
+                  <Button
+                    type="primary"
+                    data-retry-turn
+                    :disabled="locked || !canRetryTurn"
+                    :loading="busy"
+                    @click="panel.retryTurn"
+                  >
+                    重试第 {{ turn.round_no }} 轮（v{{ turn.attempt_version }}）
+                  </Button>
+                </div>
+              </div>
+              <article
+                v-if="optimistic && !detail?.turns.some(turn => turn.round_no === optimistic?.round)"
+                class="optimistic-bubble"
+                :data-optimistic-round="optimistic.round"
+              >
+                <div class="message-heading">
+                  <div>
+                    <span class="message-label">{{ messageLabel('user', optimistic.round) }}</span>
+                    <span class="message-stage">第 {{ optimistic.round }} 轮 · 已上屏，等待服务端确认</span>
+                  </div>
+                  <time :datetime="optimistic.createdAt">{{ localTime(optimistic.createdAt) }}</time>
+                </div>
+                <div class="message-body" data-message-content><SafeMarkdown :content="optimistic.content" /></div>
+              </article>
+              <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="AI 实时回复" :aria-busy="streaming">
+                <div class="stream-heading">
+                  <span class="message-label">AI 对手</span>
+                  <span class="stream-stage">第 {{ streamRound }} 轮 · 正在回应</span>
+                  <button type="button" class="stream-stop" data-stop-stream :disabled="props.auth.state.pending" @click="panel.cancelStream">
+                    停止
+                  </button>
+                </div>
+                <div class="stream-text" data-stream-text aria-live="polite">
+                  <SafeMarkdown :content="streamText || '正在组织回应…'" />
+                </div>
+              </section>
+              <div v-if="!detail?.turns.length && !streaming" class="feed-system-guide">
+                <span class="guide-seal"><ArenaIcon name="gavel" :size="18" /></span>
+                <div>
+                  <strong>本场你持{{ detail?.debate.user_stance === 'pro' ? '正方' : '反方' }} · 一辩立论</strong>
+                  <p>先确立核心定义、价值判准与 2 个主论点，再进入攻辩。发完首轮后，本引导会自动收起。</p>
+                </div>
               </div>
             </div>
-
-            <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="实时回复预览" :aria-busy="streaming">
-              <h3>第 {{ streamRound }} 轮 · 正在接收回复</h3>
-              <p class="muted">以下为临时片段，尚未确认保存；提交确认后才计入正式消息和完成轮数。</p>
-              <p class="stream-text" data-stream-text aria-live="polite">{{ streamText || '正在等待首个回复片段…' }}</p>
-              <Button data-stop-stream :disabled="props.auth.state.pending" @click="panel.cancelStream">停止等待并查询</Button>
-              <p class="muted">断线或停止等待后先查询已保存状态，不自动重新生成。</p>
-            </section>
+            <button v-if="!followFeed" type="button" class="jump-latest" data-jump-latest @click="scrollFeedToBottom"><ArenaIcon name="arrow-down" :size="14" />回到底部</button>
           </div>
-          <Button v-if="!following" class="jump-latest" @click="jumpToLatest">↓ 回到底部</Button>
 
-          <div class="neon-composer">
-            <form v-if="nextRound !== null" data-first-turn @submit.prevent="submit">
-              <div class="neon-quick-row" aria-label="辅助发言">
-                <span>队友/辅助：</span>
-                <Button class="quick-teammate" size="small" aria-label="AI 队友代打本轮" :disabled="!canAdjustDraft || !!arenaPending" :loading="arenaPending === 'teammate'" @click="requestDraft('teammate')">
-                  AI 队友代打本轮 <em aria-hidden="true">AI</em>
-                </Button>
-                <Button size="small" :disabled="!canAdjustDraft || !!arenaPending" @click="frameworkDialog = true">三段论框架（AI）</Button>
-                <span class="separator" aria-hidden="true"></span>
-                <Button class="quick-strong" size="small" :disabled="!canAdjustDraft" @click="setDraft(sampleArguments.strong)">预设高分辩词</Button>
-                <Button class="quick-flawed" size="small" :disabled="!canAdjustDraft" @click="setDraft(sampleArguments.flawed)">预设漏洞辩词</Button>
-                <Button size="small" :disabled="!canAdjustDraft && !listening" :aria-pressed="listening" @click="toggleVoice">
-                  {{ listening ? '停止语音输入' : '语音输入' }}
-                </Button>
+          <form v-if="detail && nextRound !== null" class="debate-composer" data-first-turn @submit.prevent="submit">
+            <div class="composer-tools" aria-label="原型辅助工具展示">
+              <span class="tool-label">队友/辅助：</span>
+              <button
+                type="button"
+                class="composer-tool tool-ai"
+                :disabled="!canAdjustDraft || Boolean(arenaPending)"
+                :aria-busy="arenaPending === 'teammate'"
+                @click="requestDraft('teammate')"
+              ><ArenaIcon name="users" :size="12" />AI 队友代打本轮 <small>AI</small></button>
+              <button
+                type="button"
+                class="composer-tool tool-framework"
+                :disabled="!canAdjustDraft || Boolean(arenaPending)"
+                @click="frameworkDialog = !frameworkDialog"
+              ><ArenaIcon name="layout-template" :size="12" />三段论框架 <small>AI</small></button>
+              <span class="tool-divider" aria-hidden="true">|</span>
+              <button type="button" class="composer-tool tool-strong" :disabled="!canAdjustDraft" @click="setDraft(strongDraft)">
+                <ArenaIcon name="sparkles" :size="12" />预设高分辩词
+              </button>
+              <button type="button" class="composer-tool tool-flawed" :disabled="!canAdjustDraft" @click="setDraft(flawedDraft)">
+                <ArenaIcon name="bug" :size="12" />预设漏洞辩词（测排雷）
+              </button>
+            </div>
+            <Modal
+              :visible="frameworkDialog"
+              :footer="false"
+              :hide-title="true"
+              modal-class="neon-framework-modal"
+              width="min(420px, calc(100vw - 24px))"
+              :esc-to-close="true"
+              @cancel="frameworkDialog = false"
+            >
+              <div class="framework-dialog">
+                <div class="framework-dialog-title">
+                  <span class="framework-dialog-icon"><ArenaIcon name="sparkles" :size="16" /></span>
+                  <strong>确认调用大模型生成三段论框架？</strong>
+                </div>
+                <p>将结合本场辩题与对手上轮观点，生成带留空槽位的三段论脚手架，可能消耗少量 API Token。本地模板无需调用模型。</p>
+                <div class="framework-dialog-actions">
+                  <button type="button" class="dialog-button" @click="frameworkDialog = false">取消</button>
+                  <button type="button" class="dialog-button" @click="frameworkDialog = false; setDraft(frameworkDraft)">用本地模板</button>
+                  <button type="button" class="dialog-button primary" :disabled="Boolean(arenaPending) || !canAdjustDraft" @click="requestDraft('framework')">确认调用 AI</button>
+                </div>
               </div>
-              <fieldset v-if="frameworkDialog" class="framework-options">
-                <legend>生成当前轮的三段论框架？</legend>
-                <p>确认后可能调用已配置的模型。本地框架无需调用模型。</p>
-                <Button size="small" @click="frameworkDialog = false">取消</Button>
-                <Button size="small" @click="frameworkDialog = false; setDraft(localFramework)">用本地框架</Button>
-                <Button size="small" :disabled="!!arenaPending || !canAdjustDraft" @click="requestDraft('framework')">确认生成</Button>
-              </fieldset>
-              <p v-if="draftNotice || voiceNotice || arenaError" role="status">{{ draftNotice || voiceNotice || arenaError }}</p>
-              <label for="first-content">{{ nextRound === 1 ? '第一轮发言' : '第 ' + nextRound + ' 轮发言' }}</label>
-              <div class="neon-input-row">
-                <div class="neon-textarea-wrap">
+            </Modal>
+            <p v-if="draftNotice || voiceNotice || arenaError" class="muted composer-notice" role="status">{{ draftNotice || voiceNotice || arenaError }}</p>
+            <label for="first-content">{{ nextRound === 1 ? '第一轮发言' : `第 ${nextRound} 轮发言` }}</label>
+            <div class="composer-row">
+              <div class="composer-input">
+                <div class="textarea-wrap">
                   <textarea
                     id="first-content"
                     v-model="input"
                     name="content"
                     rows="3"
-                    placeholder="输入本轮辩词，或使用上方的辅助工具"
                     :readonly="Boolean(draft)"
                     :disabled="locked || uncertain"
                     aria-describedby="content-help"
+                    placeholder="输入或语音口述你的本轮辩词（支持 Ctrl+Enter 发送），也可点击上方按钮一键填入示范论点…"
                     @keydown.enter="submitShortcut"
                   />
-                  <div id="content-help" class="neon-input-meta"><span>Ctrl+Enter 发送</span><span>{{ count }} / {{ USER_CONTENT_MAX_CHARS }} 字</span></div>
+                  <div class="textarea-footer">
+                    <span class="composer-shortcut">Ctrl + Enter 发送</span>
+                    <span class="char-count">{{ count }} 字</span>
+                  </div>
                 </div>
-                <Button type="primary" html-type="submit" class="neon-send" :disabled="!sendable" :loading="busy">
-                  {{ busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : '发送第 ' + nextRound + ' 轮' }}
+                <p id="content-help" class="sr-only">{{ count }} / {{ USER_CONTENT_MAX_CHARS }} 个 Unicode 字符；请围绕辩题表达你的论点。</p>
+              </div>
+              <div class="composer-actions">
+                <button
+                  type="button"
+                  class="composer-voice"
+                  :class="{ listening }"
+                  :disabled="!canAdjustDraft && !listening"
+                  :aria-pressed="listening"
+                  @click="toggleVoice"
+                >
+                  <ArenaIcon name="mic" :size="15" />
+                  <span>{{ listening ? '停止语音' : '语音输入' }}</span>
+                  <i v-if="listening" class="voice-pulse" aria-hidden="true"></i>
+                </button>
+                <Button
+                  type="primary"
+                  html-type="submit"
+                  class="composer-send"
+                  :disabled="!sendable"
+                  :loading="busy"
+                >
+                  <ArenaIcon name="send" :size="16" />
+                  {{ busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
                 </Button>
               </div>
-            </form>
-
-            <div v-if="detail?.debate.status === 'completed'" class="match-complete">
-              <strong>本场交锋已结束</strong>
-              <Button type="primary" @click="jumpToReview">查看本场复盘</Button>
             </div>
-            <SummaryPanel
-              v-if="detail && detail.debate.status === 'completed'"
-              :summary="detail.summary_status"
-              :busy="locked"
-              :can-retry="canRetrySummary"
-              :can-start="!locked && !uncertain && detail.summary_status.status === 'not_started'"
-              @retry="panel.retrySummary"
-              @start="panel.requestSummary"
-              data-completed-summary
-            />
+          </form>
 
-            <!-- V2-13 复盘独立于总结：只在完赛后出现，失败不影响原文与总结。
-                 服务端显式返回 available=false 表示本环境未开启切片：整个复盘区隐藏，
-                 不留可点击生成入口，也不显示“无复盘”误导文案。 -->
-            <p v-if="reviewNotice && !reviewUnavailable" class="panel-notice" role="status" aria-live="polite" data-review-notice>{{ reviewNotice }}</p>
-            <details v-if="id && detail?.debate.mode === 'standard_4' && detail.debate.status === 'completed'" @toggle="juryOpen ||= ($event.target as HTMLDetailsElement).open">
-              <summary>五维评分与裁判团</summary>
-              <JuryPanel v-if="juryOpen" :client="auth.client" :debate-id="id" :practice="detail.debate.practice" @settled="emit('cup-changed')" />
-            </details>
-            <ReviewPanel
-              v-if="detail && detail.debate.status === 'completed' && !reviewUnavailable"
-              data-match-review
-              :feedback-only="detail.debate.mode === 'standard_4'"
-              :review="reviewStatus"
-              :busy="locked || reviewBusy"
-              :loading="reviewLoading"
-              :can-generate="canGenerateReview && !locked && !uncertain"
-              :can-retry="canRetryReview && !locked && !uncertain"
-              :locate="locateReviewQuote"
-              :repractice="prepareRepractice"
-              :can-repractice="canRepractice"
-              @generate="review.generate"
-              @retry="review.retry"
-              @refresh="review.refresh()"
-            />
-            <ReviewSharing
-              v-if="id && detail?.debate.status === 'completed' && detail.debate.mode === 'standard_4' && (focusReport || focusedReportId === id)"
-              :key="id"
-              :client="auth.client"
-              :debate-id="id"
-            />
-            <RepracticePanel
-              v-if="id && detail?.debate.status === 'completed' && !reviewUnavailable"
-              :key="id"
-              ref="repracticePanel"
-              :client="auth.client"
-              :debate-id="id"
-            />
-          </div>
-        </article>
-
-        <aside class="neon-rail" aria-label="竞技场辅助">
-          <div class="neon-rail-tabs">
-            <Button size="small" :class="{ active: showCoach }" :aria-pressed="showCoach" @click="focusView = 'coach'">AI 教练</Button>
-            <Button size="small" :class="{ active: focusView === 'graph' }" :aria-pressed="focusView === 'graph'" @click="focusView = 'graph'">交锋图谱</Button>
-            <Button size="small" :class="{ active: focusView === 'progress' }" :aria-pressed="focusView === 'progress'" @click="focusView = 'progress'">AI 进度</Button>
-          </div>
-          <div v-show="showCoach" class="neon-rail-body">
-            <div class="neon-annotation-toggle">
-              <span id="annotation-toggle-label">显示批注</span>
-              <Switch v-model="showAnnotations" aria-labelledby="annotation-toggle-label" data-annotation-toggle size="small" />
+          <div v-if="detail?.debate.status === 'completed'" class="arena-finish">
+            <div class="finish-banner">
+              <span><ArenaIcon name="trophy" :size="20" /></span>
+              <div><strong>本场交锋已完成</strong><p>查看发言原文、逐句诊断与结构化总结。</p></div>
+              <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 →</a>
             </div>
+          </div>
+        </main>
+
+        <aside class="arena-rail" data-arena-rail aria-label="竞技场侧栏">
+          <div class="rail-tabs" role="tablist" aria-label="竞技场工具">
+            <button type="button" role="tab" :aria-selected="railTab === 'coach'" @click="railTab = 'coach'"><ArenaIcon name="bot" :size="14" />AI 教练</button>
+            <button type="button" role="tab" :aria-selected="railTab === 'clash'" @click="railTab = 'clash'"><ArenaIcon name="branch" :size="14" />交锋图谱</button>
+            <button type="button" role="tab" :aria-selected="railTab === 'stream'" @click="railTab = 'stream'"><ArenaIcon name="activity" :size="14" />AI 进度</button>
+          </div>
+          <div v-show="railTab === 'coach'" id="rail-coach" class="rail-content" role="tabpanel">
             <AnnotationPanel
+              v-if="detail && detail.debate.mode !== 'training_v2'"
+              ref="annotationPanelRef"
               v-show="showAnnotations"
-              ref="annotationPanel"
-              data-annotation-panel
               :detail="detail"
               :api="annotationApi"
               :disabled="locked || uncertain"
+              :selected-key="selectedAnnotation"
+              @items-change="updateAnnotationItems"
               @locate="locateAnnotation"
-            />
-            <details v-if="nextRound !== null" :key="nextRound" class="neon-tactical">
-              <summary><span class="hint-title">第 {{ nextRound }} 轮攻防锦囊</span><span>点击展开（防剧透）</span></summary>
-              <p v-if="hint">{{ hint.text }} <small>{{ hint.source === 'ai' ? 'AI 提炼' : '本地建议' }}</small></p>
-              <p v-else>{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或生成当前轮的提示。' }}</p>
-              <Button size="small" :loading="arenaPending === 'hints'" :disabled="locked || uncertain || !!arenaPending" @click="assist('hints')">AI 重新生成</Button>
-            </details>
-            <StrategyPanel :auth="auth" :detail="detail" :disabled="locked || uncertain" />
+              @select-key="key => { selectedAnnotation = key; annotationPanelRef?.focusFromMarker() }"
+            >
+              <button
+                type="button"
+                class="sr-only"
+                data-annotation-toggle
+                :aria-pressed="showAnnotations"
+                @click="showAnnotations = !showAnnotations"
+              >{{ showAnnotations ? '隐藏原文批注' : '显示原文批注' }}</button>
+              <details class="tactical-hints" :open="detail.turns.length === 0">
+                <summary>
+                  <strong><ArenaIcon name="lightbulb" :size="14" />第 {{ nextRound ?? detail.debate.completed_rounds }} 轮攻防锦囊</strong>
+                  <span class="tactical-grow">点击锦囊可填入输入框</span>
+                  <button
+                    type="button"
+                    class="tactical-regenerate"
+                    :disabled="!canAdjustDraft || Boolean(arenaPending)"
+                    @click.prevent.stop="assist('hints')"
+                  >{{ arenaPending === 'hints' ? '生成中…' : 'AI 重新生成' }}</button>
+                </summary>
+                <button
+                  v-if="hint"
+                  type="button"
+                  class="tactical-tip"
+                  :disabled="!canAdjustDraft"
+                  @click="setDraft(hint.text)"
+                >
+                  <SafeMarkdown :content="hint.text" inline />
+                  <small>{{ hint.source === 'ai' ? 'AI 提炼' : '本地建议' }}</small>
+                </button>
+                <p v-else class="tactical-empty">{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或让 AI 生成本轮提示。' }}</p>
+                <p v-if="arenaError" class="tactical-error" role="status">{{ arenaError }}</p>
+              </details>
+            </AnnotationPanel>
+            <div v-else-if="detail" class="coach-annotation-placeholder">
+              <div><strong><ArenaIcon name="highlighter" :size="14" />行内精准批注</strong></div>
+              <p>暂无本轮批注。</p>
+            </div>
           </div>
-          <div v-if="focusView === 'graph'" class="neon-rail-body">
-            <p v-if="!arena.rounds.length">首轮双方发言完成后，交锋图谱会在这里显示。</p>
-            <article v-for="round in arena.rounds" :key="round.round_no" class="graph-round">
-              <h4><button type="button" @click="locateArenaMessage(round.user_message_id)">第 {{ round.round_no }} 轮争点</button></h4>
-              <button type="button" @click="locateArenaMessage(round.user_message_id)">我方：{{ round.user_point }}</button>
-              <button type="button" @click="locateArenaMessage(round.assistant_message_id)">对方：{{ round.assistant_point }}</button>
-            </article>
+          <div v-if="railTab === 'clash'" id="rail-clash" class="rail-content" role="tabpanel">
+            <p class="clash-intro">实时提取双方核心交锋点（Clash Points），追踪每个争议战场的主导权变化。</p>
+            <div v-if="!arena.rounds.length" class="clash-empty">
+              <div><strong>交锋焦点</strong><span>等待本轮双方发言后更新</span></div>
+              <p class="pro"><strong>正</strong>暂无正方交锋数据</p>
+              <p class="con"><strong>反</strong>暂无反方交锋数据</p>
+            </div>
+            <template v-else>
+              <article v-for="(round, index) in arena.rounds" :key="round.round_no" class="graph-round">
+                <header class="graph-head">
+                  <strong>{{ round.clash_title || `焦点 ${index + 1}` }}</strong>
+                  <span>第 {{ round.round_no }} 轮争点</span>
+                  <span v-if="round.clash_status" class="clash-status">{{ round.clash_status }}</span>
+                  <small>源：本轮双方发言</small>
+                </header>
+                <button type="button" class="clash-side pro" @click="locateArenaMessage(round.user_message_id)">
+                  <span class="clash-badge">正</span>
+                  <span class="clash-body">{{ round.user_point }}</span>
+                </button>
+                <button type="button" class="clash-side con" @click="locateArenaMessage(round.assistant_message_id)">
+                  <span class="clash-badge">反</span>
+                  <span class="clash-body">{{ round.assistant_point }}</span>
+                </button>
+                <footer class="graph-foot">
+                  <span>关联第 {{ round.round_no }} 轮交锋</span>
+                  <button type="button" @click="locateArenaMessage(round.assistant_message_id)">跳转到本轮对话 →</button>
+                </footer>
+              </article>
+            </template>
           </div>
-          <div v-else-if="focusView === 'progress'" class="neon-rail-body">
-            <p>{{ streamStatus }}</p>
-            <details>
-              <summary>开发者模式</summary>
-              <p>浏览器 → 服务端 SSE → 陪练模型</p>
-              <p v-if="timing?.first">首段延迟 {{ Math.round(timing.first) }} ms · {{ Math.round(timing.chars * 1000 / Math.max(1, timing.elapsed)) }} 字/秒</p>
-              <p v-else>本次尚未收到回复片段。</p>
-            </details>
+          <div v-else-if="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel">
+            <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog" :engine-label="engineLabel">
+              {{ notice || (streaming ? 'AI 正在生成回复…' : `已完成 ${detail?.debate.completed_rounds ?? 0} / ${detail?.debate.total_rounds ?? 0} 轮`) }}
+            </ArenaProgress>
+            <p class="muted">{{ streamStatus }}</p>
           </div>
         </aside>
-      </section>
-    </div>
+      </div>
+    </section>
   </template>
 </template>
 
-<style scoped>
-.panel-notice { color: var(--app-accent); background: var(--app-info-bg); padding: 14px 18px; border-radius: var(--app-radius-control); white-space: pre-wrap; overflow-wrap: anywhere; }
-.muted { color: var(--app-text-muted); font-size: 13px; }
-.match-complete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; padding: 12px; color: var(--app-success-text); background: var(--app-success-bg); border-radius: var(--app-radius-panel); }
-.turn-block { margin-top: 20px; }
-.round-title { font-size: 13px; font-weight: 600; color: var(--app-accent); margin-bottom: 8px; }
-time { color: var(--app-text-muted); font-size: 12px; }
-.turn-generating { color: var(--app-accent); font-size: 14px; }
-.turn-failed { margin: 12px 0; padding: 16px; border: 1px solid var(--app-error-border); border-radius: var(--app-radius-panel); background: var(--app-error-bg); color: var(--app-error-text); }
-.turn-failed p { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.stream-preview { margin: 20px 0; padding: 18px; border: 1px dashed var(--app-info-border); border-radius: var(--app-radius-panel); background: var(--app-info-bg); }
-.stream-preview h3 { margin-top: 0; }
-.stream-text { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 3em; }
-.heading-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-
-/* 竞技场首屏沿用 Neon view-arena 的信息层级，业务组件仍由上方模板负责。 */
-.neon-arena {
-  --neon-ink: #18181b;
-  --neon-muted: #766d66;
-  --neon-line: #e5e0da;
-  --neon-soft-line: #eeeae5;
-  --neon-paper: #fff;
-  color: var(--neon-ink);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif;
-}
-.neon-match-card, .neon-stage, .neon-rail {
-  border: 1px solid var(--neon-line);
-  border-radius: 16px;
-  background: var(--neon-paper);
-  box-shadow: 0 5px 18px rgba(55, 45, 33, .05);
-}
-.neon-match-card { padding: 16px; }
-.neon-match-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; }
-.neon-match-title { min-width: 0; }
-.neon-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.neon-tags span { padding: 4px 8px; border: 1px solid var(--neon-line); border-radius: 7px; color: #6a625b; background: #f7f5f2; font-size: 11px; font-weight: 600; }
-.neon-tags .gold { color: #82601f; border-color: #ead6a5; background: #fff8e8; }
-.neon-tags .pro { color: #a13a30; border-color: #efc8c2; background: #fff3f1; }
-.neon-tags .con { color: #275fa5; border-color: #c7d9f1; background: #f0f6ff; }
-.neon-match-title h1 { margin: 0; font: 700 21px/1.35 Georgia, serif; overflow-wrap: anywhere; }
-.neon-session-meta { margin: 0; }
-.neon-session-meta { padding: 5px 14px; }
-.neon-match-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; }
-.neon-timer-control { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid var(--neon-line); border-radius: 10px; background: #faf9f7; }
-.neon-timer-control strong { min-width: 42px; text-align: center; font: 700 13px ui-monospace, monospace; }
-.neon-timer-control :deep(.arco-btn) { min-height: 28px; padding: 3px 5px; border: 0; border-radius: 6px; color: #756b64; background: transparent; }
-.neon-step-row { display: grid; grid-template-columns: minmax(0, 7fr) minmax(280px, 5fr); gap: 14px; align-items: center; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--neon-soft-line); }
-.neon-stepper { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; margin: 0; padding: 0; list-style: none; }
-.neon-stepper li { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px; border: 1px solid var(--neon-line); border-radius: 8px; color: #81776f; background: #faf8f5; font-size: 12px; white-space: nowrap; }
-.neon-stepper b { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #eeeae5; font-size: 10px; }
-.neon-stepper li.current { color: #fff; border-color: var(--neon-ink); background: var(--neon-ink); font-weight: 700; }
-.neon-stepper li.current b { color: var(--neon-ink); background: #fff; }
-.neon-stepper li.done { color: #287456; border-color: #c7e6d3; background: #eff9f3; }
-.neon-momentum > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 11px; }
-.neon-momentum strong:first-child { color: #a13a30; }
-.neon-momentum strong:last-child { color: #275fa5; }
-.neon-momentum span { color: #9a9088; }
-.neon-momentum-bar { display: flex; height: 9px; overflow: hidden; border-radius: 999px; background: var(--neon-line); box-shadow: inset 0 1px 2px #18181b20; }
-.neon-momentum-bar i:first-child { background: #d24c43; }
-.neon-momentum-bar i:last-child { background: #5188cc; }
-.neon-workspace { display: grid; grid-template-columns: minmax(0, 8fr) minmax(300px, 4fr); gap: 16px; margin-top: 16px; align-items: start; }
-.neon-stage { min-width: 0; min-height: 560px; overflow: hidden; display: flex; flex-direction: column; }
-.neon-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--neon-soft-line); background: #faf9f7; color: var(--neon-muted); font-size: 11px; }
-.live-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #18a66f; }
-.neon-legend { display: flex; flex-wrap: wrap; gap: 8px; }
-.neon-legend span { white-space: nowrap; }
-.neon-legend i { display: inline-block; width: 10px; height: 5px; margin-right: 3px; border-radius: 2px; }
-.neon-legend i.jade { background: #2d9e78; }
-.neon-legend i.red { background: #c9362b; }
-.neon-legend i.gold-line { background: #d5a32d; }
-.neon-legend i.violet { background: #7c4db2; }
-.neon-legend i.blue { background: #316eb8; }
-.neon-feed { flex: 1; min-height: 390px; max-height: max(420px, 62vh); overflow: auto; overscroll-behavior: contain; padding: 16px; }
-.neon-feed:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
-.neon-chair { padding: 13px 14px; border: 1px solid #eee5db; border-radius: 10px; color: #55483e; background: #faf7f3; line-height: 1.75; }
-.neon-chair b { color: #8d3e2c; }
-.neon-empty { display: grid; place-items: center; min-height: 240px; color: #9a9088; text-align: center; }
-.neon-empty strong { color: #655b53; font: 700 18px Georgia, serif; }
-.neon-empty span { margin-top: 8px; font-size: 13px; }
-.neon-arena .message { max-width: 82%; margin-top: 16px; padding: 13px 15px; border: 1px solid #e3d9cf; border-radius: 10px; line-height: 1.8; }
-.neon-arena .message[data-stance="pro"] { border-inline-start: 3px solid #c9362b; background: #fff4f2; }
-.neon-arena .message[data-stance="con"] { border-inline-start: 3px solid #5188cc; background: #f3f7fd; }
-.neon-arena .message.assistant { margin-inline-start: auto; }
-.neon-arena .message-label { font-size: 12px; font-weight: 700; }
-.neon-arena [data-stance="pro"] .message-label { color: #a13a30; }
-.neon-arena [data-stance="con"] .message-label { color: #275fa5; }
-.neon-arena .message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.neon-arena .message time { display: block; margin-top: 6px; }
-.neon-composer { padding: 13px; border-top: 1px solid var(--neon-line); background: #faf9f7; }
-.neon-quick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 10px; color: #847a72; font-size: 11px; }
-.neon-quick-row :deep(.arco-btn) { min-height: 30px; padding: 5px 8px; border: 1px solid var(--neon-line); border-radius: 7px; color: #655b53; background: #fff; font-size: 11px; }
-.neon-quick-row .quick-teammate { color: #275fa5; background: #eff6ff; border-color: #c7d9f1; }
-.neon-quick-row .quick-strong { color: #287456; background: #eff9f3; border-color: #c7e6d3; }
-.neon-quick-row em { padding: 1px 3px; border-radius: 3px; background: #eef5ff; color: #316eb8; font-size: 9px; font-style: normal; }
-.separator { width: 1px; height: 18px; margin: 0 2px; background: #d9d2cb; }
-.neon-input-row { display: flex; align-items: stretch; gap: 10px; }
-.neon-textarea-wrap { position: relative; flex: 1; min-width: 0; }
-.neon-textarea-wrap textarea { min-height: 86px; padding: 10px 12px 28px; border: 1px solid #d2cbc4; border-radius: 10px; resize: none; background: #fff; color: #3e3732; font-size: 13px; line-height: 1.7; }
-.neon-input-meta { position: absolute; inset: auto 11px 7px; display: flex; justify-content: space-between; color: #9a9088; font-size: 10px; pointer-events: none; }
-.neon-input-row .neon-send { align-self: stretch; height: auto; min-width: 122px; border-color: #c9362b; border-radius: 10px; color: #fff; background: #c9362b; font-weight: 700; box-shadow: 0 6px 14px #c9362b2e; }
-.neon-rail { min-width: 0; overflow: hidden; }
-.neon-rail-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 5px; border-bottom: 1px solid var(--neon-line); background: #faf9f7; }
-.neon-rail-tabs :deep(.arco-btn) { min-height: 35px; border: 0; border-radius: 8px; color: #746a62; background: transparent; font-size: 11px; font-weight: 600; }
-.neon-rail-tabs :deep(.arco-btn.active) { color: #4f3b2d; background: #fff; box-shadow: 0 1px 3px #18181b18; }
-.neon-rail-body { display: grid; gap: 14px; padding: 15px; }
-.neon-tactical { border: 1px solid #ead6a5; border-radius: 10px; overflow: hidden; background: #fff8e8; }
-.neon-tactical summary { padding: 11px 12px; color: #514034; cursor: pointer; font-size: 12px; font-weight: 700; }
-.neon-tactical summary span { float: right; color: #917448; font-size: 10px; font-weight: 400; }
-.neon-tactical p { margin: 0; padding: 0 12px 12px; color: #806646; font-size: 12px; line-height: 1.7; }
-.graph-round { padding-top: 8px; border-top: 1px solid var(--neon-soft-line); }
-.graph-round button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; border: 0; background: transparent; padding: 8px 0; }
-.framework-options { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--neon-line); border-radius: 10px; }
-.framework-options :deep(.arco-btn) { margin-inline-end: 6px; }
-@media (max-width: 980px) {
-  .neon-workspace { grid-template-columns: 1fr; }
-  .neon-rail { position: static; }
-  .neon-stage-head { align-items: flex-start; flex-direction: column; }
-}
-@media (max-width: 720px) {
-  .neon-match-top { flex-direction: column; }
-  .neon-match-actions { justify-content: flex-start; }
-  .neon-step-row { grid-template-columns: 1fr; }
-  .neon-stepper { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .neon-input-row { flex-direction: column; }
-  .neon-send { min-height: 44px; }
-  .neon-arena .message { max-width: 100%; }
-}
-
-.neon-chair, .neon-rail-body { overflow-wrap: anywhere; }
-.neon-chair p { margin: 4px 0 0; white-space: pre-wrap; }
-.neon-empty p { margin: 8px 0 0; font-size: 13px; }
-.neon-match-actions > .arco-btn { min-height: 34px; }
-.neon-annotation-toggle { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
-.neon-rail-body :deep(.strategy-card) { margin: 0; }
-.neon-tactical .hint-title { float: none; color: inherit; font-size: inherit; font-weight: inherit; }
-.neon-tactical > .arco-btn { margin: 0 12px 10px; }
-.neon-quick-row .quick-flawed { color: #a13a30; background: #fff3f1; border-color: #efc8c2; }
-.neon-composer label { display: block; margin: 6px 0; font-size: 13px; font-weight: 600; }
-.neon-textarea-wrap textarea { display: block; width: 100%; }
-.neon-input-row .neon-send:disabled { opacity: .62; }
-.jump-latest { align-self: center; margin: 8px; }
-@media (max-width: 720px) {
-  .neon-feed { min-height: 265px; max-height: 52vh; }
-  .neon-stage { min-height: 0; }
-}
-</style>
+<style scoped src="./arena.css"></style>
+<style scoped src="./arena-annotation-colors.css"></style>

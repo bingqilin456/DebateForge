@@ -71,8 +71,8 @@ func TestBuildAnnotationInputStructure(t *testing.T) {
 	req := annotationReq()
 	input := annotationInputFor(t, req)
 	prompt := input.Prompt
-	if prompt.Version != AnnotationPromptVersion || AnnotationPromptVersion != "annotation-v3" {
-		t.Fatalf("版本应为 annotation-v3，实际 %q", prompt.Version)
+	if prompt.Version != AnnotationPromptVersion || AnnotationPromptVersion != "annotation-v5" {
+		t.Fatalf("版本应为 annotation-v5，实际 %q", prompt.Version)
 	}
 	// system + 4 条正式消息 + 1 条触发指令；片段数量不影响消息条数。
 	if len(prompt.Messages) != 6 {
@@ -154,6 +154,22 @@ func TestAnnotationPromptCoachesCurrentPractitioner(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAnnotationPromptProtectsUserFacingText(t *testing.T) {
+	prompt := annotationInputFor(t, annotationReq()).Prompt
+	system := prompt.Messages[0].Content
+	for _, want := range []string{
+		"label、reason、improvement",
+		"禁止内部片段编号（如 f1、f13、f14）",
+		"英文 user/assistant",
+		"「我方/你方/正方」",
+		"「对方/反方」",
+	} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("批注系统提示词缺少面向辩手的展示约束 %q:\n%s", want, system)
+		}
 	}
 }
 
@@ -469,16 +485,50 @@ func TestAnnotationCatalogMergesShortSentences(t *testing.T) {
 	}
 }
 
+// 真实供应商会把批注 JSON 包进 ```json 围栏或加一句说明，只允许剥离包装。
+func TestParseAnnotationCandidatesStripsRealProviderWrappers(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	ids := selectableFragments(input.Catalog)
+	if len(ids) == 0 {
+		t.Fatal("示例缺少可选片段")
+	}
+	category := AnnotationStrength
+	if ids[0].Role == RoleAssistant {
+		category = AnnotationAIThreat
+	}
+	item := `{"fragment_id":"` + ids[0].ID + `","category":"` + category + `","label":"论证有效","reason":"理由充分。","improvement":"继续加强。"}`
+	body := `{"items":[` + item + `]}`
+	for _, raw := range []string{
+		"```json\n" + body + "\n```",
+		"以下是批注结果：\n```json\n" + body + "\n```\n请查收。",
+	} {
+		parse, err := ParseAnnotationCandidates(raw, input.Catalog)
+		if err != nil {
+			t.Fatalf("带包装的批注被拒绝: %v (%q)", err, raw)
+		}
+		if len(parse.Candidates) != 1 {
+			t.Fatalf("包装剥离后条目数错误: %+v", parse)
+		}
+	}
+	if _, err := ParseAnnotationCandidates("没有 JSON", input.Catalog); err == nil {
+		t.Fatal("无 JSON 文本被接受")
+	}
+}
+
 func TestParseAnnotationCandidatesAcceptsAndRejectsPerItem(t *testing.T) {
 	input := annotationInputFor(t, annotationReq())
 	ids := selectableFragments(input.Catalog)
 	if len(ids) < 2 {
 		t.Fatalf("示例应有多个可选片段: %+v", ids)
 	}
-	valid := func(id string) string {
-		return `{"fragment_id":"` + id + `","category":"strength","label":"论证有效","reason":"理由充分。","improvement":"继续加强。"}`
+	valid := func(fragment AnnotationFragment) string {
+		category := AnnotationStrength
+		if fragment.Role == RoleAssistant {
+			category = AnnotationAIThreat
+		}
+		return `{"fragment_id":"` + fragment.ID + `","category":"` + category + `","label":"论证有效","reason":"理由充分。","improvement":"继续加强。"}`
 	}
-	raw := `{"items":[` + valid(ids[0].ID) + `,` + valid(ids[1].ID) + `,` + valid(ids[0].ID) + `]}`
+	raw := `{"items":[` + valid(ids[0]) + `,` + valid(ids[1]) + `,` + valid(ids[0]) + `]}`
 	parse, err := ParseAnnotationCandidates(raw, input.Catalog)
 	if err != nil {
 		t.Fatalf("根级结构合法时应成功: %v", err)
@@ -499,7 +549,7 @@ func TestParseAnnotationCandidatesAcceptsAndRejectsPerItem(t *testing.T) {
 		accepted int
 	}{
 		{
-			raw: `{"items":[` + valid(ids[1].ID) +
+			raw: `{"items":[` + valid(ids[1]) +
 				`,` + `{"fragment_id":"f99","category":"strength","label":"x","reason":"y","improvement":"z"}` +
 				`,` + `{"fragment_id":"` + ids[0].ID + `","category":"fact_error","label":"x","reason":"y","improvement":"z"}` + `]}`,
 			unknown:  1,
@@ -507,7 +557,7 @@ func TestParseAnnotationCandidatesAcceptsAndRejectsPerItem(t *testing.T) {
 			accepted: 1,
 		},
 		{
-			raw: `{"items":[` + valid(ids[0].ID) +
+			raw: `{"items":[` + valid(ids[0]) +
 				`,` + `{"fragment_id":"` + ids[1].ID + `","category":"strength","label":"  ","reason":"y","improvement":"z"}` +
 				`,` + `{"fragment_id":"` + ids[1].ID + `","category":"strength","label":"x","reason":"y"}` + `]}`,
 			unknown:  0,
@@ -710,9 +760,8 @@ func TestAdapterAndFakeShareCandidateResolution(t *testing.T) {
 	if !sameAnnotationAnchor(adapterResult.Items[0].Anchor, fragment) {
 		t.Fatalf("适配器必须按目录映射指定片段: %+v", adapterResult.Items[0].Anchor)
 	}
-	if adapterResult.Items[0].Category != fakeResult.Items[0].Category ||
-		adapterResult.Items[0].Label != fakeResult.Items[0].Label {
-		t.Fatalf("同一候选必须映射出相同反馈: %+v vs %+v", adapterResult.Items[0], fakeResult.Items[0])
+	if adapterResult.Items[0].Category != AnnotationStrength || fakeResult.Items[0].Category != AnnotationFallacy {
+		t.Fatalf("解析器与 Fake 应分别生成声明的类别: %+v vs %+v", adapterResult.Items[0], fakeResult.Items[0])
 	}
 }
 
@@ -741,8 +790,8 @@ func TestFakeGenerateAnnotationsRecordsAndResolves(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fake 应成功: %v", err)
 	}
-	if len(result.Items) != 1 || result.Items[0].Category != AnnotationStrength {
-		t.Fatalf("Fake 样例应给出一条优点: %+v", result.Items)
+	if len(result.Items) != 1 || result.Items[0].Category != AnnotationFallacy {
+		t.Fatalf("Fake 第二轮样例应给出一条我方漏洞: %+v", result.Items)
 	}
 	anchor := result.Items[0].Anchor
 	if anchor.MessageID != "21" {
@@ -775,6 +824,80 @@ func TestFakeGenerateAnnotationsRecordsAndResolves(t *testing.T) {
 	}
 	if _, ok := decoded["items"]; !ok {
 		t.Fatal("必须输出 items 键")
+	}
+}
+
+func TestAnnotationCandidatesRejectWrongRoleAndLegacyCategories(t *testing.T) {
+	input, err := BuildAnnotationInput(annotationReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range input.Catalog.Fragments {
+		if !fragment.Selectable {
+			continue
+		}
+		categories := []string{AnnotationUnclearScope, AnnotationOpponentStrength}
+		if fragment.Role == RoleAssistant {
+			categories = append(categories, AnnotationStrength, AnnotationFallacy, AnnotationEvidence)
+		} else {
+			categories = append(categories, AnnotationAIWeakness, AnnotationAIThreat)
+		}
+		for _, category := range categories {
+			raw, err := json.Marshal(map[string]string{
+				"fragment_id": fragment.ID, "category": category, "label": "标签", "reason": "理由", "improvement": "建议",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parseAnnotationCandidate(raw, map[string]AnnotationFragment{fragment.ID: fragment}); err == nil {
+				t.Errorf("accepted %s on %s fragment", category, fragment.Role)
+			}
+		}
+	}
+}
+
+func TestFakeGenerateAnnotationsCoversNeonFiveCategories(t *testing.T) {
+	fake := NewFake()
+	got := make(map[string]bool)
+	for round := 1; round <= 4; round++ {
+		req := annotationReq()
+		req.TriggerRoundNo = round
+		req.Messages = nil
+		if round > 1 {
+			req.Messages = append(req.Messages,
+				AnnotationMessage{MessageID: strconv.Itoa(round*10 + 1), TurnNo: round - 1, Role: RoleUser, Content: "上一轮用户发言需要保留上下文。"},
+				AnnotationMessage{MessageID: strconv.Itoa(round*10 + 2), TurnNo: round - 1, Role: RoleAssistant, Content: "上一轮陪练回复需要保留上下文。"},
+			)
+		}
+		req.Messages = append(req.Messages,
+			AnnotationMessage{MessageID: strconv.Itoa(round*10 + 3), TurnNo: round, Role: RoleUser, Content: "本轮用户先说明判断标准，再给出可以检验的论证依据。", Trigger: true},
+			AnnotationMessage{MessageID: strconv.Itoa(round*10 + 4), TurnNo: round, Role: RoleAssistant, Content: "本轮陪练要求补充一个反例，并说明标准适用的边界。", Trigger: true},
+		)
+		result, err := fake.GenerateAnnotations(context.Background(), req)
+		if err != nil {
+			t.Fatalf("第 %d 轮 Fake 生成失败: %v", round, err)
+		}
+		for _, item := range result.Items {
+			wantMessageID := strconv.Itoa(round*10 + 3)
+			if item.Category == AnnotationAIWeakness || item.Category == AnnotationAIThreat {
+				wantMessageID = strconv.Itoa(round*10 + 4)
+			}
+			if item.Anchor.MessageID != wantMessageID {
+				t.Errorf("第 %d 轮类别 %s 的消息 IDs: got %s, want %s", round, item.Category, item.Anchor.MessageID, wantMessageID)
+			}
+			got[item.Category] = true
+		}
+	}
+	for _, category := range []string{
+		AnnotationStrength,
+		AnnotationFallacy,
+		AnnotationEvidence,
+		AnnotationAIWeakness,
+		AnnotationAIThreat,
+	} {
+		if !got[category] {
+			t.Fatalf("四轮 Fake 未覆盖 Neon 类别 %q，实际 %v", category, got)
+		}
 	}
 }
 

@@ -194,6 +194,9 @@ type Request struct {
 	Mode       Mode
 	AIStyle    AIStyle
 	Difficulty string
+	// CupStage 是思弈杯赛段（prelim/quarter/semi/final）；为空表示普通对局。
+	// 它只影响赛段强度与写作目标，不改变赛制轮数或状态机。
+	CupStage string
 	// OpponentPersona 是用户配置的风格提示，只作为 user 数据外发。
 	OpponentPersona string
 	Topic           Topic

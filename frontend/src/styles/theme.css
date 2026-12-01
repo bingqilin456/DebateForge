@@ -1,3 +1,150 @@
+:root {
+  color-scheme: light;
+
+  --df-paper: #f7f6f2;
+  --df-surface: #ffffff;
+  --df-ink: #18181b;
+  --df-muted: #64748b;
+  --df-pro: #c93b2b;
+  --df-pro-light: #fdf2f0;
+  --df-con: #1d4ed8;
+  --df-con-light: #eff6ff;
+  --df-gold: #b48a3e;
+  --df-gold-light: #fef9ec;
+  --df-jade: #0f766e;
+  --df-jade-light: #f0fdfa;
+  --df-black: #000000;
+  --df-scroll-thumb: #d6d3cd;
+  --df-scroll-thumb-hover: #a8a29e;
+  --df-trend-grid: #f1f0ec;
+
+  --df-stone-50: #fafaf9;
+  --df-stone-100: #f5f5f4;
+  --df-stone-200: #e7e5e4;
+  --df-stone-300: #d6d3d1;
+  --df-stone-400: #a8a29e;
+  --df-stone-500: #78716c;
+  --df-stone-600: #57534e;
+  --df-stone-700: #44403c;
+  --df-stone-800: #292524;
+  --df-stone-900: #1c1917;
+  --df-red-100: #fee2e2;
+  --df-red-200: #fecaca;
+  --df-red-400: #f87171;
+  --df-red-700: #b91c1c;
+  --df-red-900: #7f1d1d;
+  --df-blue-100: #dbeafe;
+  --df-blue-200: #bfdbfe;
+  --df-blue-400: #60a5fa;
+  --df-blue-700: #1d4ed8;
+  --df-blue-900: #1e3a8a;
+  --df-amber-100: #fef3c7;
+  --df-amber-200: #fde68a;
+  --df-amber-300: #fcd34d;
+  --df-amber-400: #fbbf24;
+  --df-amber-500: #f59e0b;
+  --df-amber-600: #d97706;
+  --df-amber-700: #b45309;
+  --df-amber-800: #92400e;
+  --df-amber-900: #78350f;
+  --df-amber-950: #451a03;
+  --df-teal-100: #ccfbf1;
+  --df-teal-200: #99f6e4;
+  --df-teal-800: #115e59;
+  --df-teal-900: #134e4a;
+  --df-teal-950: #042f2e;
+  --df-violet-50: #f5f3ff;
+  --df-violet-200: #ddd6fe;
+  --df-violet-600: #7c3aed;
+  --df-violet-700: #6d28d9;
+  --df-violet-900: #4c1d95;
+  --df-emerald-50: #ecfdf5;
+  --df-emerald-100: #d1fae5;
+  --df-emerald-200: #a7f3d0;
+  --df-emerald-300: #6ee7b7;
+  --df-emerald-500: #10b981;
+  --df-emerald-800: #065f46;
+
+  --df-font-body: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --df-font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --df-font-serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --df-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --df-text-xs: 12px;
+  --df-text-sm: 14px;
+  --df-text-base: 16px;
+  --df-text-lg: 18px;
+  --df-text-xl: 20px;
+  --df-text-2xl: 24px;
+  --df-text-3xl: 30px;
+  --df-text-9: 9px;
+  --df-text-10: 10px;
+  --df-text-11: 11px;
+  --df-leading-tight: 1.25;
+  --df-leading-snug: 1.375;
+  --df-leading-relaxed: 1.625;
+  --df-weight-normal: 400;
+  --df-weight-medium: 500;
+  --df-weight-semibold: 600;
+  --df-weight-bold: 700;
+
+  --df-space-2: 2px;
+  --df-space-4: 4px;
+  --df-space-6: 6px;
+  --df-space-8: 8px;
+  --df-space-10: 10px;
+  --df-space-12: 12px;
+  --df-space-14: 14px;
+  --df-space-16: 16px;
+  --df-space-20: 20px;
+  --df-space-24: 24px;
+  --df-space-28: 28px;
+  --df-shell-max: 1280px;
+  --df-header-height: 56px;
+  --df-gutter: 16px;
+  --df-arena-stage-min: 560px;
+  --df-feed-max: 520px;
+  --df-rail-max: 620px;
+  --df-progress-max: 224px;
+  --df-telemetry-max: 144px;
+  --df-transcript-max: 540px;
+  --df-inspector-top: 80px;
+  --df-chart-radar-height: 288px;
+  --df-chart-trend-height: 224px;
+  --df-composer-action-height: 86px;
+  --df-dialog-sm: 384px;
+  --df-dialog-md: 448px;
+  --df-dialog-lg: 512px;
+  --df-dialog-xl: 576px;
+  --df-dialog-2xl: 672px;
+
+  --df-radius-sm: 2px;
+  --df-radius-base: 4px;
+  --df-radius-md: 6px;
+  --df-radius-lg: 8px;
+  --df-radius-xl: 12px;
+  --df-radius-2xl: 16px;
+  --df-radius-pill: 9999px;
+  --df-border-width: 1px;
+  --df-annotation-underline: 2px;
+  --df-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --df-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --df-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --df-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --df-shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
+  /* 双层宣纸卡片：一级纯白主卡，二级暖灰内嵌块。 */
+  --df-card-bg: #ffffff;
+  --df-card-border: #e7e5e4;
+  --df-card-radius: 16px;
+  --df-card-shadow: 0 1px 3px rgb(24 24 27 / 0.05);
+  --df-inset-bg: #fafaf9;
+  --df-inset-paper: #f7f6f2;
+  --df-inset-border: #e7e5e4;
+  --df-inset-radius: 12px;
+  --df-z-local: 10;
+  --df-z-header: 30;
+  --df-z-overlay: 50;
+}
+
 body {
   /* Arco 语义变量定义在 body，别名也须在此解析。其余颜色沿用页面基调。 */
   --app-text: #18181b;
@@ -45,3 +192,315 @@ body {
   outline-offset: 3px;
   border-radius: var(--app-radius-control);
 }
+
+/* 全站双层卡片：一级主卡只允许这一套白底、细边、16px 圆角与轻投影。 */
+.df-card {
+  background: var(--df-card-bg);
+  border: 1px solid var(--df-card-border);
+  border-radius: var(--df-card-radius);
+  box-shadow: var(--df-card-shadow);
+}
+
+/* 二级内嵌块使用暖灰纸色，不加阴影，避免大卡套小卡。 */
+.df-inset {
+  background: var(--df-inset-bg);
+  border: 1px solid var(--df-inset-border);
+  border-radius: var(--df-inset-radius);
+  box-shadow: none;
+}
+
+/* 全站链接统一为墨黑文字、hover 印章红，彻底清掉浏览器默认蓝/紫。
+ * 按钮态与深色横幅上的链接由各自更具体的选择器覆盖。 */
+:where(a:link, a:visited) {
+  color: var(--df-ink);
+}
+
+:where(a:hover, a:focus-visible) {
+  color: var(--df-pro);
+}
+
+/* ---------------------------------------------------------------------------
+ * 墨韵暗夜：与白天宣纸同一套语义，只替换底色、边框、文字与浅面。
+ * ------------------------------------------------------------------------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --df-paper: #121110;
+  --df-surface: #1c1a18;
+  --df-ink: #f3efe8;
+  --df-muted: #a8a29e;
+  --df-pro: #e07a6a;
+  --df-pro-light: #3a211d;
+  --df-con: #8db4ff;
+  --df-con-light: #1b2740;
+  --df-gold: #e2c07a;
+  --df-gold-light: #332a19;
+  --df-jade: #6ee7d8;
+  --df-jade-light: #12302b;
+  --df-black: #000000;
+  --df-scroll-thumb: #4a443f;
+  --df-scroll-thumb-hover: #6b635c;
+  --df-trend-grid: #2a2623;
+
+  /* stone 在暗色下按“越深越靠近纸底”使用，数值由亮到暗反转。 */
+  --df-stone-50: #1c1a18;
+  --df-stone-100: #252220;
+  --df-stone-200: #35312d;
+  --df-stone-300: #4a443f;
+  --df-stone-400: #7c7570;
+  --df-stone-500: #a8a29e;
+  --df-stone-600: #c8c2b9;
+  --df-stone-700: #ddd7ce;
+  --df-stone-800: #ede8df;
+  --df-stone-900: #f3efe8;
+  --df-red-100: #3a211d;
+  --df-red-200: #5b2b25;
+  --df-red-400: #f08a7a;
+  --df-red-700: #ffb4a8;
+  --df-red-900: #ffd9d2;
+  --df-blue-100: #1b2740;
+  --df-blue-200: #26406b;
+  --df-blue-400: #93b4ff;
+  --df-blue-700: #afc8ff;
+  --df-blue-900: #dce7ff;
+  --df-amber-100: #332a19;
+  --df-amber-200: #4a3b1e;
+  --df-amber-300: #6b5528;
+  --df-amber-400: #d8b46a;
+  --df-amber-500: #e6c57c;
+  --df-amber-600: #f0d49a;
+  --df-amber-700: #f4dfb4;
+  --df-amber-800: #f8eac8;
+  --df-amber-900: #fcf3df;
+  --df-amber-950: #2a2113;
+  --df-teal-100: #12302b;
+  --df-teal-200: #1e4a42;
+  --df-teal-800: #8ee8d8;
+  --df-teal-900: #bdf4ea;
+  --df-teal-950: #0e2724;
+  --df-violet-50: #241b33;
+  --df-violet-200: #4a356b;
+  --df-violet-600: #c4a6ff;
+  --df-violet-700: #d7c2ff;
+  --df-violet-900: #eadfff;
+  --df-emerald-50: #112a22;
+  --df-emerald-100: #173b30;
+  --df-emerald-200: #1e4a3d;
+  --df-emerald-300: #58c7a2;
+  --df-emerald-500: #34d399;
+  --df-emerald-800: #9af2cf;
+
+  --df-card-bg: #1c1a18;
+  --df-card-border: #35312d;
+  --df-card-shadow: 0 1px 3px rgb(0 0 0 / 0.34);
+  --df-inset-bg: #252220;
+  --df-inset-paper: #1f1d1a;
+  --df-inset-border: #35312d;
+  --df-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --df-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.35), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  --df-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.35);
+  --df-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.45), 0 8px 10px -6px rgb(0 0 0 / 0.4);
+  --df-shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.32);
+}
+
+:root[data-theme="dark"] body {
+  color-scheme: dark;
+  --app-text: #f3efe8;
+  --app-text-muted: #a8a29e;
+  --app-text-secondary: #c8c2b9;
+  --app-accent: #8db4ff;
+  --app-surface: #1c1a18;
+  --app-background: #121110;
+  --app-pro: #c94a39;
+  --app-pro-pale: #3a211d;
+  --app-con: #8db4ff;
+  --app-con-pale: #1b2740;
+  --app-border: #35312d;
+  --app-input-border: #6b625a;
+  --app-info-bg: #1b2740;
+  --app-info-border: #2f4a72;
+  --app-error-text: #ffb4a8;
+  --app-error-bg: #3a211d;
+  --app-error-border: #5b2b25;
+  --app-success-text: #8ee8d8;
+  --app-success-bg: #12302b;
+  --app-selected-border: #8db4ff;
+  --app-selected-bg: #1b2740;
+
+  /* Arco 运行时变量改写到暖墨色；body 直接定义的值必须在这里覆盖。 */
+  --color-bg-1: #121110;
+  --color-bg-2: #1c1a18;
+  --color-bg-3: #252220;
+  --color-bg-4: #2c2925;
+  --color-bg-5: #35312d;
+  --color-bg-white: #1c1a18;
+  --color-border: #35312d;
+  --color-text-1: #f3efe8;
+  --color-text-2: #c8c2b9;
+  --color-text-3: #a8a29e;
+  --color-text-4: #7c7570;
+  --color-neutral-1: #1c1a18;
+  --color-neutral-2: #252220;
+  --color-neutral-3: #35312d;
+  --color-neutral-4: #4a443f;
+  --color-neutral-5: #7c7570;
+  --color-neutral-6: #a8a29e;
+  --color-neutral-7: #c8c2b9;
+  --color-neutral-8: #ddd7ce;
+  --color-neutral-9: #ede8df;
+  --color-neutral-10: #f3efe8;
+  --color-border-1: #2c2925;
+  --color-border-2: #35312d;
+  --color-border-3: #4a443f;
+  --color-border-4: #7c7570;
+  --color-fill-1: rgb(243 239 232 / 0.04);
+  --color-fill-2: rgb(243 239 232 / 0.08);
+  --color-fill-3: rgb(243 239 232 / 0.12);
+  --color-fill-4: rgb(243 239 232 / 0.16);
+  --color-secondary: rgb(243 239 232 / 0.07);
+  --color-secondary-hover: rgb(243 239 232 / 0.12);
+  --color-secondary-active: rgb(243 239 232 / 0.16);
+  --color-secondary-disabled: rgb(243 239 232 / 0.04);
+  --color-primary-light-1: rgb(93 139 255 / 0.18);
+  --color-primary-light-2: rgb(93 139 255 / 0.3);
+  --color-primary-light-3: rgb(93 139 255 / 0.42);
+  --color-primary-light-4: rgb(93 139 255 / 0.55);
+  --color-danger-light-1: rgb(224 122 106 / 0.18);
+  --color-danger-light-2: rgb(224 122 106 / 0.3);
+  --color-danger-light-3: rgb(224 122 106 / 0.42);
+  --color-danger-light-4: rgb(224 122 106 / 0.55);
+  --color-success-light-1: rgb(110 231 216 / 0.16);
+  --color-warning-light-1: rgb(226 192 122 / 0.18);
+  --color-link-light-1: rgb(141 180 255 / 0.18);
+  --color-tooltip-bg: #35312d;
+  --color-menu-light-bg: #1c1a18;
+  --color-mask-bg: rgb(0 0 0 / 0.66);
+
+  color: #f3efe8;
+  background: #121110;
+}
+
+:root[data-theme="dark"] body :is(
+  .card, .df-card, .lobby-panel, .topic-option, .persona-card, .dojo-card,
+  .weakness-card, .technique, .report-card, .arena-score-card, .arena-main,
+  .arena-rail, .graph-round, .jury-details, .summary-panel, .review-panel,
+  .review-state, .dimension-card, .issue-group, .history-view, .history-list li,
+  .telemetry-card, .tactical-tip, .case-card, .report-entry,
+  .arco-modal, .arco-modal-header, .arco-modal-content, .arco-modal-footer,
+  .arco-drawer, .arco-drawer-header, .arco-popover-content, .arco-tooltip-content
+) {
+  border-color: var(--df-card-border);
+  background-color: var(--df-surface);
+  color: var(--df-ink);
+}
+
+:root[data-theme="dark"] body :is(input:not(.arco-input), textarea:not(.arco-textarea), select, .arco-input-wrapper, .arco-textarea-wrapper, .arco-select-view) {
+  border-color: var(--df-inset-border);
+  color: var(--df-ink);
+  background-color: var(--df-inset-bg);
+}
+
+:root[data-theme="dark"] body :is(.arco-input, .arco-textarea) {
+  border-color: transparent;
+  color: var(--df-ink);
+  background-color: transparent;
+}
+
+:root[data-theme="dark"] body :is(input, textarea)::placeholder { color: var(--df-stone-400); }
+
+:root[data-theme="dark"] .masthead {
+  border-bottom-color: #35312d;
+  background: rgb(18 17 16 / 0.9);
+}
+
+:root[data-theme="dark"] :is(.account-capsule, .view-nav, .theme-switch) {
+  border-color: #35312d;
+  background: #1c1a18;
+}
+
+:root[data-theme="dark"] :is(.account-identity:hover, .brand-edition, .stance-switch) {
+  border-color: #35312d;
+  background: #252220;
+}
+
+:root[data-theme="dark"] :is(.brand-title small, .brand-edition, .view-nav button, .scope-note, .account-logout, .masthead-actions .sound-button) {
+  color: var(--df-stone-500);
+}
+
+:root[data-theme="dark"] .masthead-actions .model-button {
+  border-color: #35312d;
+  color: var(--df-ink);
+  background: #252220;
+}
+
+:root[data-theme="dark"] .masthead-actions .showcase-button,
+:root[data-theme="dark"] :is(.export-button, [data-report-export]) {
+  border-color: #4a443f;
+  color: #f3efe8;
+  background: #2c2925;
+}
+
+:root[data-theme="dark"] :is(.masthead-actions .showcase-button, .export-button, [data-report-export]):hover {
+  border-color: var(--df-pro);
+  color: #fff;
+  background: #3a2724;
+}
+
+:root[data-theme="dark"] :is(.view-nav button[aria-current='page'], .theme-switch button[aria-pressed='true'], .stance-switch button[aria-pressed='true']) {
+  color: var(--df-ink);
+  background: #2c2925;
+}
+
+:root[data-theme="dark"] :is(.account-capsule .elo-badge, .cup-heading > .arco-btn) {
+  border-color: var(--df-amber-200);
+  color: var(--df-amber-800);
+  background: var(--df-gold-light);
+}
+
+:root[data-theme="dark"] :is(.persona-card:hover, .tactical-tip:hover:not(:disabled), .topic-option:hover, .report-action:enabled:hover, .account-logout:hover:not(:disabled)) {
+  background: #252220;
+}
+
+:root[data-theme="dark"] :is(.cup-stages button, .theme-switch, .view-nav) {
+  border-color: #35312d;
+  background: #1c1a18;
+}
+
+:root[data-theme="dark"] .cup-stages button[aria-pressed='true'] {
+  border-color: var(--df-gold);
+  background: #332a19;
+  box-shadow: 0 0 0 2px rgb(226 192 122 / 0.18);
+}
+
+:root[data-theme="dark"] .topic-filters button[aria-pressed='true'] {
+  border-color: var(--df-ink);
+  color: var(--df-surface);
+  background: var(--df-ink);
+}
+
+:root[data-theme="dark"] .custom-entry:not([disabled]) {
+  color: var(--df-surface);
+  background: var(--df-ink);
+}
+
+:root[data-theme="dark"] :is(.stage-item.current, .winner-badge, .outcome-badge) { color: #fff; }
+:root[data-theme="dark"] .stage-item.current { border-color: var(--df-pro); background: #a73024; }
+
+:root[data-theme="dark"] .neon-model-dialog .arco-modal-header { background: #1c1a18; }
+
+:root[data-theme="dark"] .tactical-hints {
+  border-color: #4a3b1e;
+  background: linear-gradient(to bottom, #332a19, #1f1d1a);
+}
+
+:root[data-theme="dark"] .tactical-hints summary:hover { background: rgb(226 192 122 / 0.08); }
+
+:root[data-theme="dark"] .telemetry-data {
+  color: var(--df-stone-700);
+  background: #0d0c0b;
+}
+
+:root[data-theme="dark"] .telemetry-data dl > div { background: #1c1a18; }
+:root[data-theme="dark"] .telemetry-data :is(dt, p) { color: var(--df-stone-500); }
+:root[data-theme="dark"] .telemetry-data li { color: var(--df-stone-600); }
+:root[data-theme="dark"] .theme-switch button { color: var(--df-stone-500); }

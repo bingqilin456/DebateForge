@@ -334,7 +334,7 @@ func (s *Service) generateAnnotation(ctx context.Context, uid uint64, claim Anno
 		})
 	}
 	result, genErr := s.generateAnnotations(ctx, ai.AnnotationRequest{
-		ForceFake:      d.Practice,
+		ForceFake:      practiceForcesFake(ctx, s.generator, uid, d.Practice),
 		UserID:         uid,
 		Mode:           ai.Mode(d.Mode),
 		AIStyle:        ai.AIStyle(d.AIStyle),
@@ -411,7 +411,7 @@ func toAnnotationItems(result ai.AnnotationResult, sources []AnnotationSource) (
 		if !ok {
 			return nil, &annotationRejectError{reason: annotationReasonMessageIDNotAllowed, cause: ErrAnchorNotLocated}
 		}
-		if (item.Category == AnnotationOpponentWeakness || item.Category == AnnotationOpponentStrength) && source.Role != "assistant" {
+		if !ai.AnnotationCategoryMatchesRole(item.Category, ai.Role(source.Role)) {
 			return nil, &annotationRejectError{reason: annotationReasonAnchorNotLocated, cause: ErrInvalidRequest}
 		}
 		start, end := item.Anchor.StartCP, item.Anchor.EndCP
@@ -521,6 +521,12 @@ func (s *Service) demoAnnotationsEnabled() bool {
 
 func (s *Service) annotationTimeout() time.Duration {
 	if s.demoAnnotationsEnabled() {
+		return ai.DefaultModelTimeout
+	}
+	// 个人真实模型的批注是完整的一次结构化生成；DeepSeek 等供应商在长篇
+	// 历史下常需 15–40 秒，10 秒窗口只适用于 Fake，会把真实批注误判为超时并
+	// 直接退化成失败批次。这里与复盘/总结统一使用单次模型调用上限。
+	if _, ok := s.generator.(*PersonalModel); ok {
 		return ai.DefaultModelTimeout
 	}
 	return AnnotationAnalysisTimeout

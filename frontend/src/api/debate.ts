@@ -279,7 +279,7 @@ export function createDebateApi(client: ApiClient = authState.client) {
     if (request?.practice !== undefined) body.practice = request.practice
     if (request?.cup_stage !== undefined) body.cup_stage = request.cup_stage
     if (request?.neon_opponent_id !== undefined) {
-      if (typeof request.neon_opponent_id !== 'string' || request.cup_stage) throw new ApiError('format', '自定义辩手编号或赛段无效。')
+      if (typeof request.neon_opponent_id !== 'string') throw new ApiError('format', '自定义辩手编号无效。')
       body.neon_opponent_id = entityId(request.neon_opponent_id)
     }
     return client.request('/api/v1/debates', {

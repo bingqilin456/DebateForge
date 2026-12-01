@@ -1,8 +1,10 @@
 package debate
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 	"gorm.io/gorm"
 )
 
@@ -41,5 +43,49 @@ func TestNeonCupAdvanceAndScores(t *testing.T) {
 				t.Fatalf("got elo=%d stage=%d, want elo=%d stage=%d", got.Elo, got.UnlockedIndex, tt.wantElo, tt.wantStage)
 			}
 		})
+	}
+}
+
+func TestNeonCupStagesExposeFourIntensityTiers(t *testing.T) {
+	want := map[string]struct {
+		difficulty, label, words string
+	}{
+		"prelim":  {"beginner", "入门启蒙", "500–800 字"},
+		"quarter": {"varsity", "校队攻防", "800–1100 字"},
+		"semi":    {"national", "国赛强攻", "1000–1300 字"},
+		"final":   {"national", "巅峰决赛", "1200–1500 字"},
+	}
+	if len(neonCupStages) != len(want) {
+		t.Fatalf("赛段数量应为 4，实际 %d", len(neonCupStages))
+	}
+	for _, stage := range neonCupStages {
+		expected, ok := want[stage.ID]
+		if !ok || stage.Difficulty != expected.difficulty || stage.IntensityLabel != expected.label || stage.WordRange != expected.words {
+			t.Fatalf("赛段 %s 强度元数据不符: %+v", stage.ID, stage)
+		}
+	}
+}
+
+func TestNeonCupPromptSeparatesSemiAndFinal(t *testing.T) {
+	build := func(stage string) string {
+		prompt, err := ai.BuildPrompt(ai.Request{
+			Mode: ai.ModeStandard4, AIStyle: ai.StyleLogical, Difficulty: "national", CupStage: stage,
+			RoundNo: 1, UserStance: ai.Stance("pro"), UserContent: "对方没有给出证据。",
+			Topic: ai.Topic{Title: "是否采用学习工具", Description: "比较使用边界。"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prompt.Messages[0].Content
+	}
+	semi, final := build("semi"), build("final")
+	if !strings.Contains(semi, "国赛强攻") || !strings.Contains(semi, "举证责任") || !strings.Contains(semi, "1000–1300 字") {
+		t.Fatalf("半决赛指令缺失: %s", semi)
+	}
+	if !strings.Contains(final, "巅峰决赛") || !strings.Contains(final, "连环归谬") || !strings.Contains(final, "偷换概念") || !strings.Contains(final, "1200–1500 字") {
+		t.Fatalf("决赛指令缺失: %s", final)
+	}
+	if semi == final {
+		t.Fatal("半决赛与决赛 prompt 未分层")
 	}
 }

@@ -24,7 +24,9 @@ import (
 
 const (
 	// AnnotationPromptVersion 是批注 Prompt 的版本标识，供 prompt_version 追溯。
-	AnnotationPromptVersion = "annotation-v3"
+	// v4 把模型输出收敛为 Neon 五类，同时继续读取历史类别；
+	// v5 补充“双方均有值得点评的内容时尽量都覆盖”，确保交锋图谱能取到双方原句。
+	AnnotationPromptVersion = "annotation-v5"
 	// MaxAnnotationItems 与 PRD §5.5 一致：每次合计 0–3 条，允许空集合。
 	MaxAnnotationItems = 3
 	// MaxAnnotationLabelCodepoints 是类别文字标签上限。
@@ -40,9 +42,13 @@ const (
 	AnnotationFragmentTargetCodepoints = 120
 )
 
-// 保留历史范围不清类别，便于旧批注继续读取。
+// Neon 五类是新的生成与展示契约。历史类别继续可读，避免既有批注失效。
 const (
 	AnnotationStrength            = "strength"
+	AnnotationFallacy             = "fallacy"
+	AnnotationEvidence            = "evidence"
+	AnnotationAIWeakness          = "ai_weakness"
+	AnnotationAIThreat            = "ai_threat"
 	AnnotationPossibleLogicGap    = "possible_logic_gap"
 	AnnotationInsufficientSupport = "insufficient_support"
 	AnnotationUnclearScope        = "unclear_scope"
@@ -54,12 +60,16 @@ const (
 // 它与“模型显式返回空数组”必须可区分：前者整批失败，后者是成功结果。
 var ErrAnnotationAllRejected = errors.New("annotation_candidates_all_rejected")
 
-func annotationCategoryValid(value string) bool {
-	switch value {
-	case AnnotationStrength, AnnotationPossibleLogicGap, AnnotationInsufficientSupport, AnnotationUnclearScope, AnnotationOpponentWeakness, AnnotationOpponentStrength:
-		return true
+// AnnotationCategoryMatchesRole 校验新生成类别与权威原文的发言角色。
+func AnnotationCategoryMatchesRole(category string, role Role) bool {
+	switch category {
+	case AnnotationStrength, AnnotationFallacy, AnnotationEvidence:
+		return role == RoleUser
+	case AnnotationAIWeakness, AnnotationAIThreat:
+		return role == RoleAssistant
+	default:
+		return false
 	}
-	return false
 }
 
 // AnnotationMessage 是一条允许被引用的正式消息。ID 由服务端给出，
@@ -424,6 +434,8 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"fragments 是按原文顺序排列的片段数组。每个片段含 text（逐字原文），可引用片段另有 id；" +
 		"没有 id 且 context 为 true 的是不可引用上下文，不得引用。片段 text 首尾可能带空格或换行，这些同样是原文的一部分。\n\n" +
 		"【教练反馈规则】\n" +
+		"展示约束：label、reason、improvement 禁止内部片段编号（如 f1、f13、f14）或英文 user/assistant；" +
+		"练习者侧用「我方/你方/正方」，陪练侧用「对方/反方」。\n" +
 		"1. 读者始终是当前练习者，无论其持哪一方。按 speaker 区分用户发言与陪练 AI 发言，不把角色写反；" +
 		"reason 要说明这句话对用户攻防意味着什么，improvement 要落到用户接下来可执行的动作。\n" +
 		"2. 引用用户发言时，指出可以巩固的论证、需要补充的证据或更清楚的表达，改进方向是用户自己怎么补强或改写。\n" +
@@ -432,7 +444,8 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"4. 每条改进方向都要告诉用户下一步做什么；适合时给一句用户可直接使用的追问或反击示例" +
 		"（用引号标出，只给一句，不代写整段），不得编造事实、数据或来源。\n" +
 		"5. 不按双方分配名额，不凑数量：不要求正反方各几条、不要求覆盖所有类别，也不为凑满 3 条降低标准；" +
-		"只有确有训练价值才生成。\n\n" +
+		"只有确有训练价值才生成。若本轮双方都有新增正式发言，且双方都确有值得点评的内容，请尽量各覆盖至少一条，" +
+		"以便交锋图谱引用双方真实原句；某一方确实没有值得点评处时不得硬凑。\n\n" +
 		"【评估与输出规则】\n" +
 		"1. 只评价第 " + strconv.Itoa(req.TriggerRoundNo) + " 轮本次新增的双方发言；更早原文只作关联背景，可以引用，" +
 		"但每条批注都必须以本轮新增内容为依据，不得重复评价旧文凑数。\n" +
@@ -440,7 +453,7 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"没有值得指出的内容时输出空数组；没有批注不等于没有问题。\n" +
 		"3. 只能输出一个合法的 JSON 对象，不得输出 Markdown 代码块标记（如 ```json）、前后缀解释或任何额外字段：\n" +
 		`{"items":[{"fragment_id":"f01","category":"strength","label":"论证有效","reason":"判断理由","improvement":"改进方向"}]}` + "\n" +
-		"4. 用户发言 category 只选 strength（亮点）、possible_logic_gap（漏洞）、insufficient_support（论据补强）；陪练发言只选 opponent_weakness（敌方破绽）或 opponent_strength（敌方杀招）。\n" +
+		"4. category 只能取 strength、fallacy、evidence、ai_weakness、ai_threat 之一，分别表示我方亮点、我方漏洞、论据补强、敌方破绽、敌方杀招。用户发言使用前三类，陪练发言使用后两类。\n" +
 		"5. label 为不超过 " + strconv.Itoa(MaxAnnotationLabelCodepoints) + " 个 Unicode 字符的非空中文文本；reason 与 improvement 各为不超过 " +
 		strconv.Itoa(MaxAnnotationTextCodepoints) + " 个 Unicode 字符的非空中文文本。每条都必须给出判断理由和改进方向。\n" +
 		"6. fragment_id 只能逐字使用 fragments 数组中出现的 id；一条批注只能绑定一个连续片段。不得自行编造编号、不得改用 message_id、不得复制原文充当编号。没有 id 的上下文片段不得引用。\n" +
@@ -477,7 +490,14 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 	}
 	top, err := decodeStrictJSONObject([]byte(raw), []string{"items"})
 	if err != nil {
-		return bad(err.Error())
+		// 真实供应商常把 JSON 包进 ```json 围栏或前后加一句说明；
+		// 只容忍包装，字段、编号与条数仍走同一套严格校验。
+		if object, ok := ExtractJSONObject(raw); ok && object != raw {
+			top, err = decodeStrictJSONObject([]byte(object), []string{"items"})
+		}
+		if err != nil {
+			return bad(err.Error())
+		}
 	}
 	elements, err := decodeStrictJSONArray("items", top["items"])
 	if err != nil {
@@ -541,23 +561,8 @@ func parseAnnotationCandidate(raw json.RawMessage, selectable map[string]Annotat
 		return AnnotationCandidate{}, errAnnotationUnknownFragment
 	}
 	category, err := decodeStrictString(fields["category"])
-	if err != nil || !annotationCategoryValid(category) {
+	if err != nil || !AnnotationCategoryMatchesRole(category, fragment.Role) {
 		return AnnotationCandidate{}, errAnnotationInvalidFields
-	}
-	if fragment.Role == RoleAssistant {
-		switch category {
-		case AnnotationStrength:
-			category = AnnotationOpponentStrength
-		case AnnotationPossibleLogicGap, AnnotationInsufficientSupport, AnnotationUnclearScope:
-			category = AnnotationOpponentWeakness
-		}
-	} else {
-		switch category {
-		case AnnotationOpponentWeakness, AnnotationOpponentStrength:
-			return AnnotationCandidate{}, errAnnotationInvalidFields
-		case AnnotationUnclearScope:
-			category = AnnotationPossibleLogicGap
-		}
 	}
 	label, err := decodeStrictString(fields["label"])
 	if err != nil || validateText("批注标签", label, MaxAnnotationLabelCodepoints) != nil {
@@ -703,45 +708,60 @@ var _ AnnotationGenerator = (*Fake)(nil)
 // 若该轮没有可选片段，退化为空集合，避免 Fake 自身产生非法引用。
 func fakeAnnotationJSON(req AnnotationRequest, catalog AnnotationCatalog) string {
 	role := RoleUser
-	category := AnnotationStrength
-	label := "论证有效"
-	reason := "该句把主张落在可检验的判断标准上，使后续交锋有明确落点，因此论证推进有效。"
-	improvement := "可以再补一句该标准为何适用于本场辩题，让论证更完整。"
-	if req.Mode == ModeStandard4 {
-		switch req.TriggerRoundNo {
-		case 3:
-			role, category, label = RoleAssistant, AnnotationOpponentWeakness, "追问对手依据"
-			reason = "对方从这个判断继续推导，你可以追问它是否适用于题目中的所有情形。"
-			improvement = "指出一个可能不满足该判断的情形，请对方解释是否需要限定范围。"
-		case 4:
-			role, category, label = RoleAssistant, AnnotationOpponentStrength, "回应对手强点"
-			reason = "对方在此收束了自己的主要判断标准，回应它可以让听众看清双方真正分歧。"
-			improvement = "先概括对方的判断标准，再说明己方在哪个前提上持有不同意见。"
+	types := []string{AnnotationStrength}
+	switch req.TriggerRoundNo {
+	case 2:
+		types = []string{AnnotationFallacy}
+	case 3:
+		types = []string{AnnotationEvidence}
+	default:
+		if req.TriggerRoundNo >= 4 {
+			role = RoleAssistant
+			types = []string{AnnotationAIWeakness, AnnotationAIThreat}
 		}
 	}
+
 	trigger := make(map[string]bool, len(req.Messages))
 	for _, message := range req.Messages {
 		if message.Trigger && message.Role == role {
 			trigger[message.MessageID] = true
 		}
 	}
+	fragments := make([]AnnotationFragment, 0, len(types))
 	for _, fragment := range catalog.Fragments {
-		if !fragment.Selectable || !trigger[fragment.MessageID] {
-			continue
+		if fragment.Selectable && trigger[fragment.MessageID] {
+			fragments = append(fragments, fragment)
+			if len(fragments) == len(types) {
+				break
+			}
 		}
-		payload, err := json.Marshal(map[string]any{"items": []map[string]string{{
+	}
+	if len(fragments) == 0 {
+		return `{"items":[]}`
+	}
+	labels := map[string]string{
+		AnnotationStrength:   "我方亮点",
+		AnnotationFallacy:    "我方漏洞",
+		AnnotationEvidence:   "论据补强",
+		AnnotationAIWeakness: "敌方破绽",
+		AnnotationAIThreat:   "敌方杀招",
+	}
+	items := make([]map[string]string, 0, len(types))
+	for index, category := range types {
+		fragment := fragments[index%len(fragments)]
+		items = append(items, map[string]string{
 			"fragment_id": fragment.ID,
 			"category":    category,
-			"label":       label,
-			"reason":      reason,
-			"improvement": improvement,
-		}}})
-		if err != nil {
-			return `{"items":[]}`
-		}
-		return string(payload)
+			"label":       labels[category],
+			"reason":      "Fake 教练为本轮生成可验证的 Neon 类别批注，供真实链路验收使用。",
+			"improvement": "结合原文继续补充证据、反例或拆解策略。",
+		})
 	}
-	return `{"items":[]}`
+	payload, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		return `{"items":[]}`
+	}
+	return string(payload)
 }
 
 func cloneAnnotationRequest(req AnnotationRequest) AnnotationRequest {

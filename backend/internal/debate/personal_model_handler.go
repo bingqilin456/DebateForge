@@ -24,6 +24,9 @@ func (h *Handler) registerPersonalModelRoutes(group *gin.RouterGroup, a *auth.Ha
 		}
 		writeData(c, 200, status)
 	})
+	// 余额查询始终返回 200 与受控视图：模型未配置、服务商不支持或上游失败
+	// 都由响应体表达，前端弹窗不会因网络/认证错误崩页。
+	settings.GET("/balance", a.RequireAuth(), h.modelBalanceHandler)
 	if h.personalModel() == nil {
 		return
 	}

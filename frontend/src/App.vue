@@ -1,26 +1,28 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button, Modal } from '@arco-design/web-vue'
-import { IconBook, IconCompass, IconDashboard, IconFile, IconMenu, IconMute, IconSound, IconUser } from '@arco-design/web-vue/es/icon'
 import { authState, type AuthState } from './auth/state'
 import LoginForm from './components/auth/LoginForm.vue'
 import RegisterForm from './components/auth/RegisterForm.vue'
 import TrainingPanel from './components/debate/TrainingPanel.vue'
 import FirstTurnPanel from './components/debate/FirstTurnPanel.vue'
-import NeonShowcase from './components/debate/NeonShowcase.vue'
 import ModelSettings from './views/ModelSettings.vue'
 import { arenaSoundEnabled, playArenaSound, toggleArenaSound } from './debate/arenaSound'
+import { createPersonalModelApi } from './api/personalModel'
+import type { PersonalModelStatus } from './types/api'
 import { getCupStatus, type CupStatus } from './api/cup'
 import { feedback } from './debate/firstTurn'
 import type { Debate } from './types/api'
-import HistoryView from './views/HistoryView.vue'
 import TopicsView from './views/TopicsView.vue'
 import DojoView from './views/DojoView.vue'
-import NeonProfileView from './views/NeonProfileView.vue'
+import ProfileView from './views/ProfileView.vue'
+import ReportPage from './views/ReportPage.vue'
 import PublicProfileView from './views/PublicProfileView.vue'
 import PublicReportView from './components/debate/PublicReportView.vue'
 import ProfileAvatar from './components/ProfileAvatar.vue'
 import { getPublicProfile, type ProfileIdentity } from './api/profile'
+import ArenaIcon from './components/debate/ArenaIcon.vue'
+import { useTheme, type ThemeMode } from './composables/useTheme'
 
 function isDebateRoute(hash: string) {
   return /^#(?:debate|training)=/.test(hash)
@@ -28,17 +30,17 @@ function isDebateRoute(hash: string) {
 
 type View = 'debate' | 'topics' | 'review' | 'dojo' | 'history' | 'public-profile' | 'public-report'
 const navigation = [
-  { view: 'debate', label: '辩论竞技场', icon: IconDashboard },
-  { view: 'topics', label: '辩题与杯赛', icon: IconCompass },
-  { view: 'review', label: '深度复盘', icon: IconFile },
-  { view: 'dojo', label: '思辨道场', icon: IconBook },
-  { view: 'history', label: '个人中心', icon: IconUser },
+  { view: 'debate', label: '竞技场', icon: 'swords' },
+  { view: 'topics', label: '辩题与杯赛', icon: 'compass' },
+  { view: 'review', label: '深度复盘', icon: 'file-bar-chart-2' },
+  { view: 'dojo', label: '思辨道场', icon: 'book-open' },
+  { view: 'history', label: '个人中心', icon: 'user-circle-2' },
 ] as const
 
 function viewFromHash(hash: string): View {
   if (hash === '#topics') return 'topics'
   if (hash === '#history') return 'history'
-  if (hash === '#review') return 'review'
+  if (hash === '#review' || hash.startsWith('#review=')) return 'review'
   if (hash === '#dojo') return 'dojo'
   if (hash.startsWith('#profile=')) return 'public-profile'
   if (hash.startsWith('#report=')) return 'public-report'
@@ -53,14 +55,45 @@ const message = ref('')
 const route = ref(location.hash)
 const currentView = ref<View>(viewFromHash(location.hash))
 const lastDebateRoute = ref(isDebateRoute(location.hash) ? location.hash : '')
+const lastReviewRoute = ref(location.hash === '#review' || location.hash.startsWith('#review=') ? location.hash : '')
 const panelVersion = ref(0)
 const creating = ref(false)
 const creationUncertain = ref(false)
 const menuOpen = ref(false)
-const focusReport = ref(false)
 const settingsOpen = ref(false)
 const cup = ref<CupStatus>()
 const identity = ref<ProfileIdentity>()
+const modelStatus = ref<PersonalModelStatus>()
+const modelApi = createPersonalModelApi(auth.client)
+const { mode: themeMode, setMode: setThemeMode } = useTheme()
+const themeOptions: Array<{ value: ThemeMode; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '白天模式' },
+  { value: 'dark', label: '夜晚模式' },
+]
+const accountInitial = computed(() => auth.state.user?.username.slice(0, 1).toUpperCase() ?? '我')
+let modelRequest = 0
+
+async function refreshModel() {
+  const request = ++modelRequest
+  if (auth.state.status !== 'authenticated') return
+  try {
+    const status = await modelApi.get()
+    if (active && request === modelRequest) modelStatus.value = status
+  } catch { /* 个人模型配置读取失败时仍可打开设置。 */ }
+}
+
+function updateModel(status: PersonalModelStatus) {
+  modelRequest++
+  modelStatus.value = status
+}
+
+function showExample() {
+  if (creating.value) return
+  playArenaSound()
+  navigate('#review')
+  menuOpen.value = false
+}
 let cupRequest = 0
 let active = true
 
@@ -75,6 +108,8 @@ async function refreshCup() {
 }
 
 watch(() => auth.state.user?.id, () => {
+  modelStatus.value = undefined
+  void refreshModel()
   cup.value = undefined
   identity.value = undefined
   void refreshCup()
@@ -93,35 +128,43 @@ function routeChanged() {
   }
   const hash = location.hash
   if (isDebateRoute(hash)) lastDebateRoute.value = hash
+  if (hash.startsWith('#review=')) lastReviewRoute.value = hash
   route.value = hash
   currentView.value = viewFromHash(hash)
   menuOpen.value = false
-  focusReport.value = false
 }
 
-function switchView(view: View, showReport = false) {
+function navigate(hash: string) {
+  const next = `${location.pathname}${location.search}${hash}`
+  if (`${location.pathname}${location.search}${location.hash}` !== next) history.pushState(null, '', next)
+  route.value = hash
+  currentView.value = viewFromHash(hash)
+  if (hash.startsWith('#review=')) lastReviewRoute.value = hash
+  if (isDebateRoute(hash)) lastDebateRoute.value = hash
+}
+
+function switchView(view: View) {
   if (creating.value) return
   playArenaSound()
   if (isDebateRoute(location.hash)) {
     lastDebateRoute.value = location.hash
   }
-  const nextHash = view === 'debate' ? lastDebateRoute.value || '#arena' : `#${view}`
-  history.replaceState(null, '', `${location.pathname}${location.search}${nextHash}`)
-  route.value = nextHash
-  currentView.value = view
+  const nextHash = view === 'debate'
+    ? lastDebateRoute.value || '#arena'
+    : view === 'review'
+      ? lastReviewRoute.value || '#review'
+      : `#${view}`
+  navigate(nextHash)
   menuOpen.value = false
-  focusReport.value = showReport
 }
 
-function openDebate(debateOrId: string | Debate, training = false, showReport = false) {
+function openDebate(debateOrId: string | Debate, training = false) {
   const debateId = typeof debateOrId === 'string' ? debateOrId : debateOrId.id
   const trainingRoute = typeof debateOrId === 'string' ? training : debateOrId.mode === 'training_v2'
   const nextHash = `#${trainingRoute ? 'training' : 'debate'}=${debateId}`
   lastDebateRoute.value = nextHash
-  history.replaceState(null, '', `${location.pathname}${location.search}${nextHash}`)
-  route.value = nextHash
-  currentView.value = 'debate'
-  focusReport.value = showReport
+  lastReviewRoute.value = `#review=${debateId}`
+  navigate(nextHash)
   panelVersion.value++
 }
 
@@ -140,7 +183,6 @@ watch(() => [auth.state.status, auth.state.user?.id] as const, ([status, id], [p
     route.value = location.hash
     currentView.value = viewFromHash(location.hash)
     menuOpen.value = false
-    focusReport.value = false
     mode.value = 'login'
     message.value = status === 'anonymous' ? '登录已结束，请重新登录。' : ''
   }
@@ -166,7 +208,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
 
 <template>
   <div class="page">
-    <header class="masthead" @keydown.esc="menuOpen = false">
+    <header class="masthead" :class="{ 'is-lobby': currentView === 'topics' && auth.state.status === 'authenticated' }" @keydown.esc="menuOpen = false">
       <div class="masthead-inner">
       <a class="brand" href="#topics" @click.prevent="switchView('topics')">
         <span class="brand-seal" aria-hidden="true">弈</span>
@@ -191,21 +233,49 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           :aria-current="currentView === item.view ? 'page' : undefined"
           :disabled="auth.state.pending || restoring || creating"
           @click="switchView(item.view)"
-        ><component :is="item.icon" aria-hidden="true" />{{ item.label }}</button>
+        ><ArenaIcon :name="item.icon" :size="14" />{{ item.label }}</button>
+        <button v-if="currentView !== 'review'" type="button" class="mobile-showcase-button" :disabled="creating" @click="showExample">看完整复盘示例</button>
       </nav>
       <div class="masthead-actions">
-        <div v-if="auth.state.status === 'authenticated'" class="account">
-          <a v-if="identity" class="account-identity" href="#history" @click.prevent="switchView('history')"><ProfileAvatar :profile="identity" size="small" /><span>{{ identity.nickname }}</span></a>
-          <span v-else class="account-name">{{ auth.state.user?.username }}</span>
+        <div class="theme-switch" role="group" aria-label="主题模式" data-theme-switch>
+          <button
+            v-for="option in themeOptions"
+            :key="option.value"
+            type="button"
+            :data-theme-mode="option.value"
+            :aria-label="option.label"
+            :title="option.label"
+            :aria-pressed="themeMode === option.value"
+            @click="setThemeMode(option.value)"
+          >
+            <svg v-if="option.value === 'system'" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />
+            </svg>
+            <svg v-else-if="option.value === 'light'" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 7 7 0 1 0 20.5 14.2Z" />
+            </svg>
+            <span class="sr-only">{{ option.label }}</span>
+          </button>
+        </div>
+        <div v-if="auth.state.status === 'authenticated'" class="account-capsule">
+          <a v-if="identity" class="account-identity" href="#history" title="打开个人中心" @click.prevent="switchView('history')">
+            <ProfileAvatar :profile="identity" size="small" :seed="auth.state.user?.id" /><span>{{ identity.nickname }}</span>
+          </a>
+          <span v-else class="account-identity">
+            <span class="account-seal" aria-hidden="true">{{ accountInitial }}</span>
+            <span>{{ auth.state.user?.username }}</span>
+          </span>
           <span v-if="cup" class="elo-badge" aria-label="当前 ELO">ELO {{ cup.elo }}</span>
-          <Button :disabled="auth.state.pending || restoring || creating" @click="logout">退出登录</Button>
+          <button class="account-logout" type="button" aria-label="退出登录" title="退出登录" :disabled="auth.state.pending || restoring || creating" @click="logout">退出</button>
         </div>
         <Button class="sound-button" :aria-label="arenaSoundEnabled ? '音效开' : '音效关'" :aria-pressed="arenaSoundEnabled" @click="toggleArenaSound">
-          <IconSound v-if="arenaSoundEnabled" aria-hidden="true" />
-          <IconMute v-else aria-hidden="true" />
+          <ArenaIcon :name="arenaSoundEnabled ? 'volume-2' : 'volume-x'" :size="16" />
         </Button>
-        <Button v-if="auth.state.status === 'authenticated'" class="model-button" :disabled="creating" @click="settingsOpen = true">接入模型</Button>
-        <Button v-if="currentView !== 'review'" class="showcase-button" :disabled="creating" @click="switchView('review')">看完整复盘示例</Button>
+        <Button v-if="auth.state.status === 'authenticated'" class="model-button" :disabled="creating" @click="settingsOpen = true"><span class="model-dot" :class="{ configured: modelStatus?.configured }" aria-hidden="true"></span>{{ modelStatus?.configured ? modelStatus.alias || '已接入真实模型' : '接入真实模型' }}</Button>
+        <Button v-if="currentView !== 'review'" class="showcase-button" :disabled="creating" @click="showExample">看完整复盘示例</Button>
         <Button
           v-if="auth.state.status === 'authenticated'"
           class="menu-toggle"
@@ -214,7 +284,7 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           :aria-expanded="menuOpen"
           :disabled="creating"
           @click="menuOpen = !menuOpen"
-        ><IconMenu aria-hidden="true" /></Button>
+        ><ArenaIcon name="menu" :size="16" /></Button>
       </div>
       </div>
     </header>
@@ -227,12 +297,8 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
         <p>选择一个辩题，从第一轮表达开始练习。</p>
       </div>
       <p v-if="message" class="page-feedback" role="alert">{{ message }}</p>
-      <section v-if="currentView === 'review'" aria-label="示例复盘">
-        <div class="showcase-actions">
-          <Button v-if="auth.state.status === 'authenticated' && lastDebateRoute" @click="switchView('debate', true)">返回本场</Button>
-          <Button v-else @click="switchView('topics')">{{ auth.state.status === 'authenticated' ? '选择辩题' : '返回登录' }}</Button>
-        </div>
-        <NeonShowcase />
+      <section v-if="currentView === 'review'" :aria-label="auth.state.status === 'authenticated' ? '深度复盘' : '示例复盘'">
+        <ReportPage :auth="auth" :route="route" @rating-changed="refreshCup" />
       </section>
       <PublicProfileView v-else-if="currentView === 'public-profile'" :key="route" :user-id="route.slice('#profile='.length)" :client="auth.client" />
       <PublicReportView v-else-if="currentView === 'public-report'" :key="route" :share-id="route.slice('#report='.length)" @close="switchView('topics')" />
@@ -262,57 +328,74 @@ onUnmounted(() => { active = false; window.removeEventListener('hashchange', rou
           @open-history="switchView('history')"
           @back-to-debate="switchView(lastDebateRoute ? 'debate' : 'topics')"
         />
-        <NeonProfileView v-if="currentView === 'history'" :key="`profile:${auth.state.user?.id}`" :client="auth.client" @updated="identity = $event" />
-        <HistoryView
+        <ProfileView
           v-if="currentView === 'history'"
-          :key="`history:${auth.state.user?.id}`"
+          :key="`profile:${auth.state.user?.id}`"
           :auth="auth"
-          :page-size="10"
           :disabled="auth.state.pending || restoring || creating"
+          @new-practice="newPractice"
           @select-debate="openDebate"
+          @profile-updated="identity = $event"
           @open-topics="switchView('topics')"
           @back-to-debate="switchView(lastDebateRoute ? 'debate' : 'topics')"
         />
+      </template>
+      <div v-if="auth.state.status === 'authenticated' && !restoring && (currentView === 'debate' || (route === '#review' && lastDebateRoute))"
+        v-show="currentView === 'debate'" class="arena-route">
         <TrainingPanel
-          v-if="currentView === 'debate' && route.startsWith('#training=')"
-          :key="`${auth.state.user?.id}:${route}:${panelVersion}`"
+          v-if="lastDebateRoute.startsWith('#training=')"
+          :key="`${auth.state.user?.id}:${lastDebateRoute}:${panelVersion}`"
           :auth="auth"
-          :route="route"
+          :route="lastDebateRoute"
           @new-practice="newPractice"
           @open-history="switchView('history')"
         />
         <FirstTurnPanel
-          v-else-if="currentView === 'debate'"
-          :key="`${auth.state.user?.id}:${route}:${panelVersion}`"
+          v-else
+          :key="`${auth.state.user?.id}:${lastDebateRoute}:${panelVersion}`"
           :auth="auth"
-          :route="route === '#arena' ? '' : route"
-          :focus-report="focusReport"
+          :model-status="modelStatus"
+          :route="lastDebateRoute || (route === '#arena' ? '' : route)"
+          @restarted="openDebate"
+          @restart-pending="creating = $event"
           @new-practice="newPractice"
           @open-history="switchView('history')"
-          @cup-changed="refreshCup"
         />
-      </template>
-      <p class="scope-note">AI 生成内容仅供练习参考，请勿输入个人敏感信息。支持四轮标准赛制文字辩论与结构化复盘总结。</p>
+      </div>
+      <footer class="scope-note">
+        <ArenaIcon name="shield-alert" :size="14" />
+        <span>AI 生成内容仅供练习参考，请勿输入个人敏感信息。支持四轮标准赛制文字辩论与结构化复盘总结。</span>
+      </footer>
     </main>
-    <Modal v-if="settingsOpen" :visible="true" title="接入模型" modal-class="neon-model-dialog" :footer="false" width="min(640px, calc(100vw - 24px))" @cancel="settingsOpen = false">
-      <ModelSettings :client="auth.client" />
+    <Modal v-if="settingsOpen" :visible="true" title="接入真实模型" modal-class="neon-model-dialog" :footer="false" width="min(640px, calc(100vw - 24px))" @cancel="settingsOpen = false">
+      <ModelSettings :client="auth.client" @status-change="updateModel" />
     </Modal>
   </div>
 </template>
 
 <style>
-:root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; font-synthesis: none; color-scheme: light; }
+:root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; font-synthesis: none; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--app-background); }
 .page { min-height: 100vh; }
-.masthead { background: rgb(255 255 255 / 90%); backdrop-filter: blur(12px); border-bottom: 1px solid #e7e5e4; position: sticky; top: 0; z-index: 20; }
+.masthead { background: color-mix(in srgb, var(--df-surface) 90%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid #e7e5e4; position: sticky; top: 0; z-index: 20; }
 .masthead-inner { width: min(1280px, calc(100% - 32px)); min-height: 56px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .masthead-actions, .account { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .masthead-actions { margin-inline-start: auto; }
+.theme-switch { display: inline-flex; gap: 1px; padding: 3px; border: 1px solid #e7e5e4; border-radius: 999px; background: #f5f3ef; }
+.theme-switch button { display: grid; place-items: center; width: 27px; height: 25px; padding: 0; border: 0; border-radius: 999px; color: #78716c; background: transparent; }
+.theme-switch button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.theme-switch button[aria-pressed='true'] { color: var(--app-text); background: var(--df-surface); box-shadow: 0 1px 3px #18181b26; }
+.account-capsule { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 3px 4px 3px 5px; border: 1px solid #e7e5e4; border-radius: 999px; background: #fafaf9; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12ch; font-size: 12px; }
-.account-identity { display: inline-flex; gap: 6px; align-items: center; color: var(--app-text); text-decoration: none; min-width: 0; }
+.account-identity { display: inline-flex; gap: 6px; align-items: center; color: var(--app-text); text-decoration: none; min-width: 0; padding: 2px 4px 2px 2px; border-radius: 999px; }
+.account-identity:hover { background: #f5f5f4; }
 .account-identity > span:last-child { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account > .elo-badge { color: #78350f; background: #fffbeb; border: 1px solid #fde68a; border-radius: 999px; padding: 4px 9px; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.account-seal { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff; background: var(--df-pro); font: 700 13px var(--df-font-serif); }
+.account-capsule .elo-badge { color: var(--df-amber-900); background: var(--df-gold-light); border: 1px solid var(--df-amber-200); border-radius: 999px; padding: 3px 7px; white-space: nowrap; font-size: 10px; font-weight: 650; }
+.account-logout { min-height: 26px; padding: 3px 8px; border: 0; border-left: 1px solid #e7e5e4; border-radius: 0 999px 999px 0; color: #78716c; background: transparent; font-size: 10px; font-weight: 600; }
+.account-logout:hover:not(:disabled) { color: var(--df-pro); background: var(--df-pro-light); }
+.account-logout:disabled { opacity: .45; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--app-text); text-decoration: none; flex-shrink: 0; }
 .brand-seal { display: grid; place-items: center; border-radius: 8px; width: 32px; height: 32px; background: #c9362b; color: white; font: 700 16px var(--app-serif); box-shadow: 0 1px 2px #18181b22; }
 .brand-title { font: 700 16px/1.2 var(--app-serif); letter-spacing: .02em; }
@@ -320,14 +403,27 @@ body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--ap
 .brand-title small { display: block; margin-top: 3px; color: #78716c; font: 11px system-ui, sans-serif; }
 .masthead-actions .arco-btn { min-height: 32px; height: auto; padding: 5px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .masthead-actions .sound-button { color: #57534e; background: transparent; font-size: 16px; }
-.masthead-actions .model-button { border: 1px solid #e7e5e4; background: #fff; color: #44403c; }
+.masthead-actions .model-button { border: 1px solid var(--df-card-border); background: var(--df-surface); color: var(--df-stone-700); }
+.arena-route { min-width: 0; }
+.model-dot { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: #eab308; }
+.model-dot.configured { background: #22c55e; }
+.view-nav .mobile-showcase-button { display: none; }
 .masthead-actions .showcase-button { background: #18181b; color: white; }
 .masthead-actions .arco-btn:not([disabled]):hover { filter: brightness(.94); }
 main { width: min(880px, calc(100% - 32px)); margin: 28px auto 48px; }
 main.wide-main { width: min(1280px, calc(100% - 32px)); margin-top: 24px; }
 main.guest-main { width: min(440px, calc(100% - 32px)); margin-top: clamp(24px, 8vh, 80px); }
 .guest-main .intro { text-align: center; margin-bottom: 22px; }
-.neon-model-dialog { overflow: hidden; border-radius: var(--app-radius-panel); box-shadow: 0 16px 48px #29252430; }
+.neon-model-dialog {
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--df-card-border);
+  border-radius: var(--app-radius-panel);
+  box-shadow: 0 16px 48px #29252430;
+}
+.neon-model-dialog .arco-modal-header { position: sticky; top: 0; z-index: 2; background: var(--df-surface); }
 /* Arco 锁滚动时写入打开瞬间的 body 像素宽度，保留随视口变化的宽度。 */
 body:has(.neon-model-dialog) { width: auto !important; }
 .showcase-actions { margin-bottom: 12px; }
@@ -336,9 +432,11 @@ h1 { margin: 12px 0; font: 700 clamp(26px, 4vw, 36px)/1.4 var(--app-serif); }
 h2 { margin-top: 0; font-size: 21px; }
 p { line-height: 1.8; }
 .intro > p:last-child, .scope-note { color: var(--app-text-muted); }
-.card { padding: 28px; border: 1px solid #e5e1d9; border-radius: var(--app-radius-panel); background: #fff; box-shadow: 0 2px 10px rgba(55,45,33,.035); margin-bottom: 24px; }
+.card { padding: 28px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); margin-bottom: 24px; }
 .page-feedback { color: var(--app-error-text); padding: 12px 16px; background: var(--app-error-bg); border-radius: var(--app-radius-control); overflow-wrap: anywhere; }
-.scope-note { font-size: 13px; margin-top: 24px; }
+.scope-note { display: flex; align-items: flex-start; gap: 7px; margin-top: 26px; padding: 13px 15px; border-top: 1px solid #e7e5e4; color: #78716c; font-size: 11px; line-height: 1.65; }
+.scope-note .arena-icon { flex: none; margin-top: 2px; color: #b48a3e; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .restore-button { margin-bottom: 16px; }
 .view-nav { display: flex; gap: 2px; padding: 4px; border: 1px solid #e5e1d9; border-radius: 12px; background: #f5f3ef; }
 .view-nav button { display: flex; align-items: center; gap: 5px; padding: 6px 9px; min-height: 32px; border: 0; border-radius: 8px; color: #57534e; background: transparent; white-space: nowrap; font-size: 13px; }
@@ -358,14 +456,25 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visi
   .view-nav.is-open { display: grid; }
   .view-nav button { min-height: 44px; padding-inline: 12px; text-align: left; }
 }
+@media (768px <= width < 1200px) {
+  .masthead.is-lobby .view-nav { display: flex; order: 0; width: auto; }
+  .masthead.is-lobby .menu-toggle { display: none; }
+  .masthead.is-lobby .view-nav button { min-height: 32px; padding-inline: 5px; font-size: 12px; }
+  .masthead.is-lobby .brand-title small, .masthead.is-lobby .brand-edition,
+  .masthead.is-lobby .account-identity > span:last-child, .masthead.is-lobby .account-name { display: none; }
+}
+@media (768px <= width < 1000px) {
+  .masthead.is-lobby .view-nav { order: 5; margin-inline: auto; }
+}
 @media (max-width: 600px) {
   .masthead-inner { width: calc(100% - 24px); }
   .brand-title small, .brand-edition { display: none; }
   .masthead-actions { flex-wrap: wrap; justify-content: flex-end; }
   .masthead-actions .arco-btn { min-height: 38px; }
   .masthead-actions:has(.menu-toggle) .showcase-button { display: none; }
+  .view-nav .mobile-showcase-button { display: inline-flex; }
   .account-identity > span:last-child, .account-name { display: none; }
-  .account { order: 1; }
+  .account-capsule { order: 1; }
   main { margin: 22px auto; }
   main.wide-main { width: calc(100% - 24px); margin-top: 16px; }
   .card { padding: 18px 15px; }

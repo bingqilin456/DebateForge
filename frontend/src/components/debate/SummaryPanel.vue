@@ -19,7 +19,6 @@ const emit = defineEmits<{
   <section class="summary-panel" aria-label="结构化总结面板" data-summary-panel>
     <div class="summary-header">
       <h3>训练复盘总结</h3>
-      <span class="muted">AI 生成反馈仅供练习参考，不做胜负裁定</span>
     </div>
 
     <div v-if="summary.status === 'not_started'" class="summary-state" role="status">
@@ -104,10 +103,6 @@ const emit = defineEmits<{
 .summary-header h3 {
   margin: 0;
   font-size: 18px;
-}
-.muted {
-  color: var(--app-text-muted);
-  font-size: 13px;
 }
 .summary-state p,
 .summary-failed p {

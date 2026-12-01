@@ -56,4 +56,4 @@ python infra/sse/probe.py --base http://127.0.0.1:5173 --scenario disconnect
 
 恢复只用已有 `GET /api/v1/debates/{id}`：未收到 start 时按原 `client_request_id` 匹配。completed 读取正式结果；generating 有限查询；failed 后用户显式 JSON retry，版本取查询结果中的 `attempt_version`，请求体为 `{"expected_attempt_version":<查询值>}`。409 只查，不自动换版本再发。start 不提供版本，无 SSE retry 新路径。
 
-`--scenario lost-done` 是客户端丢弃最终事件后的查询演练；真实“提交成功但下游丢失 done”、提交确认丢失、旧版本迟到与无双写由 Go 隔离 MySQL 专项注入并断言，见 [验收记录](../../docs/acceptance/T15_CORE_BACKEND_ACCEPTANCE.md)。B 的生产解析器与浏览器 AC12 须另行联调，本探针不替代它。
+`--scenario lost-done` 是客户端丢弃最终事件后的查询演练；真实“提交成功但下游丢失 done”、提交确认丢失、旧版本迟到与无双写由 Go 隔离 MySQL 专项注入并断言，见 [验收记录](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T15_CORE_BACKEND_ACCEPTANCE.md)。B 的生产解析器与浏览器 AC12 须另行联调，本探针不替代它。

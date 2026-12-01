@@ -25,28 +25,35 @@ export interface AnnotationStyle {
 }
 
 export const ANNOTATION_STYLES: Record<AnnotationCategory, AnnotationStyle> = {
-  // 论证优点：淡绿底色 + 实线。
-  strength: { category: 'strength', decoration: 'solid', label: '论证有效', className: 'strength' },
-  // 可能的逻辑问题：橙色波浪线。
-  possible_logic_gap: { category: 'possible_logic_gap', decoration: 'wavy', label: '可能推理缺口', className: 'logic-gap' },
-  // 证据或支持不足：淡蓝底色 + 虚线。
-  insufficient_support: { category: 'insufficient_support', decoration: 'dashed', label: '缺少支持', className: 'support' },
-  // 定义或范围不清：紫色下划线。
-  unclear_scope: { category: 'unclear_scope', decoration: 'underline', label: '定义待明确', className: 'scope' },
+  // Neon 五类双边批注是当前产品的规范展示。
+  strength: { category: 'strength', decoration: 'solid', label: '我方亮点', className: 'strength' },
+  fallacy: { category: 'fallacy', decoration: 'wavy', label: '我方漏洞', className: 'fallacy' },
+  evidence: { category: 'evidence', decoration: 'dashed', label: '论据补强', className: 'evidence' },
+  ai_weakness: { category: 'ai_weakness', decoration: 'dashed', label: '敌方破绽', className: 'ai-weakness' },
+  ai_threat: { category: 'ai_threat', decoration: 'solid', label: '敌方杀招', className: 'ai-threat' },
+  // 历史类别仍按既有数据回读，只映射到最接近的 Neon 视觉语义。
+  possible_logic_gap: { category: 'possible_logic_gap', decoration: 'wavy', label: '可能推理缺口', className: 'fallacy' },
+  insufficient_support: { category: 'insufficient_support', decoration: 'dashed', label: '缺少支持', className: 'evidence' },
+  unclear_scope: { category: 'unclear_scope', decoration: 'underline', label: '定义待明确', className: 'fallacy' },
   opponent_weakness: { category: 'opponent_weakness', decoration: 'wavy', label: '敌方破绽', className: 'opponent-weakness' },
   opponent_strength: { category: 'opponent_strength', decoration: 'solid', label: '敌方杀招', className: 'opponent-strength' },
 }
 
 const ownLabels: Partial<Record<AnnotationCategory, string>> = {
   strength: '我方亮点',
+  fallacy: '我方漏洞',
+  evidence: '论据补强',
   possible_logic_gap: '我方漏洞',
   insufficient_support: '论据补强',
 }
 
 export function annotationDisplayLabel(item: AnnotationItem): string {
-  const label = categoryLabel(item.category)
+  const label = item.label.trim() || categoryLabel(item.category)
   const ownLabel = item.role === 'user' ? ownLabels[item.category] : undefined
-  return ownLabel ? `${ownLabel} · ${label}` : label
+  // 新服务端标签已经是 Neon 的五类文案；避免显示成“我方亮点 · 我方亮点”。
+  return ownLabel && label !== ownLabel && !label.startsWith(`${ownLabel} · `)
+    ? `${ownLabel} · ${label}`
+    : label
 }
 
 export function isAnnotationCategory(value: unknown): value is AnnotationCategory {

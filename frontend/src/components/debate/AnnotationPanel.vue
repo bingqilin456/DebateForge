@@ -4,30 +4,42 @@ import { Alert, Button } from '@arco-design/web-vue'
 import { ApiError } from '../../api/client'
 import type { AnnotationApi } from '../../api/annotations'
 import type { AnnotationBatch, AnnotationItem, DebateDetail } from '../../types/api'
-import { ANNOTATION_STYLES, annotationDisplayLabel, annotationEntryKey, categoryLabel } from '../../debate/annotations'
+import { ANNOTATION_STYLES, annotationEntryKey, projectAnnotations, type AnnotationStyle } from '../../debate/annotations'
+import ArenaIcon from './ArenaIcon.vue'
+import SafeMarkdown from '../SafeMarkdown.vue'
 import { GENERATION_POLL_BUDGET_MS, GENERATION_POLL_INTERVAL_MS } from '../../shared/limits'
 
 /**
- * 批注侧栏（桌面右栏 / 移动底部面板）。
+ * 竞技场 AI 教练的批注详情与索引。
  *
  * 职责边界：
- * - 原文与高亮由工作台的正式消息流渲染（见 AnnotatedText），侧栏只放解释与状态，
- *   绝不复制第二份原文。
+ * - 正式发言由消息流渲染，侧栏只展示选中的引用、诊断和索引。
  * - 工作台控制显示；隐藏面板时仍读取批注并追踪新批次。
  * - 有新一轮完成或仍有批次在生成时做有限 GET 轮询；切换会话或卸载立即清理定时器与版本，
  *   绝不自动 POST、不自动补做。
- * - 标记 ↔ 解释双向定位用元素 ref 精确比较，不把数据拼进 CSS 选择器。
+ * - 选中状态与正文定位由工作台协调。
  */
 
 const props = defineProps<{
   detail: DebateDetail
   api: AnnotationApi
   disabled?: boolean
-  trainingStep?: number
+  /**
+   * Neon 竞技场的受控选中态。
+   *
+   * 省略时保留旧的独立面板协议：条目可展开、`messageItems` 可被消息流读取，
+   * 便于训练赛之外的既有调用方继续工作。显式传入 null/key 时使用竞技场的
+   * “正文选中 -> 单条检查器”交互。
+   */
+  selectedKey?: string | null
+  /** 兼容旧调用方的只读开关；该面板本身不复制正文，因此值不影响请求。 */
+  showMarkers?: boolean
 }>()
 
 const emit = defineEmits<{
   locate: [key: string]
+  'select-key': [key: string]
+  'items-change': [items: Map<string, AnnotationItem[]>]
 }>()
 
 const batches = ref<AnnotationBatch[]>([])
@@ -35,18 +47,16 @@ const loading = ref(false)
 const loadError = ref('')
 const notice = ref('')
 const retrying = ref<string | null>(null)
+const detailElement = ref<HTMLElement | null>(null)
 const expanded = ref<Set<string>>(new Set())
-// 当前获得焦点的解释键：用状态类画方框，程序化（鼠标）焦点也可见，不依赖 :focus-visible。
 const focusedKey = ref<string | null>(null)
-// 面板里每条解释的 DOM 引用：双向定位靠它比较，不用选择器拼接。
+const collapsedInspector = ref(false)
 const entryElements = new Map<string, HTMLElement>()
 let active = true
 let versionToken = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let pollSince = 0
-const triggerPosition = computed(() => props.trainingStep ?? props.detail.debate.completed_rounds)
-const positionUnit = computed(() => props.trainingStep === undefined ? '轮' : '步')
-let observedRounds = triggerPosition.value
+let observedRounds = props.detail.debate.completed_rounds
 let awaitingFreshBatch = false
 
 const completedBatches = computed(() => batches.value.filter(batch => batch.status === 'completed'))
@@ -67,53 +77,89 @@ const itemsByMessage = computed(() => {
   return map
 })
 
-function styleOf(item: AnnotationItem) {
-  return ANNOTATION_STYLES[item.category] ?? { label: categoryLabel(item.category), className: 'unknown' }
+const entries = computed(() => completedBatches.value.flatMap(batch => batch.items))
+const legacyMode = computed(() => props.selectedKey === undefined)
+const currentItem = computed(() => entries.value.find(item => annotationEntryKey(item) === props.selectedKey) ?? entries.value.at(-1))
+const canLocate = computed(() => {
+  const item = currentItem.value
+  if (!item) return false
+  const message = props.detail.turns.flatMap(turn => turn.messages).find(message => message.id === item.anchor.message_id)
+  return Boolean(message && projectAnnotations(message.content, [item]).resolved.length)
+})
+const actionTitles: Record<string, string> = {
+  strength: '进阶升华示范',
+  fallacy: '修复改写示范',
+  evidence: '论据补充建议',
+  'ai-weakness': '精准反击话术',
+  'ai-threat': '防守拆招策略',
 }
 
-function keysOf(item: AnnotationItem) { return annotationEntryKey(item) }
+function styleOf(item: AnnotationItem): AnnotationStyle {
+  return ANNOTATION_STYLES[item.category]
+}
 
-function isExpanded(key: string) { return expanded.value.has(key) }
+function messageItems(messageId: string): AnnotationItem[] {
+  return itemsByMessage.value.get(messageId) ?? []
+}
+
+function isExpanded(key: string) {
+  return expanded.value.has(key)
+}
 
 function toggle(item: AnnotationItem) {
-  const key = keysOf(item)
+  const key = annotationEntryKey(item)
   const next = new Set(expanded.value)
   if (next.has(key)) next.delete(key)
   else next.add(key)
   expanded.value = next
 }
 
-/** 记录解释节点，供标记点击时精确查找。 */
+function activateItem(item: AnnotationItem) {
+  const key = annotationEntryKey(item)
+  collapsedInspector.value = currentItem.value === item && !collapsedInspector.value
+  emit('select-key', key)
+}
+
 function registerEntry(key: string, element: Element | null) {
-  if (!element) { entryElements.delete(key); return }
+  if (!element) {
+    entryElements.delete(key)
+    return
+  }
   entryElements.set(key, element as HTMLElement)
 }
 
-/** 焦点进入/离开解释时同步方框状态；重叠条目里只有真正聚焦的那条高亮。 */
-function onDetailFocus(key: string) { focusedKey.value = key }
-function onDetailBlur(key: string) { if (focusedKey.value === key) focusedKey.value = null }
-
-/**
- * 标记 → 解释：展开全部同段条目并滚动到第一个，随后把焦点交给它。
- * 只按条目键在 Map 里查找节点，绝不拼接 CSS 选择器。
- */
-async function focusFromMarker(keys: string[]) {
-  if (!keys.length) return
-  const next = new Set(expanded.value)
-  for (const key of keys) next.add(key)
-  expanded.value = next
-  await nextTick()
-  for (const key of keys) {
-    const entry = entryElements.get(key)
-    if (!entry) continue
-    entry.scrollIntoView?.({ block: 'nearest' })
-    entry.focus?.()
-    return
-  }
+function onDetailFocus(key: string) {
+  focusedKey.value = key
 }
 
-function messageItems(messageId: string): AnnotationItem[] {
-  return itemsByMessage.value.get(messageId) ?? []
+function onDetailBlur(key: string) {
+  if (focusedKey.value === key) focusedKey.value = null
+}
+
+/**
+ * 兼容两种调用方式。
+ *
+ * 旧面板用条目键在组件内展开并聚焦解释；Neon 竞技场已经由父组件维护
+ * selectedKey，只需把焦点移到当前检查器。条件分支只存在于这条兼容边界。
+ */
+async function focusFromMarker(keys: string[] = []) {
+  if (legacyMode.value && keys.length) {
+    const next = new Set(expanded.value)
+    for (const key of keys) next.add(key)
+    expanded.value = next
+    await nextTick()
+    for (const key of keys) {
+      const element = entryElements.get(key)
+      if (!element) continue
+      element.scrollIntoView?.({ block: 'nearest' })
+      element.focus?.()
+      return
+    }
+    return
+  }
+  await nextTick()
+  detailElement.value?.scrollIntoView?.({ block: 'nearest' })
+  detailElement.value?.focus({ preventScroll: true })
 }
 
 function stopPolling() {
@@ -142,6 +188,7 @@ async function load() {
     const result = await props.api.list(props.detail.debate.id)
     if (!active || token !== versionToken) return
     batches.value = result.items
+    emit('items-change', new Map(itemsByMessage.value))
     if (awaitingFreshBatch && result.items.some(batch =>
       batch.round_no === observedRounds && batch.status !== 'not_started',
     )) awaitingFreshBatch = false
@@ -190,24 +237,29 @@ async function retry(batch: AnnotationBatch) {
 watch(() => props.detail.debate.id, () => {
   versionToken++
   stopPolling()
-  expanded.value = new Set()
-  focusedKey.value = null
-  entryElements.clear()
   batches.value = []
   notice.value = ''
+  expanded.value = new Set()
+  focusedKey.value = null
+  collapsedInspector.value = false
+  entryElements.clear()
   pollSince = 0
-  observedRounds = triggerPosition.value
+  observedRounds = props.detail.debate.completed_rounds
   awaitingFreshBatch = false
   void load()
 }, { immediate: true })
 
 // 完成轮数增加（新一轮提交成功）时立即重读，让场中批注跟上来。
-watch(triggerPosition, rounds => {
+watch(() => props.detail.debate.completed_rounds, rounds => {
   if (rounds === observedRounds) return
   awaitingFreshBatch = rounds > observedRounds
   observedRounds = rounds
   pollSince = 0
   void load()
+})
+
+watch(() => props.selectedKey, () => {
+  collapsedInspector.value = false
 })
 
 onUnmounted(() => {
@@ -221,22 +273,24 @@ defineExpose({ load, messageItems, focusFromMarker })
 </script>
 
 <template>
-  <aside class="annotation-panel" aria-label="原文批注解释" data-annotation-panel :aria-busy="loading">
-    <h3>原文批注</h3>
-
-    <p v-if="loading && !hasAnyBatch" role="status">正在读取批注…</p>
-    <Alert v-else-if="loadError" type="error" :title="loadError" role="alert">
-      <Button size="small" data-annotation-reload :disabled="disabled" @click="load">重试读取</Button>
-    </Alert>
-    <p v-else-if="notice" class="notice" role="status">{{ notice }}</p>
-
-    <template v-if="!loadError">
-      <p v-if="generatingBatches.length" class="state" role="status">批注分析中，不阻塞发言。</p>
+  <div class="annotation-panel" data-annotation-panel :aria-busy="loading">
+    <section class="annotation-card" aria-label="原文批注解释">
+      <div class="annotation-heading">
+        <h3><ArenaIcon name="highlighter" :size="14" />行内精准批注</h3>
+        <span>{{ entries.length }} 条批注</span>
+      </div>
+      <p v-if="loading && !hasAnyBatch" role="status">正在读取批注…</p>
+      <Alert v-else-if="loadError" type="error" :title="loadError" role="alert">
+        <Button size="small" data-annotation-reload :disabled="disabled" @click="load">重试读取</Button>
+      </Alert>
+      <p v-else-if="notice" role="status">{{ notice }}</p>
+      <p v-if="!loadError && generatingBatches.length" role="status">批注分析中，不阻塞发言。</p>
+      <p v-if="!loading && !loadError && !entries.length">发送发言后，系统会自动对双方辩词进行逐句逻辑扫描。点击带下划线的片段可查看诊断。</p>
 
       <!-- not_started / failed 都给出可执行的手动补做入口。 -->
-      <div v-for="batch in retryableBatches" :key="`pending-${batch.turn_id}`" class="pending-block" :data-annotation-pending="batch.round_no">
-        <p v-if="batch.status === 'not_started'">第 {{ batch.round_no }} {{ positionUnit }}批注尚未开始，可手动补做。</p>
-        <p v-else>第 {{ batch.round_no }} {{ positionUnit }}批注未完成（错误码：{{ batch.error_code ?? 'unknown' }}）。辩论与保存不受影响。</p>
+      <div v-for="batch in loadError ? [] : retryableBatches" :key="`pending-${batch.turn_id}`" class="pending-block" :data-annotation-pending="batch.round_no">
+        <p v-if="batch.status === 'not_started'">第 {{ batch.round_no }} 轮批注尚未开始，可手动补做。</p>
+        <p v-else>第 {{ batch.round_no }} 轮批注未完成（错误码：{{ batch.error_code ?? 'unknown' }}）。辩论与保存不受影响。</p>
         <Button
           size="small"
           data-annotation-retry
@@ -248,90 +302,166 @@ defineExpose({ load, messageItems, focusFromMarker })
         </Button>
       </div>
 
-      <div v-for="batch in completedBatches" :key="`batch-${batch.turn_id}`" class="round-block" :data-annotation-round="batch.round_no">
-        <h4>第 {{ batch.round_no }} {{ positionUnit }}<span class="count">批注 {{ batch.items.length }} 条</span></h4>
-        <p v-if="batch.items.length === 0" class="empty" role="status">本次没有批注，这不代表没有问题。</p>
-        <ul v-else class="annotation-list">
-          <li v-for="item in batch.items" :key="keysOf(item)">
-            <button
-              type="button"
-              class="annotation-entry"
-              :class="`marker-${styleOf(item).className}`"
-              :data-annotation-entry="keysOf(item)"
-              :aria-expanded="isExpanded(keysOf(item))"
-              @click="toggle(item)"
-            >
-              <span class="tag">{{ annotationDisplayLabel(item) }}</span>
-              <span class="quote">{{ item.anchor.quote }}</span>
-              <span class="chev">{{ isExpanded(keysOf(item)) ? '收起' : '展开' }}</span>
-            </button>
-            <div
-              v-if="isExpanded(keysOf(item))"
-              :ref="element => registerEntry(keysOf(item), element as Element | null)"
-              class="annotation-detail"
-              :class="{ 'is-focused': focusedKey === keysOf(item) }"
-              :data-annotation-detail="keysOf(item)"
-              tabindex="-1"
-              @focus="onDetailFocus(keysOf(item))"
-              @blur="onDetailBlur(keysOf(item))"
-            >
-              <p><span class="field">判断理由</span>{{ item.reason }}</p>
-              <p><span class="field">改进方向</span>{{ item.improvement }}</p>
-              <Button v-if="item.anchor.resolved" type="text" size="small" @click="emit('locate', keysOf(item))">定位原文</Button>
-              <p v-if="!item.anchor.resolved" class="pending" role="status">
-                原文待核对：该引用在原文中不唯一、位置与保存坐标不一致，或当前浏览器无法判定字素边界，因此不高亮。
-              </p>
-            </div>
-          </li>
-        </ul>
-      </div>
+      <template v-if="legacyMode">
+        <div v-for="batch in completedBatches" :key="`legacy-${batch.turn_id}`" class="round-block" :data-annotation-round="batch.round_no">
+          <h4>第 {{ batch.round_no }} 轮<span class="count">批注 {{ batch.items.length }} 条</span></h4>
+          <p v-if="batch.items.length === 0" class="empty" role="status">本次没有批注，这不代表没有问题。</p>
+          <ul v-else class="legacy-annotation-list">
+            <li v-for="item in batch.items" :key="annotationEntryKey(item)">
+              <button
+                type="button"
+                class="annotation-entry"
+                :class="`tone-${styleOf(item).className}`"
+                :data-annotation-entry="annotationEntryKey(item)"
+                :aria-expanded="isExpanded(annotationEntryKey(item))"
+                @click="toggle(item)"
+              >
+                <span class="annotation-badge">{{ styleOf(item).label }} · {{ item.label }}</span>
+                <span class="entry-label">{{ item.anchor.quote }}</span>
+                <span>{{ isExpanded(annotationEntryKey(item)) ? '收起' : '展开' }}</span>
+              </button>
+              <div
+                v-if="isExpanded(annotationEntryKey(item))"
+                :ref="element => registerEntry(annotationEntryKey(item), element as Element | null)"
+                class="annotation-detail legacy-detail"
+                :class="{ 'is-focused': focusedKey === annotationEntryKey(item) }"
+                :data-annotation-detail="annotationEntryKey(item)"
+                tabindex="-1"
+                @focus="onDetailFocus(annotationEntryKey(item))"
+                @blur="onDetailBlur(annotationEntryKey(item))"
+              >
+                <section class="annotation-section quote-section">
+                  <h5>原文定位</h5>
+                  <blockquote>
+                    <button v-if="item.anchor.resolved" type="button" class="quote-locate-button" title="定位原文" @click="emit('locate', annotationEntryKey(item))">
+                      <SafeMarkdown :content="`“${item.anchor.quote}”`" inline />
+                      <span class="quote-locate-cue">定位原文 ↗</span>
+                    </button>
+                    <template v-else>“{{ item.anchor.quote }}”</template>
+                  </blockquote>
+                </section>
+                <section class="annotation-section diagnosis-section">
+                  <h5>诊断分析</h5>
+                  <div class="annotation-copy"><SafeMarkdown :content="item.reason" /></div>
+                </section>
+                <section class="annotation-section action-section">
+                  <h5>{{ actionTitles[styleOf(item).className] ?? '策略建议' }}</h5>
+                  <div class="annotation-copy"><SafeMarkdown :content="item.improvement" /></div>
+                </section>
+                <p v-if="!item.anchor.resolved" class="pending" role="status">
+                  原文待核对：该引用在原文中不唯一、位置与保存坐标不一致，或当前浏览器无法判定字素边界，因此不高亮。
+                </p>
+              </div>
+            </li>
+          </ul>
+        </div>
+        <p v-if="!loading && !loadError && !hasAnyBatch" class="empty" role="status">本场暂无批注记录。</p>
+      </template>
 
-      <p v-if="!loading && !hasAnyBatch" class="empty" role="status">本场暂无批注记录。</p>
-    </template>
-  </aside>
+      <div
+        v-else-if="currentItem"
+        ref="detailElement"
+        class="annotation-detail"
+        :class="`tone-${styleOf(currentItem).className}`"
+        :data-annotation-detail="annotationEntryKey(currentItem)"
+        tabindex="-1"
+      >
+        <div class="annotation-meta">
+          <span class="annotation-badge">[{{ styleOf(currentItem).label }}] {{ currentItem.label }}</span>
+          <span>第 {{ currentItem.turn_no }} 轮 · {{ currentItem.role === 'user' ? '我方' : 'AI 对手' }}</span>
+        </div>
+        <section class="annotation-section quote-section">
+          <h5>原文定位</h5>
+          <blockquote>
+            <button v-if="currentItem.anchor.resolved" type="button" class="quote-locate-button" title="定位原文" @click="emit('locate', annotationEntryKey(currentItem))">
+              <SafeMarkdown :content="`“${currentItem.anchor.quote}”`" inline />
+              <span class="quote-locate-cue">定位原文 ↗</span>
+            </button>
+            <template v-else>“{{ currentItem.anchor.quote }}”</template>
+          </blockquote>
+        </section>
+        <section class="annotation-section diagnosis-section">
+          <h5>诊断分析</h5>
+          <div class="annotation-copy"><SafeMarkdown :content="currentItem.reason" /></div>
+        </section>
+        <section class="annotation-section action-section">
+          <h5>{{ actionTitles[styleOf(currentItem).className] ?? '策略建议' }}</h5>
+          <div class="annotation-copy"><SafeMarkdown :content="currentItem.improvement" /></div>
+        </section>
+        <p v-if="!canLocate" class="pending" role="status">原文待核对，暂时无法定位。</p>
+      </div>
+    </section>
+
+    <slot />
+
+    <section v-if="!legacyMode" class="coach-index">
+      <h3>本场批注索引</h3>
+      <p v-if="!entries.length">暂无批注记录</p>
+      <ul v-for="batch in completedBatches" :key="batch.turn_id" :data-annotation-round="batch.round_no">
+        <li v-for="item in batch.items" :key="annotationEntryKey(item)">
+          <button
+            type="button"
+            class="annotation-entry"
+            :class="`tone-${styleOf(item).className}`"
+            :data-annotation-entry="annotationEntryKey(item)"
+            :aria-pressed="currentItem === item"
+            :aria-expanded="currentItem === item && !collapsedInspector"
+            @click="activateItem(item)"
+          >
+            <i aria-hidden="true"></i>
+            <span class="annotation-badge">{{ styleOf(item).label }}</span>
+            <span class="entry-label" :title="item.label">[R{{ batch.round_no }}] {{ item.label }}</span>
+          </button>
+        </li>
+        <li v-if="!batch.items.length" class="empty-round">第 {{ batch.round_no }} 轮暂无批注</li>
+      </ul>
+    </section>
+  </div>
 </template>
 
+<style scoped src="./arena-annotation-colors.css"></style>
 <style scoped>
-.annotation-panel {
-  padding: 18px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-panel);
-  background: var(--app-surface);
-}
-.annotation-panel h3 { margin: 0 0 12px; font-size: 16px; }
-.state, .empty, .notice { color: var(--app-text-muted); font-size: 13px; }
-.notice { color: var(--app-accent); }
-.round-block { margin-top: 16px; }
-.round-block h4 { margin: 0 0 8px; font-size: 14px; }
-.count { margin-left: 8px; color: var(--app-text-muted); font-weight: 400; font-size: 12px; }
-.annotation-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.annotation-entry {
-  display: flex; align-items: flex-start; gap: 8px; width: 100%;
-  padding: 8px 10px; text-align: left;
-  border: 1px solid var(--app-border); border-radius: var(--app-radius-control);
-  background: var(--app-background); color: var(--app-text); font: inherit;
-}
-.tag { flex: none; font-size: 12px; font-weight: 600; }
-.quote { flex: 1; overflow-wrap: anywhere; }
-.chev { flex: none; font-size: 12px; color: var(--app-text-muted); }
-.annotation-detail { margin-top: 8px; padding: 10px 12px; border-left: 3px solid var(--app-border); }
-/* 状态类方框对程序化（鼠标）焦点同样可见；:focus-visible 兜底键盘直接聚焦。 */
-.annotation-detail.is-focused,
-.annotation-detail:focus-visible { outline: 3px solid var(--app-accent); outline-offset: 2px; }
-.annotation-detail p { margin: 0 0 8px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.field { display: block; font-weight: 600; margin-bottom: 2px; }
-.pending { color: var(--app-warning-text, #a86b00); }
-.pending-block { margin-top: 12px; padding: 12px; border: 1px solid var(--app-border); border-radius: var(--app-radius-control); background: var(--app-background); }
-.pending-block p { margin: 0 0 10px; font-size: 13px; }
-/* 四类解释入口同样保留颜色 + 线型，文字标签始终存在。 */
-.marker-strength { background: #eef8ee; border-left: 4px solid #4a8f4a; }
-.marker-logic-gap { border-bottom: 2px wavy #d97a1f; }
-.marker-support { background: #edf4fb; border-left: 4px dashed #4a76a8; }
-.marker-scope { border-bottom: 2px solid #6f4a9c; }
-.marker-opponent-weakness { border-bottom: 2px solid #a12736; }
-.marker-opponent-strength { border-bottom: 3px double #2e4e9e; }
-@media (max-width: 720px) {
-  /* 移动端作为底部面板。 */
-  .annotation-panel { border-radius: var(--app-radius-panel) var(--app-radius-panel) 0 0; }
-}
+.annotation-panel { display: grid; gap: 16px; font-size: 12px; }
+.annotation-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: 12px; background: var(--df-inset-bg); }
+.annotation-heading, .annotation-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--df-stone-500); font-size: 11px; line-height: 16px; }
+.annotation-heading h3, .coach-index h3 { margin: 0; color: var(--df-ink); font-size: 12px; line-height: 16px; font-weight: 600; }
+.annotation-heading h3 { display: flex; align-items: center; gap: 6px; color: var(--df-stone-700); }
+.annotation-heading svg { color: var(--df-gold); }
+.annotation-card p { margin: 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.625; overflow-wrap: anywhere; }
+.annotation-detail { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid color-mix(in srgb, var(--tone-dot, var(--df-stone-400)) 32%, var(--df-stone-200)); border-radius: 12px; background: var(--df-surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 45%, transparent); }
+.annotation-meta > :last-child { flex: none; }
+.annotation-badge { font-weight: 600; }
+.annotation-section { display: grid; gap: 4px; min-width: 0; padding: 9px 11px; border: 1px solid var(--df-stone-200); border-radius: 10px; }
+.annotation-section h5 { margin: 0; color: var(--df-stone-500); font-size: 10px; line-height: 1.4; font-weight: 700; letter-spacing: .04em; }
+.annotation-section p, .annotation-copy { margin: 0; color: var(--df-stone-700); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.annotation-copy :deep(.safe-markdown) { color: inherit; font: inherit; }
+.quote-section { border-left: 3px solid var(--tone-dot, var(--df-gold)); background: var(--df-inset-bg); }
+.quote-section blockquote { margin: 0; color: var(--df-ink); font-size: 12px; line-height: 1.7; font-style: italic; overflow-wrap: anywhere; }
+.diagnosis-section { background: var(--df-surface); }
+.action-section { border-color: var(--tone-border, var(--df-stone-200)); background: color-mix(in srgb, var(--tone-bg, var(--df-inset-bg)) var(--tone-action-alpha, 70%), transparent); }
+.action-section h5 { color: var(--tone-action, var(--df-ink)); }
+.quote-locate-button { position: relative; display: block; width: 100%; min-height: 34px; padding: 7px 78px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
+.quote-locate-button:hover, .quote-locate-button:focus-visible { border-color: var(--tone-border, var(--df-stone-200)); outline: 0; background: color-mix(in srgb, var(--tone-bg, var(--df-paper)) 46%, transparent); }
+.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 1px 5px; border-radius: 999px; color: var(--tone-action, var(--df-stone-500)); background: color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 80%, transparent); font-size: 9px; font-style: normal; font-weight: 700; white-space: nowrap; }
+.annotation-detail .pending { color: var(--df-amber-800); }
+.coach-index { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--df-stone-100); }
+.coach-index ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.coach-index p { margin: 0; color: var(--df-stone-500); font-style: italic; }
+.empty-round { color: var(--df-stone-500); }
+.annotation-entry { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; color: var(--df-stone-600); background: transparent; font: 400 12px/16px var(--df-font-body); text-align: left; }
+.annotation-entry:hover { background: var(--df-stone-50); }
+.annotation-entry[aria-pressed='true'] { color: var(--df-ink); background: var(--df-stone-100); font-weight: 600; }
+.annotation-entry i { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--tone-dot); }
+.annotation-entry .annotation-badge { flex: none; padding-inline: 6px; font-size: 10px; font-weight: 400; }
+.entry-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pending-block { display: grid; justify-items: start; gap: 8px; }
+.pending-block :deep([data-annotation-retry]) { height: 30px; padding: 0 12px; border-radius: 999px; border-color: var(--df-stone-200); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; font-weight: 600; }
+.pending-block :deep([data-annotation-retry]:hover) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.round-block { display: grid; gap: 8px; }
+.round-block h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0; color: var(--df-ink); font-size: 12px; }
+.round-block .count, .round-block .empty { color: var(--df-stone-500); font-size: 11px; font-weight: 400; }
+.legacy-annotation-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.legacy-detail p { margin: 0; color: var(--df-stone-600); line-height: 1.625; }
+.legacy-detail.is-focused { border-color: color-mix(in srgb, var(--tone-dot, var(--df-pro)) 48%, var(--df-stone-200)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone-bg, var(--df-pro-light)) 60%, transparent); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 </style>

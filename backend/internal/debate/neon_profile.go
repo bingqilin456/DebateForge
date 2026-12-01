@@ -143,6 +143,22 @@ type neonLeaderboard struct {
 
 const neonProfileRateOrder = "CAST(COALESCE(p.wins, 0) AS DECIMAL(32, 16)) / GREATEST(COALESCE(p.games, 0), 1)"
 
+const neonVulnerabilitySQL = `
+SELECT j.label, COUNT(*) AS count
+FROM (
+    SELECT a.content_json FROM turn_annotations AS a JOIN debates AS d ON d.id = a.debate_id
+    WHERE d.user_id = ? AND a.status = 'completed' AND COALESCE(a.model_name, '') <> 'fake'
+    UNION ALL
+    SELECT a.content_json FROM training_annotations AS a JOIN debates AS d ON d.id = a.debate_id
+    WHERE d.user_id = ? AND a.status = 'completed' AND COALESCE(a.model_name, '') <> 'fake'
+) AS a
+JOIN JSON_TABLE(
+    IF(JSON_VALID(a.content_json), a.content_json, '{"items":[]}'), '$.items[*]'
+    COLUMNS(label VARCHAR(80) PATH '$.label', category VARCHAR(40) PATH '$.category', speaker VARCHAR(8) PATH '$.role')
+) AS j ON j.speaker = 'user' AND j.category IN ('fallacy', 'evidence', 'possible_logic_gap', 'insufficient_support', 'unclear_scope')
+WHERE j.label IS NOT NULL AND j.label <> ''
+GROUP BY j.label ORDER BY count DESC, j.label LIMIT 5`
+
 func neonProfileRows(tx *gorm.DB) *gorm.DB {
 	return tx.Table("users AS u").
 		Select("u.id AS user_id, COALESCE(n.nickname, '') AS nickname, COALESCE(n.avatar_kind, '') AS avatar_kind, COALESCE(n.avatar_seal, '') AS avatar_seal, COALESCE(n.avatar_image, '') AS avatar_image, COALESCE(p.elo, ?) AS elo, COALESCE(p.games, 0) AS games, COALESCE(p.wins, 0) AS wins, COALESCE(p.unlocked_index, 0) AS unlocked_index", neonStartingElo).
@@ -185,21 +201,7 @@ SELECT elo, prior_elo, created_at FROM (
 		for i := range out.EloHistory {
 			out.EloHistory[i].CreatedAt = out.EloHistory[i].CreatedAt.UTC()
 		}
-		return tx.Raw(`
-SELECT j.label, COUNT(*) AS count
-FROM (
-    SELECT a.content_json FROM turn_annotations AS a JOIN debates AS d ON d.id = a.debate_id
-    WHERE d.user_id = ? AND a.status = 'completed'
-    UNION ALL
-    SELECT a.content_json FROM training_annotations AS a JOIN debates AS d ON d.id = a.debate_id
-    WHERE d.user_id = ? AND a.status = 'completed'
-) AS a
-JOIN JSON_TABLE(
-    IF(JSON_VALID(a.content_json), a.content_json, '{"items":[]}'), '$.items[*]'
-    COLUMNS(label VARCHAR(80) PATH '$.label', category VARCHAR(40) PATH '$.category', speaker VARCHAR(8) PATH '$.role')
-) AS j ON j.speaker = 'user' AND j.category IN ('possible_logic_gap', 'insufficient_support', 'unclear_scope')
-WHERE j.label IS NOT NULL AND j.label <> ''
-GROUP BY j.label ORDER BY count DESC, j.label LIMIT 5`, uid, uid).Scan(&out.Vulnerabilities).Error
+		return tx.Raw(neonVulnerabilitySQL, uid, uid).Scan(&out.Vulnerabilities).Error
 	})
 	return
 }
@@ -303,4 +305,6 @@ func (r *Repository) RegisterNeonProfileRoutes(group *gin.RouterGroup, a *auth.H
 		}
 		writeData(c, http.StatusOK, out.publicDTO())
 	})
+	// 思辨热力图：本人接口含私密用量/花费，公开接口只返回可展示的活跃度。
+	r.registerNeonActivityRoutes(group, a)
 }

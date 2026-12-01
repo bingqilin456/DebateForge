@@ -5,12 +5,6 @@ import FirstTurnPanel from './FirstTurnPanel.vue'
 import { createAuthState } from '../../auth/state'
 import type { DebateDetail, Turn } from '../../types/api'
 
-/**
- * 关闭复盘切片时的界面回归：GET /review 返回 not_started + available:false，
- * 工作台必须完全不渲染复盘区、不出现任何生成入口，也不显示“无复盘”误导文案。
- * 反之，省略 available（旧响应/Mock）时必须保持原有完整面板。
- */
-
 const fetcher = vi.fn<typeof fetch>()
 const time = '2026-11-19T00:00:00Z'
 let app: App | undefined
@@ -20,6 +14,12 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify({ data, request_id: 'ui' }), {
     status, headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'ui' },
   })
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
 }
 
 // 完赛四轮：isDetail 要求 completed_rounds 与实际 completed 轮数一致，否则详情被拒。
@@ -50,27 +50,26 @@ function detail(): DebateDetail {
   }
 }
 
-async function mount(review: unknown) {
-  fetcher.mockImplementation(async (input, init) => {
+async function mount(customDetail?: () => DebateDetail) {
+  fetcher.mockImplementation(async input => {
     const url = String(input)
-    if (url.endsWith('/repractice') && init?.method !== 'POST') return json([])
-    if (url.endsWith('/review')) return json(review)
     if (url.endsWith('/strategy')) return json({ status: 'not_started', attempt_version: null })
     if (url.endsWith('/annotations')) return json({ items: [] })
-    if (url.endsWith('/debates/123')) return json(detail())
+    if (url.endsWith('/debates/123')) return json(customDetail ? customDetail() : detail())
     throw new Error(`不允许的测试请求: ${url}`)
   })
   host = document.createElement('div')
   document.body.append(host)
   app = createApp(h(FirstTurnPanel, { auth: createAuthState(), route: '#debate=123' }))
   app.mount(host)
-  await vi.waitFor(() => expect(host.querySelector('[data-summary-panel]')).not.toBeNull())
+  await vi.waitFor(() => expect(host.querySelector('.finish-banner')).not.toBeNull())
   await nextTick()
 }
 
 beforeEach(() => {
   fetcher.mockReset()
   vi.stubGlobal('fetch', fetcher)
+  sessionStorage.clear()
   history.replaceState(null, '', '/#debate=123')
 })
 afterEach(() => {
@@ -79,33 +78,271 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('available:false 时隐藏复盘区并禁止生成入口', async () => {
-  await mount({ status: 'not_started', attempt_version: null, available: false })
-  expect(host.querySelector('[data-review-panel]')).toBeNull()
-  expect(host.querySelector('[data-generate-review]')).toBeNull()
-  expect(host.querySelector('[data-review-notice]')).toBeNull()
-  expect(host.textContent).not.toContain('赛后复盘')
-  // 关闭复盘不影响完赛后的原文与总结区。
-  expect(host.querySelector('[data-summary-panel]')).not.toBeNull()
+it('完赛收口保留原文与复盘入口', async () => {
+  await mount()
+  expect(host.querySelector('a[href="#review=123"]')).not.toBeNull()
+  expect(host.querySelector('[data-first-turn]')).toBeNull()
+  expect(host.querySelector('[data-summary-panel], [data-review-panel]')).toBeNull()
   expect(host.textContent).toContain('第 1 轮用户原文')
+  expect(fetcher.mock.calls.some(([input]) => /\/(review|repractice)$/.test(String(input)))).toBe(false)
 })
 
-it('省略 available 的旧响应仍展示完整复盘面板', async () => {
-  await mount({ status: 'not_started', attempt_version: null })
-  expect(host.querySelector('[data-review-panel]')).not.toBeNull()
-  await vi.waitFor(() => expect(host.querySelector('[data-generate-review]')).not.toBeNull())
+it('对话气泡按安全 Markdown 渲染，不出现裸露的星号', async () => {
+  const withMarkdown = detail()
+  withMarkdown.turns[0]!.messages[0]!.content = '这是**重点**句子，另有 *强调* 与 `代码`。'
+  withMarkdown.turns[0]!.messages[1]!.content = '- 第一条\n- 第二条'
+  await mount(() => withMarkdown)
+  const userBody = host.querySelector('[data-message-id="202"] [data-message-content]')!
+  expect(userBody.querySelector('strong')?.textContent).toBe('重点')
+  expect(userBody.querySelector('em')?.textContent).toBe('强调')
+  expect(userBody.querySelector('code')?.textContent).toBe('代码')
+  expect(userBody.textContent).not.toContain('**')
+  const assistantBody = host.querySelector('[data-message-id="203"] [data-message-content]')!
+  expect(assistantBody.querySelectorAll('ul li')).toHaveLength(2)
 })
 
-it('完赛可以修订自己的原话，直接提交未修改的原话时只给提示', async () => {
-  await mount({ status: 'not_started', attempt_version: null })
-  const ownerButton = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '修订并重评')
-  expect(ownerButton?.closest('[data-message-id]')?.getAttribute('data-message-id')).toBe('202')
-  ownerButton?.click()
+it('重开保留目录辩题、辩手、持方和难度', async () => {
+  const original = detail()
+  Object.assign(original.debate, { neon_topic_id: '20', neon_opponent_id: '21', difficulty: 'varsity', practice: true })
+  const replacement = { ...original.debate, id: '124', status: 'active', completed_rounds: 0 }
+  fetcher.mockImplementation(async input => {
+    const url = String(input)
+    if (url.endsWith('/auth/login')) return json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
+    if (url.endsWith('/debates/123')) return json(original)
+    if (url.endsWith('/debates')) return json(replacement, 201)
+    return json({ items: [] })
+  })
+  const auth = createAuthState()
+  await auth.login({ username: 'alice', password: 'example-password' })
+  const restarted = vi.fn()
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth, route: '#debate=123', onRestarted: restarted }))
+  app.mount(host)
+  await vi.waitFor(() => expect(host.querySelector('.finish-banner')).not.toBeNull())
+  const restart = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('重开本局'))
+  expect(restart).toBeDefined()
+  restart!.click()
+  await vi.waitFor(() => expect(restarted).toHaveBeenCalledWith(replacement))
+  const request = fetcher.mock.calls.find(([url]) => url === '/api/v1/debates')!
+  expect(JSON.parse(String(request[1]?.body))).toEqual({
+    neon_topic_id: '20', neon_opponent_id: '21', user_stance: 'pro', ai_style: 'logical', difficulty: 'varsity', practice: true,
+  })
+})
+
+it('429 建轮拒绝后保留输入框文字并立即恢复发送按钮', async () => {
+  const active: DebateDetail = {
+    debate: {
+      id: '123', topic: { id: '1', title: '开放考核', description: '说明' },
+      user_stance: 'pro', ai_stance: 'con', ai_style: 'logical', mode: 'standard_4',
+      total_rounds: 4, status: 'active', completed_rounds: 0, created_at: time, updated_at: time,
+    },
+    turns: [],
+    summary_status: { status: 'not_started', attempt_version: null },
+  }
+  fetcher.mockImplementation(async input => {
+    const url = String(input)
+    if (url.endsWith('/auth/login')) return json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
+    if (url.endsWith('/turns/stream')) {
+      return new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'too many' }, request_id: 'ui' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'ui', 'Retry-After': '60' },
+      })
+    }
+    if (url.endsWith('/debates/123')) return json(active)
+    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/arena')) return json({ rounds: [], hints: [] })
+    throw new Error(`不允许的测试请求: ${url}`)
+  })
+  const auth = createAuthState()
+  await auth.login({ username: 'alice', password: 'example-password' })
+  history.replaceState(null, '', '/#debate=123')
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth, route: '#debate=123' }))
+  app.mount(host)
+  const textarea = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLTextAreaElement>('#first-content')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  textarea.value = '原文必须保留'
+  textarea.dispatchEvent(new Event('input'))
   await nextTick()
-  const panel = host.querySelector('[aria-label="局部重练"]')
-  expect(panel?.querySelector('textarea')?.value).toBe('第 1 轮用户原文')
-  panel?.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }))
+  const send = host.querySelector<HTMLButtonElement>('.composer-send')!
+  expect(send.disabled).toBe(false)
+  send.click()
+  await vi.waitFor(() => expect(host.querySelector('.notice-inline')?.textContent).toContain('60 秒'))
+  expect(textarea.value).toBe('原文必须保留')
+  expect(textarea.disabled).toBe(false)
+  expect(send.disabled).toBe(false)
+  const detailGets = fetcher.mock.calls.filter(([input, init]) => String(input) === '/api/v1/debates/123' && init?.method === 'GET')
+  expect(detailGets).toHaveLength(1)
+  expect(sessionStorage.getItem('siyige.arena.draft.123.1')).toBe('原文必须保留')
+})
+
+it('发送即刻上屏乐观气泡，明确失败后恢复草稿且不丢字', async () => {
+  const active: DebateDetail = {
+    debate: {
+      id: '123', topic: { id: '1', title: '开放考核', description: '说明' },
+      user_stance: 'pro', ai_stance: 'con', ai_style: 'logical', mode: 'standard_4',
+      total_rounds: 4, status: 'active', completed_rounds: 0, created_at: time, updated_at: time,
+    },
+    turns: [],
+    summary_status: { status: 'not_started', attempt_version: null },
+  }
+  const stream = deferred<Response>()
+  fetcher.mockImplementation(async input => {
+    const url = String(input)
+    if (url.endsWith('/auth/login')) return json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
+    if (url.endsWith('/turns/stream')) return stream.promise
+    if (url.endsWith('/debates/123')) return json(active)
+    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/arena')) return json({ rounds: [], hints: [] })
+    throw new Error(`不允许的测试请求: ${url}`)
+  })
+  const auth = createAuthState()
+  await auth.login({ username: 'alice', password: 'example-password' })
+  history.replaceState(null, '', '/#debate=123')
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth, route: '#debate=123' }))
+  app.mount(host)
+  const textarea = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLTextAreaElement>('#first-content')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  textarea.value = '立即上屏原文'
+  textarea.dispatchEvent(new Event('input'))
   await nextTick()
-  expect(panel?.textContent).toContain('请先修改原句')
-  expect(fetcher.mock.calls.some(([input, init]) => String(input).endsWith('/repractice') && init?.method === 'POST')).toBe(false)
+  host.querySelector<HTMLButtonElement>('.composer-send')!.click()
+  await nextTick()
+  await nextTick()
+
+  expect(textarea.value).toBe('')
+  expect(host.querySelector('[data-optimistic-round="1"]')?.textContent).toContain('立即上屏原文')
+
+  stream.resolve(new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'too many' }, request_id: 'ui' }), {
+    status: 429,
+    headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'ui', 'Retry-After': '60' },
+  }))
+  await vi.waitFor(() => expect(host.querySelector('.notice-inline')?.textContent).toContain('60 秒'))
+  expect(textarea.value).toBe('立即上屏原文')
+  expect(host.querySelector('[data-optimistic-round="1"]')).toBeNull()
+})
+
+it('未发送草稿按会话与轮次跨组件卸载恢复', async () => {
+  const active: DebateDetail = {
+    debate: {
+      id: '123', topic: { id: '1', title: '开放考核', description: '说明' },
+      user_stance: 'pro', ai_stance: 'con', ai_style: 'logical', mode: 'standard_4',
+      total_rounds: 4, status: 'active', completed_rounds: 0, created_at: time, updated_at: time,
+    },
+    turns: [],
+    summary_status: { status: 'not_started', attempt_version: null },
+  }
+  fetcher.mockImplementation(async input => {
+    const url = String(input)
+    if (url.endsWith('/debates/123')) return json(active)
+    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/arena')) return json({ rounds: [], hints: [] })
+    throw new Error(`不允许的测试请求: ${url}`)
+  })
+  history.replaceState(null, '', '/#debate=123')
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth: createAuthState(), route: '#debate=123' }))
+  app.mount(host)
+  const textarea = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLTextAreaElement>('#first-content')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  textarea.value = '跨页保留的草稿'
+  textarea.dispatchEvent(new Event('input'))
+  await nextTick()
+  expect(sessionStorage.getItem('siyige.arena.draft.123.1')).toBe('跨页保留的草稿')
+
+  app.unmount()
+  host.remove()
+  app = undefined
+
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth: createAuthState(), route: '#debate=123' }))
+  app.mount(host)
+  const restored = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLTextAreaElement>('#first-content')
+    expect(value?.value).toBe('跨页保留的草稿')
+    return value!
+  })
+  expect(restored.value).toBe('跨页保留的草稿')
+  expect(host.textContent).toContain('已恢复上次未发送的草稿')
+})
+
+it('发送确认落库后清理对应轮次草稿并进入下一轮', async () => {
+  const active: DebateDetail = {
+    debate: {
+      id: '123', topic: { id: '1', title: '开放考核', description: '说明' },
+      user_stance: 'pro', ai_stance: 'con', ai_style: 'logical', mode: 'standard_4',
+      total_rounds: 4, status: 'active', completed_rounds: 0, created_at: time, updated_at: time,
+    },
+    turns: [],
+    summary_status: { status: 'not_started', attempt_version: null },
+  }
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  let sent: { content: string; client_request_id: string } | null = null
+  fetcher.mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/auth/login')) return json({ user: { id: '42', username: 'alice' }, csrf_token: 'csrf' })
+    if (url.endsWith('/turns/stream')) {
+      sent = JSON.parse(String(init?.body)) as { content: string; client_request_id: string }
+      return new Response(new ReadableStream<Uint8Array>({
+        start(value) { controller = value },
+      }), { headers: { 'Content-Type': 'text/event-stream', 'X-Request-ID': 'ui' } })
+    }
+    if (url.endsWith('/debates/123')) return json(active)
+    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/arena')) return json({ rounds: [], hints: [] })
+    throw new Error(`不允许的测试请求: ${url}`)
+  })
+  const auth = createAuthState()
+  await auth.login({ username: 'alice', password: 'example-password' })
+  history.replaceState(null, '', '/#debate=123')
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(h(FirstTurnPanel, { auth, route: '#debate=123' }))
+  app.mount(host)
+  const textarea = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLTextAreaElement>('#first-content')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  textarea.value = '确认落库后清理'
+  textarea.dispatchEvent(new Event('input'))
+  await nextTick()
+  expect(sessionStorage.getItem('siyige.arena.draft.123.1')).toBe('确认落库后清理')
+  const sendButton = host.querySelector<HTMLButtonElement>('.composer-send')!
+  expect(sendButton.disabled).toBe(false)
+  sendButton.click()
+  await vi.waitFor(() => expect(fetcher.mock.calls.map(([input]) => String(input))).toContain('/api/v1/debates/123/turns/stream'))
+  await vi.waitFor(() => expect(controller).toBeDefined())
+  const sentBody = sent as { content: string; client_request_id: string } | null
+  expect(sentBody?.content).toBe('确认落库后清理')
+  const turn: Turn = {
+    id: '9', round_no: 1, client_request_id: sentBody!.client_request_id, status: 'completed',
+    attempt_version: 1, error_code: null,
+    messages: [
+      { id: '10', role: 'user', content: sentBody!.content, created_at: time },
+      { id: '11', role: 'assistant', content: '已落库的 AI 回复', created_at: time },
+    ],
+  }
+  const frame = (event: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+  frame('start', { turn_id: '9', request_id: 'ui' })
+  frame('done', { turn, completed_rounds: 1, status: 'active' })
+  controller.close()
+  await vi.waitFor(() => expect(sessionStorage.getItem('siyige.arena.draft.123.1')).toBeNull())
+  await vi.waitFor(() => expect(host.textContent).toContain('第 2 轮发言'))
+  expect(host.querySelector<HTMLTextAreaElement>('#first-content')?.value).toBe('')
 })

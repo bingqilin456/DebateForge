@@ -3,6 +3,7 @@ package debate
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,148 @@ func TestArenaGraphRequiresBothModelAnchors(t *testing.T) {
 	applyArenaGraph(&view, batches)
 	if got := view.Rounds[0]; got.GraphSource != "ai" || got.UserPoint != "原句" || got.AssistantPoint != "原句" || got.Source != "local" {
 		t.Fatalf("unexpected real annotation projection %+v", got)
+	}
+}
+
+func TestArenaPointExcerptSkipsOpeningPleasantries(t *testing.T) {
+	cases := map[string]string{
+		"谢谢主席，各位评委，大家好。我方认为人工智能应进入课堂。": "我方认为人工智能应进入课堂。",
+		"对方辩友你好！我方先说判断标准。":             "我方先说判断标准。",
+		"感谢对方辩友的精彩发言。证据应当可以核对。":        "证据应当可以核对。",
+		"因为存在证据。例如还有后续。":               "因为存在证据。",
+	}
+	for input, want := range cases {
+		if got := pointExcerpt(input); got != want {
+			t.Fatalf("pointExcerpt(%q)=%q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestArenaClashOutputValidation(t *testing.T) {
+	valid := `{"title":"证据能否支撑结论","user_point":"我方认为现有数据足以支持课堂使用","assistant_point":"对方认为缺少长期对照研究","status":"激烈胶着"}`
+	clash, ok := parseArenaClashOutput("```json\n" + valid + "\n```")
+	if !ok || clash.Title != "证据能否支撑结论" || clash.Status != "激烈胶着" {
+		t.Fatalf("valid clash rejected: %+v", clash)
+	}
+	for _, raw := range []string{
+		`{"title":"` + strings.Repeat("长", 25) + `","user_point":"我方","assistant_point":"对方","status":"激烈胶着"}`,
+		`{"title":"焦点","user_point":"` + strings.Repeat("长", 91) + `","assistant_point":"对方","status":"激烈胶着"}`,
+		`{"title":"焦点","user_point":"我方","assistant_point":"对方","status":"未知态势"}`,
+		`{"title":"焦点","user_point":"我方"}`,
+	} {
+		if _, ok := parseArenaClashOutput(raw); ok {
+			t.Fatalf("invalid clash accepted: %s", raw)
+		}
+	}
+}
+
+func TestArenaProjectionProvidesFallbackClashLabels(t *testing.T) {
+	detail := Detail{
+		Debate: Debate{Mode: "standard_4", TopicTitleSnapshot: "人工智能是否会取代教师", UserStance: "pro", CompletedRounds: 1},
+		Turns: []Turn{{RoundNo: 1, Status: "completed", Messages: []Message{
+			{ID: 1, Role: "user", Content: "谢谢主席，我方认为不会取代教师。"},
+			{ID: 2, Role: "assistant", Content: "对方辩友你好，教师角色会被重构。"},
+		}}},
+	}
+	round := projectArena(detail).Rounds[0]
+	if round.ClashTitle == "" || len([]rune(round.ClashTitle)) > 24 || round.ClashStatus == "" {
+		t.Fatalf("fallback clash labels missing: %+v", round)
+	}
+	if round.UserPoint != "我方认为不会取代教师。" || round.AssistantPoint != "教师角色会被重构。" {
+		t.Fatalf("pleasantries not removed: %+v", round)
+	}
+}
+
+func TestArenaTeammateScalesTaskByDifficultyAndCupStage(t *testing.T) {
+	cases := []struct {
+		name        string
+		difficulty  string
+		cupStage    string
+		rangeText   string
+		requirement string
+	}{
+		{name: "入门难度", difficulty: "beginner", rangeText: "350 至 550 字", requirement: "便于用户逐句修改"},
+		{name: "初赛赛段", cupStage: "prelim", rangeText: "350 至 550 字", requirement: "便于用户逐句修改"},
+		{name: "校队难度", difficulty: "varsity", rangeText: "600 至 850 字", requirement: "判准拆解、双层论点与例证方向"},
+		{name: "复赛赛段", cupStage: "quarter", rangeText: "600 至 850 字", requirement: "判准拆解、双层论点与例证方向"},
+		{name: "国赛难度", difficulty: "national", rangeText: "850 至 1150 字", requirement: "追问举证责任"},
+		{name: "半决赛赛段", cupStage: "semi", rangeText: "850 至 1150 字", requirement: "追问举证责任"},
+		{name: "决赛赛段优先", difficulty: "national", cupStage: "final", rangeText: "1000 至 1350 字", requirement: "连环归谬"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			task := arenaTeammateTask(tc.difficulty, tc.cupStage, "攻辩")
+			for _, want := range []string{
+				"当前轮赛段角色为攻辩",
+				"完整 transcript",
+				tc.rangeText,
+				tc.requirement,
+				"不得出现英文 user 或 assistant",
+				"保留「[可替换：……]」占位",
+			} {
+				if !strings.Contains(task, want) {
+					t.Fatalf("队友任务缺少 %q:\n%s", want, task)
+				}
+			}
+		})
+	}
+}
+
+func TestArenaTeammatePayloadUsesFullCommittedTranscript(t *testing.T) {
+	detail := Detail{
+		Debate: Debate{
+			Mode: "standard_4", TopicTitleSnapshot: "是否应当延长图书馆开放时间",
+			UserStance: "con", Difficulty: "national", CupStage: "semi", CompletedRounds: 2,
+		},
+		Turns: []Turn{
+			{RoundNo: 1, Status: "completed", Messages: []Message{
+				{Role: "user", Content: "反方第一轮完整发言：先回应资源分配，再说明管理成本。"},
+				{Role: "assistant", Content: "正方第一轮完整发言：延长开放能保障学习机会。"},
+			}},
+			{RoundNo: 2, Status: "completed", Messages: []Message{
+				{Role: "user", Content: "反方第二轮完整发言：公平不等于无限延时。"},
+				{Role: "assistant", Content: "正方第二轮完整发言：可以分时段延长。"},
+			}},
+			{RoundNo: 3, Status: "failed", Messages: []Message{
+				{Role: "user", Content: "失败轮不应进入上下文。"},
+			}},
+		},
+	}
+	payload := arenaTeammatePayloadFor(detail, "反方", "回应对方的资源论")
+	if payload.RoundNo != 3 || payload.RoundRole != "自由交锋" || payload.Difficulty != "national" || payload.CupStage != "semi" {
+		t.Fatalf("unexpected teammate payload metadata: %+v", payload)
+	}
+	if len(payload.Transcript) != 2 {
+		t.Fatalf("complete transcript should include only two committed rounds: %+v", payload.Transcript)
+	}
+	if payload.Transcript[0].RoundNo != 1 ||
+		payload.Transcript[0].ProSpeech != "正方第一轮完整发言：延长开放能保障学习机会。" ||
+		payload.Transcript[0].ConSpeech != "反方第一轮完整发言：先回应资源分配，再说明管理成本。" {
+		t.Fatalf("first round sides were not preserved verbatim: %+v", payload.Transcript[0])
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"反方第一轮完整发言：先回应资源分配，再说明管理成本。",
+		"正方第一轮完整发言：延长开放能保障学习机会。",
+		"反方第二轮完整发言：公平不等于无限延时。",
+		"正方第二轮完整发言：可以分时段延长。",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("payload omitted full speech %q: %s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "失败轮不应进入上下文") || strings.Contains(string(data), `"opponent"`) {
+		t.Fatalf("payload retained failed round or stale opponent summary: %s", data)
+	}
+}
+
+func TestArenaRoundRoleUsesCurrentMode(t *testing.T) {
+	for round, want := range []string{"立论", "攻辩", "自由交锋", "结辩"} {
+		if got := arenaRoundRole("standard_4", round+1); got != want {
+			t.Fatalf("round %d role = %q, want %q", round+1, got, want)
+		}
 	}
 }

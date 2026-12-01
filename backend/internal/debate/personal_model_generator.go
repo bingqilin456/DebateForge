@@ -3,6 +3,7 @@ package debate
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 )
@@ -26,6 +27,9 @@ func (p *PersonalModel) adapterForConfiguration(ctx context.Context, baseURL, mo
 		APIKey: key, BaseURL: baseURL, Model: model, MaxOutputTokens: output,
 		Window:     ai.WindowLimits{ContextTokens: 1000000, MaxOutputTokens: output, SummaryPromptReserveTokens: 60000, SummaryOutputReserveTokens: 4096},
 		HTTPClient: p.client,
+		// 真实供应商的结构化调用需要可观测的 reason_code（只记录错误码与用量，
+		// 绝不记录题面、发言或密钥），否则解析失败只能看到笼统的 model_error。
+		Logger: slog.Default(),
 	})
 	if err != nil {
 		return nil, err
@@ -51,6 +55,7 @@ func (p *PersonalModel) Generate(ctx context.Context, req ai.Request) (ai.Result
 	if err == nil {
 		_ = p.mark(ctx, row, "used")
 	}
+	p.recordUsage(ctx, req.UserID, neonSceneDebate, row.Provider, row.Model, result.Usage, err)
 	return result, err
 }
 
@@ -72,6 +77,7 @@ func (p *PersonalModel) Stream(ctx context.Context, req ai.Request, emit func(st
 	if err == nil {
 		_ = p.mark(ctx, row, "used")
 	}
+	p.recordUsage(ctx, req.UserID, neonSceneDebate, row.Provider, row.Model, result.Usage, err)
 	return result, err
 }
 
@@ -79,54 +85,62 @@ func (p *PersonalModel) GenerateSummary(ctx context.Context, req ai.SummaryReque
 	if req.ForceFake {
 		return p.fake.GenerateSummary(ctx, req)
 	}
-	g, _, err := p.adapter(ctx, req.UserID)
+	g, row, err := p.adapter(ctx, req.UserID)
 	if err != nil {
 		return ai.SummaryResult{}, err
 	}
 	if g == nil {
 		return p.fake.GenerateSummary(ctx, req)
 	}
-	return g.GenerateSummary(ctx, req)
+	result, err := g.GenerateSummary(ctx, req)
+	p.recordUsage(ctx, req.UserID, neonSceneSummary, row.Provider, row.Model, result.Usage, err)
+	return result, err
 }
 
 func (p *PersonalModel) GenerateStrategy(ctx context.Context, req ai.StrategyRequest) (ai.StrategyResult, error) {
 	if req.ForceFake {
 		return p.fake.GenerateStrategy(ctx, req)
 	}
-	g, _, err := p.adapter(ctx, req.UserID)
+	g, row, err := p.adapter(ctx, req.UserID)
 	if err != nil {
 		return ai.StrategyResult{}, err
 	}
 	if g == nil {
 		return p.fake.GenerateStrategy(ctx, req)
 	}
-	return g.GenerateStrategy(ctx, req)
+	result, err := g.GenerateStrategy(ctx, req)
+	p.recordUsage(ctx, req.UserID, neonSceneArenaAssist, row.Provider, row.Model, result.Usage, err)
+	return result, err
 }
 
 func (p *PersonalModel) GenerateReview(ctx context.Context, req ai.ReviewRequest) (ai.ReviewResult, error) {
 	if req.ForceFake {
 		return p.fake.GenerateReview(ctx, req)
 	}
-	g, _, err := p.adapter(ctx, req.UserID)
+	g, row, err := p.adapter(ctx, req.UserID)
 	if err != nil {
 		return ai.ReviewResult{}, err
 	}
 	if g == nil {
 		return p.fake.GenerateReview(ctx, req)
 	}
-	return g.GenerateReview(ctx, req)
+	result, err := g.GenerateReview(ctx, req)
+	p.recordUsage(ctx, req.UserID, neonSceneSummary, row.Provider, row.Model, result.Usage, err)
+	return result, err
 }
 
 func (p *PersonalModel) GenerateAnnotations(ctx context.Context, req ai.AnnotationRequest) (ai.AnnotationResult, error) {
 	if req.ForceFake {
 		return p.fake.GenerateAnnotations(ctx, req)
 	}
-	g, _, err := p.adapter(ctx, req.UserID)
+	g, row, err := p.adapter(ctx, req.UserID)
 	if err != nil {
 		return ai.AnnotationResult{}, err
 	}
 	if g == nil {
 		return p.fake.GenerateAnnotations(ctx, req)
 	}
-	return g.GenerateAnnotations(ctx, req)
+	result, err := g.GenerateAnnotations(ctx, req)
+	p.recordUsage(ctx, req.UserID, neonSceneAnnotation, row.Provider, row.Model, result.Usage, err)
+	return result, err
 }

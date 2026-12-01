@@ -133,6 +133,28 @@ func TestBuildSummaryPromptWithSixAnonymousMessages(t *testing.T) {
 	}
 }
 
+func TestSummaryPromptUsesChineseSidesAndForbidsInternalIdentifiers(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		req := validSummaryRequest()
+		req.Custom = custom
+		prompt, err := BuildSummaryPrompt(req)
+		if err != nil {
+			t.Fatalf("custom=%v 构建总结提示词失败: %v", custom, err)
+		}
+		system := prompt.Messages[0].Content
+		for _, want := range []string{
+			"每轮先为练习者发言，后为陪练 AI 回复",
+			"必须使用「正方」「反方」或「我方」「对方」指代双方",
+			"不得出现英文 user/assistant",
+			"不得提及内部片段编号（如 f1、f13、f14 等）",
+		} {
+			if !strings.Contains(system, want) {
+				t.Fatalf("custom=%v 的总结系统提示词缺少展示约束 %q:\n%s", custom, want, system)
+			}
+		}
+	}
+}
+
 func TestBuildSummaryPromptPreventsPromptInjection(t *testing.T) {
 	req := SummaryRequest{
 		Mode:       ModeQuick3,

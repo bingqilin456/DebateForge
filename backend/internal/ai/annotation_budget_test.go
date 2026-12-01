@@ -165,7 +165,7 @@ func TestAnnotationRequestBytesStayWithinBudget(t *testing.T) {
 			newBytes, raw, calls := captureAnnotationRequestBody(t, req)
 			oldBytes := annotationLegacyRequestBytes(t, req, raw)
 			delta := newBytes - oldBytes
-			t.Logf("%s: annotation-v1=%d annotation-v3=%d 差=%d（+%.1f%%）调用=%d",
+			t.Logf("%s: annotation-v1=%d annotation-v4=%d 差=%d（+%.1f%%）调用=%d",
 				tc.name, oldBytes, newBytes, delta, float64(delta)*100/float64(oldBytes), calls)
 			if calls != 1 {
 				t.Fatalf("一次批注尝试只应发一次请求，实际 %d", calls)

@@ -104,18 +104,18 @@ it('正式入口恢复认证、读取真实形状辩题、创建首轮并以纯�
   expect(location.hash).toBe('#debate=123')
   expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/debates'))).toHaveLength(1)
   expect(fetchMock.mock.calls.find(([url]) => String(url).endsWith('/debates'))?.[1]?.body).toBe('{"topic_id":"1","user_stance":"con","ai_style":"logical"}')
-  click('退出登录')
+  click('退出')
   await vi.waitFor(() => expect(host.textContent).toContain('退出结果'))
   click('恢复登录状态')
   await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/debates/123'))).toBe(true))
   await vi.waitFor(() => expect(host.textContent).toContain('会话 123'))
-  click('开始新的练习')
+  click('换辩题')
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"] input')).not.toBeNull())
   expect(host.textContent).not.toContain('<img src=x onerror=alert(1)>')
   expect(location.hash).toBe('#topics')
 })
 
-it('三轮连续发言、失败重试与 SummaryPanel 纯文本转义展示完整闭环', async () => {
+it('三轮连续发言与失败重试后由竞技场进入复盘', async () => {
   const time = '2026-11-09T00:00:00Z'
   const baseDebate = {
     id: '123',
@@ -290,17 +290,9 @@ it('三轮连续发言、失败重试与 SummaryPanel 纯文本转义展示完�
   textarea = host.querySelector('textarea')!
   textarea.value = '第三轮总结陈词'; textarea.dispatchEvent(new Event('input', { bubbles: true })); await nextTick()
   host.querySelector('form[data-first-turn]')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
-  await vi.waitFor(() => expect(host.querySelector('[data-retry-summary]')).not.toBeNull())
-  expect(summaryAttempts).toBe(1)
-
-  // 点击手动重试总结（携带 retry: true, expected_attempt_version: 1）
-  host.querySelector<HTMLButtonElement>('[data-retry-summary]')!.click()
-  await vi.waitFor(() => expect(host.querySelector('[data-summary-completed]')).not.toBeNull())
-  expect(summaryAttempts).toBe(2)
-  expect(host.textContent).toContain('<script>alert(1)</script>首轮优点')
-  expect(host.textContent).toContain('<img src=x onerror=alert(2)>二轮不足')
-  expect(host.querySelector('script')).toBeNull()
-  expect(host.querySelector('img')).toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('a[href="#review=123"]')).not.toBeNull())
+  expect(host.querySelector('[data-first-turn]')).toBeNull()
+  expect(host.querySelector('[data-summary-panel]')).toBeNull()
 })
 
 it('退出失败保留认证和面板；显式恢复或退出成功才清理', async () => {
@@ -309,11 +301,11 @@ it('退出失败保留认证和面板；显式恢复或退出成功才清理', a
     : String(url).endsWith('/topics') ? response({ items: [] }) : failure(503, 'dependency_unavailable'))
   const auth = mount()
   await vi.waitFor(() => expect(host.textContent).toContain('alice'))
-  click('退出登录')
+  click('退出')
   await vi.waitFor(() => expect(host.textContent).toContain('退出结果'))
   expect(auth.state.status).toBe('authenticated')
   fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
-  click('退出登录')
+  click('退出')
   await vi.waitFor(() => expect(host.querySelector('input[name="password"]')).not.toBeNull())
   expect(host.textContent).not.toContain('alice')
 })
@@ -388,7 +380,7 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
   expect(location.hash).toBe('#topics')
   expect(host.querySelector('[data-view="topics"]')).not.toBeNull()
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"]')).not.toBeNull())
-  expect(host.textContent).toContain('辩题列表与立场选择')
+  expect(host.textContent).toContain('辩题大厅')
 
   // 从 TopicsView 内部按钮切换到 HistoryView
   host.querySelector<HTMLButtonElement>('[data-nav-history]')!.click()
@@ -396,7 +388,7 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
   expect(location.hash).toBe('#history')
   expect(host.querySelector('[data-view="history"]')).not.toBeNull()
   await vi.waitFor(() => expect(host.querySelector('[data-history-id="123"]')).not.toBeNull())
-  expect(host.textContent).toContain('本人历史会话')
+  expect(host.textContent).toContain('历史辩论记录')
 
   // 无当前会话时返回选题流程，明确选题后创建会话 123
   host.querySelector<HTMLButtonElement>('[data-nav-debate]')!.click()
@@ -405,6 +397,16 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
   click('创建会话')
   await vi.waitFor(() => expect(host.textContent).toContain('会话 123'))
   expect(location.hash).toBe('#debate=123')
+
+  const draft = host.querySelector('textarea')!
+  draft.value = '未发送的辩词'
+  draft.dispatchEvent(new Event('input', { bubbles: true }))
+  click('看完整复盘示例')
+  await vi.waitFor(() => expect(location.hash).toBe('#review'))
+  host.querySelector<HTMLButtonElement>('[data-view-tab="debate"]')!.click()
+  await nextTick()
+  expect(location.hash).toBe('#debate=123')
+  expect(host.querySelector('textarea')?.value).toBe('未发送的辩词')
 
   // 在已打开会话 123 时切到历史页，再切回辩论主视图时自动恢复 #debate=123
   host.querySelector<HTMLButtonElement>('[data-view-tab="history"]')!.click()

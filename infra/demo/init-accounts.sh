@@ -9,5 +9,6 @@ bash /opt/siyige/mysql-client.sh root <<SQL
 CREATE USER 'siyige_demo_app'@'%' IDENTIFIED BY '${app_password}';
 CREATE USER 'siyige_demo_migrator'@'%' IDENTIFIED BY '${migrator_password}';
 GRANT SELECT, INSERT, CREATE, ALTER, INDEX, REFERENCES ON \`siyige\_demo\`.* TO 'siyige_demo_migrator'@'%';
+GRANT UPDATE ON \`siyige\_demo\`.\`topics\` TO 'siyige_demo_migrator'@'%';
 SQL
 )

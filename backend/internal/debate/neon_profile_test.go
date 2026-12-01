@@ -50,3 +50,14 @@ func TestNeonPublicProfileFields(t *testing.T) {
 		}
 	}
 }
+
+func TestNeonProfileVulnerabilityQueryUsesNeonCategoriesAndSkipsFake(t *testing.T) {
+	for _, category := range []string{"'fallacy'", "'evidence'", "'possible_logic_gap'", "'insufficient_support'", "'unclear_scope'"} {
+		if !strings.Contains(neonVulnerabilitySQL, category) {
+			t.Fatalf("薄弱点查询缺少分类 %s", category)
+		}
+	}
+	if strings.Count(neonVulnerabilitySQL, "COALESCE(a.model_name, '') <> 'fake'") != 2 {
+		t.Fatalf("薄弱点查询未在两类批注表中同时过滤 fake: %s", neonVulnerabilitySQL)
+	}
+}

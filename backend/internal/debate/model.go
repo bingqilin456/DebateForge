@@ -141,6 +141,8 @@ type DebateDTO struct {
 	AIStance        string `json:"ai_stance"`
 	Mode            string `json:"mode"`
 	AIStyle         string `json:"ai_style"`
+	NeonTopicID     string `json:"neon_topic_id,omitempty"`
+	NeonOpponentID  string `json:"neon_opponent_id,omitempty"`
 	OpponentName    string `json:"opponent_name,omitempty"`
 	OpponentTag     string `json:"opponent_tag,omitempty"`
 	Difficulty      string `json:"difficulty"`
@@ -185,6 +187,12 @@ func (d Debate) DTO() DebateDTO {
 	dto.OpponentTag = d.OpponentTagSnapshot
 	dto.Practice = d.Practice
 	dto.CupStage = d.CupStage
+	if d.NeonTopicID != nil {
+		dto.NeonTopicID = formatID(*d.NeonTopicID)
+	}
+	if d.NeonOpponentID != nil {
+		dto.NeonOpponentID = formatID(*d.NeonOpponentID)
+	}
 	if d.IsTraining() {
 		dto.Training = trainingSummaryDTO(d)
 	}
@@ -241,6 +249,7 @@ type MessageDTO struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type TurnDTO struct {
+	OutputTokens    *uint64      `json:"output_tokens,omitempty"`
 	ID              string       `json:"id"`
 	RoundNo         int          `json:"round_no"`
 	ClientRequestID string       `json:"client_request_id"`
@@ -255,7 +264,7 @@ func (t Turn) DTO() TurnDTO {
 	for _, m := range t.Messages {
 		messages = append(messages, MessageDTO{formatID(m.ID), m.Role, m.Content, m.CreatedAt.UTC()})
 	}
-	return TurnDTO{formatID(t.ID), t.RoundNo, t.ClientRequestID, t.Status, t.AttemptVersion, t.ErrorCode, messages}
+	return TurnDTO{t.OutputTokens, formatID(t.ID), t.RoundNo, t.ClientRequestID, t.Status, t.AttemptVersion, t.ErrorCode, messages}
 }
 
 type Summary struct {
@@ -434,7 +443,7 @@ func ValidateCreateInput(in CreateInput) (CreateInput, error) {
 		}
 	}
 	if count != 1 || (in.NeonTopicID != nil && *in.NeonTopicID == 0) ||
-		(in.NeonOpponentID != nil && (*in.NeonOpponentID == 0 || in.CupStage != "")) {
+		(in.NeonOpponentID != nil && *in.NeonOpponentID == 0) {
 		return in, ErrInvalidRequest
 	}
 	if in.UserStance != "pro" && in.UserStance != "con" {

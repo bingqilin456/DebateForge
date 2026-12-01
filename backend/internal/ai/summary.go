@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -269,8 +270,10 @@ func summarySystemPrompt(topic Topic, userStance, aiStance Stance, rounds int, c
 		"【本场信息】\n" +
 		topicBlock +
 		"用户立场：" + userStance.label() + "；陪练 AI 立场：" + aiStance.label() + "。\n" +
-		"总轮数：" + strconv.Itoa(rounds) + " 轮（按第 1 轮至第 " + strconv.Itoa(rounds) + " 轮顺序，每轮依次为 user 发言与 assistant 回复）。\n\n" +
+		"总轮数：" + strconv.Itoa(rounds) + " 轮（按第 1 轮至第 " + strconv.Itoa(rounds) + " 轮顺序，每轮先为练习者发言，后为陪练 AI 回复）。\n\n" +
 		"【评估与输出规则】\n" +
+		"展示约束：strengths、issues、suggestions 中的全部文本会展示给中文辩手，必须使用「正方」「反方」或「我方」「对方」指代双方，" +
+		"不得出现英文 user/assistant，也不得提及内部片段编号（如 f1、f13、f14 等）、字段名或调试标识。\n" +
 		"1. 聚焦用户在第 1 至第 " + strconv.Itoa(rounds) + " 轮中的论点、论据、逻辑推进与反驳质量，不做胜负判定、不打总分或排名。\n" +
 		"2. 只能输出一个合法的 JSON 对象，顶层只允许 strengths、issues、suggestions 三个字段；不要输出任何版本字段（版本由服务端另行标注）。不得输出 Markdown 代码块标记（如 ```json）、前后缀解释或任何额外字段：\n" +
 		`{"strengths":[{"round_no":1,"point":"具体优点","reason":"与用户发言对应的依据"}],"issues":[{"round_no":2,"point":"具体问题","reason":"为什么影响论证"}],"suggestions":[{"round_no":2,"action":"可执行的改进动作","example":"针对原问题的表达示例"}]}` + "\n" +
@@ -322,6 +325,21 @@ func ParseSummaryForMode(raw string, m Mode) (Summary, error) {
 		return Summary{}, err
 	}
 	return parseSummary(raw, rounds)
+}
+
+// ParseSummaryReply 面向真实供应商回复：先严格解析；失败时剥离 Markdown 代码围栏与
+// 前后说明，再对提取出的第一个 JSON 对象重新执行同一套严格校验。
+// 提取不会放宽字段、轮号或长度限制——只是容忍模型的格式包装。
+func ParseSummaryReply(raw string) (Summary, error) {
+	summary, err := ParseSummary(raw)
+	if err == nil {
+		return summary, nil
+	}
+	object, ok := ExtractJSONObject(raw)
+	if !ok {
+		return Summary{}, err
+	}
+	return ParseSummary(object)
 }
 
 func parseSummary(raw string, maxRound int) (Summary, error) {
@@ -707,6 +725,17 @@ func (a *OpenAIAdapter) GenerateSummary(ctx context.Context, req SummaryRequest)
 
 	summary, failure, reason := classifySummaryReply(content, observation)
 	if failure != nil {
+		// 只记录受控的校验信息（字段路径与规则），绝不输出模型原文。
+		if reason == summaryReasonOutputInvalid {
+			slog.Default().Warn("总结结构校验失败", "detail", failure.Message,
+				"top_keys", jsonObjectKeys(content))
+			// 真实供应商偶尔多带字段或把文本写超一点；用一次带具体违规原因的
+			// 纠正提示重问，仍失败才判定 model_error，避免用户白等一次完整对局。
+			if repaired, retryErr := a.repairSummaryCall(ctx, prompt, failure.Message); retryErr == nil {
+				a.logSummary(ctx, nil, summaryReasonOK, latency, repaired.Usage)
+				return repaired, nil
+			}
+		}
 		failure.Usage = usage
 		failure.Metadata = metadata
 		a.logSummary(ctx, failure, reason, latency, usage)
@@ -729,6 +758,57 @@ func (a *OpenAIAdapter) GenerateSummary(ctx context.Context, req SummaryRequest)
 	}
 	a.logSummary(ctx, nil, summaryReasonOK, latency, usage)
 	return result, nil
+}
+
+// repairSummaryCall 用一次带具体违规原因的纠正提示重问总结，
+// 只修复格式包装与轻微超长，schema 仍按原规则严格校验。
+func (a *OpenAIAdapter) repairSummaryCall(ctx context.Context, prompt Prompt, detail string) (SummaryResult, error) {
+	callCtx, cancel := newModelCallContext(ctx)
+	defer cancel()
+
+	messages := make([]*schema.Message, 0, len(prompt.Messages)+1)
+	for _, message := range prompt.Messages {
+		messages = append(messages, &schema.Message{Role: schema.RoleType(message.Role), Content: message.Content})
+	}
+	messages = append(messages, &schema.Message{
+		Role:    schema.RoleType(RoleUser),
+		Content: "上一次输出未通过结构校验：" + detail + "。请重新输出，并且只输出一个符合 schema 的 JSON 对象：顶层只允许 strengths、issues、suggestions 三个字段，每组 1 至 3 项，point/reason/action/example 每个文本字段 1 至 300 个字符，不要代码围栏、解释或任何额外字段。",
+	})
+
+	var observation responseObservation
+	callCtx = context.WithValue(callCtx, observationContextKey{}, &observation)
+	started := time.Now()
+	message, err := a.chatModel.Generate(callCtx, messages,
+		model.WithMaxTokens(a.config.MaxOutputTokens),
+		adapteropenai.WithExtraFields(map[string]any{"thinking": map[string]any{"type": "disabled"}}),
+	)
+	metadata := Metadata{
+		Model:         a.config.Model,
+		PromptVersion: prompt.Version,
+		LatencyMS:     time.Since(started).Milliseconds(),
+	}
+	if err != nil {
+		return SummaryResult{}, classifyModelError(callCtx, err, observation.usage, metadata)
+	}
+	content := ""
+	if message != nil {
+		content = message.Content
+	}
+	summary, failure, _ := classifySummaryReply(content, observation)
+	if failure != nil {
+		return SummaryResult{}, failure
+	}
+	canonical, err := json.Marshal(summary)
+	if err != nil || len(canonical) > MaxSummaryJSONBytes {
+		return SummaryResult{}, &Error{Code: CodeModelError, Message: "总结 JSON 序列化无效或超过大小上限"}
+	}
+	return SummaryResult{
+		SchemaVersion: SummarySchemaVersion,
+		Summary:       summary,
+		ContentJSON:   string(canonical),
+		Usage:         observation.usage,
+		Metadata:      metadata,
+	}, nil
 }
 
 // 复盘日志的固定原因码：只说明失败发生在请求预检、供应商、响应信封、
@@ -763,7 +843,8 @@ func classifySummaryReply(content string, observation responseObservation) (Summ
 	case !observation.hasFinishReason || observation.finishReason != "stop":
 		return Summary{}, &Error{Code: CodeModelError, Message: "模型未正常结束回复"}, summaryReasonResponseIncomplete
 	}
-	summary, err := ParseSummary(content)
+	// 真实供应商可能给 JSON 套上 ```json 围栏或加一句说明；只容忍包装，不放宽 schema。
+	summary, err := ParseSummaryReply(content)
 	if err != nil {
 		var controlled *Error
 		if errors.As(err, &controlled) {
@@ -938,3 +1019,26 @@ var (
 	_ SummaryGenerator = (*OpenAIAdapter)(nil)
 	_ SummaryGenerator = (*Fake)(nil)
 )
+
+// jsonObjectKeys 只输出顶层字段名与数组长度，用于诊断真实供应商的结构偏差。
+func jsonObjectKeys(raw string) string {
+	object, ok := ExtractJSONObject(raw)
+	if !ok {
+		return "no-json-object"
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(object), &fields) != nil {
+		return "not-object"
+	}
+	keys := make([]string, 0, len(fields))
+	for key, value := range fields {
+		var items []json.RawMessage
+		if json.Unmarshal(value, &items) == nil {
+			keys = append(keys, fmt.Sprintf("%s[len=%d]", key, len(items)))
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
+}

@@ -1,8 +1,11 @@
 package debate
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 )
 
 func TestNeonVerdictPartialAndSettledScore(t *testing.T) {
@@ -45,10 +48,150 @@ func TestNeonJudgeRejectsInvalidScore(t *testing.T) {
 	if _, err := parseNeonJudgeOutput(ok); err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range []string{ok + "{}", `{"user":[1,2,3,4,101],"assistant":[6,7,8,9,10],"reason":"依据"}`,
+	if _, err := parseNeonJudgeOutput("```json\n" + ok + "\n```"); err != nil {
+		t.Fatalf("fenced judge output rejected: %v", err)
+	}
+	for _, raw := range []string{`{"user":[1,2,3,4,101],"assistant":[6,7,8,9,10],"reason":"依据"}`,
 		`{"user":[1,2,3,4,null],"assistant":[6,7,8,9,10],"reason":"依据"}`} {
 		if _, err := parseNeonJudgeOutput(raw); err == nil {
 			t.Fatalf("invalid score accepted: %s", raw)
+		}
+	}
+}
+
+// DeepSeek 真实回复可能附带 winner 等额外字段，或把分数写成 "78"；
+// 容忍包装与数字字符串，但维度数量、0–100 范围和理由长度仍必须严格。
+func TestNeonJudgeOutputToleratesRealProviderWrappers(t *testing.T) {
+	cases := []string{
+		`{"user":[82,76,88,70,90],"assistant":[80,74,85,72,88],"reason":"双方论证清楚。","winner":"user"}`,
+		`{"user":["82","76","88","70","90"],"assistant":["80","74","85","72","88"],"reason":"双方论证清楚。"}`,
+		"```json\n{\"user\":[82,76,88,70,90],\"assistant\":[80,74,85,72,88],\"reason\":\"双方论证清楚。\"}\n```",
+		`{"user":{"逻辑严密性":82,"论据充分度":76,"临场反击力":88,"价值升华":70,"表达感染力":90},"assistant":{"逻辑严密性":80,"论据充分度":74,"临场反击力":85,"价值升华":72,"表达感染力":88},"reason":"对象形态也常见。"}`,
+	}
+	for _, raw := range cases {
+		output, err := parseNeonJudgeOutput(raw)
+		if err != nil {
+			t.Fatalf("真实模型包装被拒绝: %v (%s)", err, raw)
+		}
+		if len(output.User) != 5 || len(output.Assistant) != 5 || output.User[0] != 82 {
+			t.Fatalf("分数解析错误: %+v", output)
+		}
+	}
+	for _, raw := range []string{
+		`{"user":[82,76,88,70],"assistant":[80,74,85,72,88],"reason":"缺一维"}`,
+		`{"user":["高","中","低","高","中"],"assistant":[80,74,85,72,88],"reason":"非数字"}`,
+		`{"user":[82,76,88,70,90],"assistant":[80,74,85,72,88],"reason":""}`,
+	} {
+		if _, err := parseNeonJudgeOutput(raw); err == nil {
+			t.Fatalf("非法裁判输出被接受: %s", raw)
+		}
+	}
+}
+
+// 实际 DeepSeek 裁决理由会略超出 300 字提示，315 字必须接受；真正跑题的
+// 超长整段则要拦下，避免把无关长文写进裁决。
+func TestNeonJudgeReasonLengthTolerance(t *testing.T) {
+	build := func(n int) string {
+		reason := strings.Repeat("论", n)
+		return `{"user":[82,76,88,70,90],"assistant":[80,74,85,72,88],"reason":"` + reason + `"}`
+	}
+	if _, err := parseNeonJudgeOutput(build(315)); err != nil {
+		t.Fatalf("315 字理由被拒绝: %v", err)
+	}
+	if _, err := parseNeonJudgeOutput(build(501)); err == nil {
+		t.Fatal("超长理由未被拒绝")
+	}
+}
+
+func TestExtractJSONObjectStripsFencesAndKeepsNestedBraces(t *testing.T) {
+	raw := "以下是结果：\n```json\n{\"reason\":\"含 {大括号} 与 \\\"引号\\\" 的文本\",\"ok\":true}\n```\n请查收。"
+	object, ok := extractJSONObject(raw)
+	if !ok || object != `{"reason":"含 {大括号} 与 \"引号\" 的文本","ok":true}` {
+		t.Fatalf("unexpected extraction: %q, %v", object, ok)
+	}
+	if _, ok := extractJSONObject("没有对象"); ok {
+		t.Fatal("text without object accepted")
+	}
+	prose := "说明里写了 {不是 JSON}，真正结果如下：```json\n{\"ok\":true}\n```"
+	if object, ok := extractJSONObject(prose); !ok || object != `{"ok":true}` {
+		t.Fatalf("prose braces confused extraction: %q, %v", object, ok)
+	}
+}
+
+// 部分席位失败时只展示分数，不能把不完整裁判团的结论写进杯赛 ELO。
+func TestNeonVerdictSettleOnlyWhenPanelComplete(t *testing.T) {
+	model := "deepseek-chat"
+	detail := Detail{
+		Debate: Debate{Mode: string(ai.ModeStandard4), CompletedRounds: 1, Status: "completed"},
+		Turns:  []Turn{{RoundNo: 1, Status: "completed", ModelName: &model}},
+	}
+	score := &neonVerdictScore{Source: "ai", UserTotal: 80, AssistantTotal: 70, Outcome: "win"}
+	partial := neonVerdict{Status: "partial", Score: score}
+	if neonVerdictSettleable(partial, detail) {
+		t.Fatal("部分席位的裁决被结算")
+	}
+	complete := neonVerdict{Status: "completed", Score: score}
+	if !neonVerdictSettleable(complete, detail) {
+		t.Fatal("完整三席裁决未结算")
+	}
+	delta := 0
+	settled := neonVerdict{Status: "completed", Score: score, EloDelta: &delta}
+	if neonVerdictSettleable(settled, detail) {
+		t.Fatal("已结算裁决被重复结算")
+	}
+	practice := detail
+	practice.Debate.Practice = true
+	if neonVerdictSettleable(complete, practice) {
+		t.Fatal("练习局被结算 ELO")
+	}
+	fake := detail
+	fakeModel := "fake"
+	fake.Turns = []Turn{{RoundNo: 1, Status: "completed", ModelName: &fakeModel}}
+	if neonVerdictSettleable(complete, fake) {
+		t.Fatal("演示兜底对局被结算 ELO")
+	}
+}
+
+func TestNeonVerdictPromptUsesChineseSideLabels(t *testing.T) {
+	for _, tc := range []struct {
+		stance   string
+		userSide string
+		aiSide   string
+	}{
+		{stance: "pro", userSide: "正方", aiSide: "反方"},
+		{stance: "con", userSide: "反方", aiSide: "正方"},
+	} {
+		detail := Detail{
+			Debate: Debate{TopicTitleSnapshot: "是否应当延长图书馆开放时间", UserStance: tc.stance},
+			Turns: []Turn{{RoundNo: 1, Messages: []Message{
+				{Role: "user", Content: "我方第一轮完整辩词。"},
+				{Role: "assistant", Content: "AI 对手第一轮完整辩词。"},
+			}}},
+		}
+		data := neonVerdictPromptDataFor(detail, "论据")
+		if data.UserSide != tc.userSide || data.AISide != tc.aiSide {
+			t.Fatalf("stance=%s sides = %q/%q, want %q/%q", tc.stance, data.UserSide, data.AISide, tc.userSide, tc.aiSide)
+		}
+		if len(data.Transcript) != 2 {
+			t.Fatalf("stance=%s transcript = %+v", tc.stance, data.Transcript)
+		}
+		if data.Transcript[0].Side != tc.userSide || data.Transcript[0].Party != "我方" ||
+			data.Transcript[0].Content != "我方第一轮完整辩词。" {
+			t.Fatalf("user transcript lost side labels: %+v", data.Transcript[0])
+		}
+		if data.Transcript[1].Side != tc.aiSide || data.Transcript[1].Party != "AI 对手" ||
+			data.Transcript[1].Content != "AI 对手第一轮完整辩词。" {
+			t.Fatalf("assistant transcript lost side labels: %+v", data.Transcript[1])
+		}
+	}
+	for _, want := range []string{
+		"每条发言都会标明「正方」或「反方」",
+		"属于「我方」还是「AI 对手」",
+		"必须使用「正方」「反方」指代双方",
+		"严禁出现英文 user 或 assistant",
+	} {
+		if !strings.Contains(neonVerdictJudgeRubric, want) {
+			t.Fatalf("裁判系统提示词缺少约束 %q:\n%s", want, neonVerdictJudgeRubric)
 		}
 	}
 }

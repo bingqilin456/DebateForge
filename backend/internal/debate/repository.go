@@ -115,7 +115,11 @@ func (r *Repository) Create(ctx context.Context, uid uint64, in CreateInput) (d 
 			d.NeonOpponentID = &opponent.ID
 			d.OpponentNameSnapshot, d.OpponentTagSnapshot = opponent.Name, opponent.Tag
 			d.OpponentPersonaSnapshot = &opponent.Persona
-			d.Difficulty = opponent.Difficulty
+			// 杯赛赛段是强度的唯一来源；自定义辩手只补充人格与话术。
+			// 普通对局仍沿用自定义辩手自带难度。
+			if in.CupStage == "" {
+				d.Difficulty = opponent.Difficulty
+			}
 		}
 		if in.NeonTopicID != nil {
 			var topic neonTopicRow

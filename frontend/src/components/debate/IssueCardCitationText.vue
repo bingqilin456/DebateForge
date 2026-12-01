@@ -57,7 +57,7 @@ const accessibleName = computed(() => props.label + '：' + props.view.citation.
 .citation-turn { font-size: 12px; color: var(--app-text-muted); }
 .citation-text { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; }
 .citation-mark {
-  padding: 0 2px; border: 0; background: #eef8ee; color: inherit; font: inherit; cursor: pointer;
+  padding: 0 2px; border: 0; background: var(--df-jade-light); color: inherit; font: inherit; cursor: pointer;
   text-decoration: underline; text-underline-offset: 0.2em; text-decoration-thickness: 2px;
 }
 .citation-mark:focus { outline: 3px solid var(--app-accent); outline-offset: 2px; }

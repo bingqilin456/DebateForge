@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AnnotationItem } from '../../types/api'
-import { ANNOTATION_STYLES, annotationDisplayLabel, annotationEntryKey, buildAnnotationView, type AnnotatedSegment } from '../../debate/annotations'
+import { ANNOTATION_STYLES, annotationEntryKey, buildAnnotationView, type AnnotatedSegment } from '../../debate/annotations'
+import SafeMarkdown from '../SafeMarkdown.vue'
 
 /**
  * 在正式消息原文上渲染批注标记。
@@ -17,6 +18,7 @@ const props = defineProps<{
   items: AnnotationItem[]
   /** 关闭场中展示时仍渲染完整原文，只是不产生标记入口。 */
   showMarkers: boolean
+  selectedKey?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -31,12 +33,14 @@ function styleOf(item: AnnotationItem) {
 }
 
 function classes(segment: AnnotatedSegment) {
-  return segment.items.map(item => `marker-${styleOf(item).className}`)
+  const selected = segment.items.find(item => annotationEntryKey(item) === props.selectedKey)
+  const style = styleOf(selected ?? segment.items[0]!)
+  return [`marker-${style.className}`, { 'is-selected': Boolean(selected) }]
 }
 
 /** 可访问名称：类别标签是语义载体，颜色与线型只是辅助。 */
 function entryLabel(segment: AnnotatedSegment) {
-  return `批注：${segment.items.map(annotationDisplayLabel).join('、')}`
+  return `批注：${segment.items.map(item => item.label.trim() || styleOf(item).label).join('、')}`
 }
 
 /** 该段全部条目键；仅用于比较与查找，不进入选择器。 */
@@ -60,14 +64,15 @@ function select(segment: AnnotatedSegment, event: Event) {
         class="marker"
         :class="classes(segment)"
         :aria-label="entryLabel(segment)"
+        :aria-pressed="Boolean(selectedKey && entryKeys(segment).includes(selectedKey))"
         :data-annotation-markers-entry="segment.key"
         :data-annotation-keys="entryKeys(segment).join('\u0001')"
         @click="select(segment, $event)"
         @keydown.enter.prevent="select(segment, $event)"
         @keydown.space.prevent
         @keyup.space.prevent="select(segment, $event)"
-      >{{ segment.text }}</span>
-      <span v-else>{{ segment.text }}</span>
+      ><SafeMarkdown :content="segment.text" inline /></span>
+      <span v-else><SafeMarkdown :content="segment.text" inline /></span>
     </template>
   </span>
   <span v-if="showMarkers && view.pending.length" class="pending" role="status">
@@ -78,19 +83,29 @@ function select(segment: AnnotatedSegment, event: Event) {
 <style scoped>
 .annotated-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .marker {
+  position: relative;
+  padding: 1px 3px;
+  border-bottom: 2px var(--mark-line, solid) var(--mark-color);
+  border-radius: 4px;
+  background: rgb(var(--mark-rgb) / var(--mark-opacity, .12));
   cursor: pointer;
-  text-decoration-line: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 0.2em;
-  text-decoration-skip-ink: none;
+  transition: background-color .18s ease;
 }
-.marker:focus { outline: 3px solid var(--app-accent); outline-offset: 2px; }
-/* 用文字装饰逐行标注，引用换行时线条仍跟随文字。 */
-.marker-strength { background: #eef8ee; text-decoration-color: #4a8f4a; }
-.marker-logic-gap { text-decoration-style: wavy; text-decoration-color: #aa5415; }
-.marker-support { background: #edf4fb; text-decoration-style: dashed; text-decoration-color: #4a76a8; }
-.marker-scope { text-decoration-style: solid; text-decoration-color: #6f4a9c; }
-.marker-opponent-weakness { text-decoration-style: wavy; text-decoration-color: #a12736; }
-.marker-opponent-strength { text-decoration-style: double; text-decoration-color: #2e4e9e; }
+.marker:hover { background: rgb(var(--mark-rgb) / var(--mark-hover, .24)); }
+.marker.is-selected {
+  padding: 2px 6px;
+  border-bottom: 2px solid var(--mark-dark);
+  color: white;
+  background: var(--mark-color);
+  box-shadow: 0 0 0 4px rgb(var(--mark-rgb) / var(--mark-ring, .28));
+  font-weight: 600;
+}
+.marker:focus-visible { outline: 2px solid var(--df-ink); outline-offset: 2px; }
+.marker-strength { --mark-rgb: 15 118 110; --mark-color: var(--df-jade); --mark-dark: #064e3b; }
+.marker-fallacy { --mark-rgb: 201 59 43; --mark-color: var(--df-pro); --mark-dark: var(--df-red-900); --mark-line: dashed; }
+.marker-evidence { --mark-rgb: 180 138 62; --mark-color: var(--df-gold); --mark-dark: var(--df-amber-900); --mark-line: dotted; --mark-opacity: .16; --mark-hover: .28; --mark-ring: .32; }
+.marker-ai-weakness { --mark-rgb: 124 58 237; --mark-color: var(--df-violet-600); --mark-dark: var(--df-violet-900); --mark-line: dashed; --mark-ring: .3; }
+.marker-ai-threat { --mark-rgb: 29 78 216; --mark-color: var(--df-con); --mark-dark: var(--df-blue-900); --mark-ring: .3; }
+@media (prefers-reduced-motion: reduce) { .marker { transition: none; } }
 .pending { display: block; margin: 6px 0 0; font-size: 13px; color: var(--app-warning-text, #a86b00); }
 </style>

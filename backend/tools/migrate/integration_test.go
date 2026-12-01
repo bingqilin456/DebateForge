@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -78,11 +79,15 @@ func TestMySQLInitialSchemaAndRepeat(t *testing.T) {
 	if len(before) != migrationCount+1 { // Goose 初始版本 0 加全部业务版本。
 		t.Fatalf("版本历史条数 = %d，期望 %d", len(before), migrationCount+1)
 	}
-	var tables int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','auth_sessions','topics','debates','debate_turns','messages','debate_summaries','debate_strategies','turn_annotations','debate_reviews','debate_steps','debate_step_claims','training_annotations','training_issue_states','training_repractice_states') AND engine='InnoDB' AND table_collation='utf8mb4_0900_ai_ci'`).Scan(&tables); err != nil || tables != 15 {
-		t.Fatal("十表的存储引擎/字符集不符合冻结设计", err)
+	tables := businessTables(t)
+	for _, table := range tables {
+		var engine string
+		err := db.QueryRowContext(ctx, `SELECT engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=? AND table_type='BASE TABLE' AND table_collation='utf8mb4_0900_ai_ci'`, table).Scan(&engine)
+		if err != nil || engine != "InnoDB" {
+			t.Fatalf("业务表 %s 缺失或存储引擎/字符集不符: %v", table, err)
+		}
 	}
-	var ids, foreignKeys, historyIDs int
+	var ids, foreignKeys int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name IN ('users','auth_sessions','topics','debates','debate_turns','messages','debate_summaries','debate_strategies','turn_annotations','debate_reviews','debate_steps','debate_step_claims','training_annotations') AND column_name='id' AND column_type='bigint unsigned' AND column_key='PRI' AND extra='auto_increment'`).Scan(&ids); err != nil || ids != 13 {
 		t.Fatal("业务主键未使用自增 BIGINT UNSIGNED", err)
 	}
@@ -90,8 +95,15 @@ func TestMySQLInitialSchemaAndRepeat(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE() AND table_name IN ('auth_sessions','debates','debate_turns','messages','debate_summaries','debate_strategies','turn_annotations','debate_reviews','debate_steps','debate_step_claims','training_annotations') AND delete_rule='RESTRICT' AND update_rule='RESTRICT'`).Scan(&foreignKeys); err != nil || foreignKeys != 14 {
 		t.Fatal("冻结的外键关系不完整", err)
 	}
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT version_id) FROM goose_db_version WHERE is_applied=1 AND version_id > 0").Scan(&historyIDs); err != nil || historyIDs != migrationCount {
-		t.Fatalf("已记录版本 %d，期望 %d，错误 %v", historyIDs, migrationCount, err)
+	for i, record := range before {
+		var expected int64
+		if i > 0 {
+			expected = provider.ListSources()[i-1].Version
+		}
+		fields := strings.SplitN(record, "/", 4)
+		if fields[1] != fmt.Sprint(expected) || fields[2] != "true" {
+			t.Fatalf("第 %d 条历史应记录已应用版本 %05d，实际 %s", i+1, expected, record)
+		}
 	}
 	counts := rowCounts(t, db)
 	// 每次重建 provider，模拟独立进程重跑，而非复用内存缓存。
@@ -100,10 +112,10 @@ func TestMySQLInitialSchemaAndRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	output.Reset()
-	if err := execute(ctx, provider, "up", &output); err != nil || !strings.Contains(output.String(), "applied=0") {
+	if err := execute(ctx, provider, "up", &output); err != nil || output.String() != "applied=0\n" {
 		t.Fatal("重复执行没有成为空操作", err)
 	}
-	if fmt.Sprint(before) != fmt.Sprint(versionHistory(t, db, "goose_db_version")) || counts != rowCounts(t, db) {
+	if !slices.Equal(before, versionHistory(t, db, "goose_db_version")) || !slices.Equal(counts, rowCounts(t, db)) {
 		t.Fatal("重复执行改变了历史或既有数据")
 	}
 	output.Reset()
@@ -136,12 +148,13 @@ func versionHistory(t *testing.T, db *sql.DB, table string) []string {
 	return history
 }
 
-func rowCounts(t *testing.T, db *sql.DB) [15]int64 {
+func rowCounts(t *testing.T, db *sql.DB) []int64 {
 	t.Helper()
-	var counts [15]int64
-	for i, table := range []string{"users", "auth_sessions", "topics", "debates", "debate_turns", "messages", "debate_summaries", "debate_strategies", "turn_annotations", "debate_reviews", "debate_steps", "debate_step_claims", "training_annotations", "training_issue_states", "training_repractice_states"} {
+	tables := businessTables(t)
+	counts := make([]int64, len(tables))
+	for i, table := range tables {
 		if err := db.QueryRow("SELECT COUNT(*) FROM `" + table + "`").Scan(&counts[i]); err != nil {
-			t.Fatal("无法核对业务行数")
+			t.Fatalf("无法核对 %s 行数: %v", table, err)
 		}
 	}
 	return counts

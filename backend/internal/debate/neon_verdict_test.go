@@ -151,3 +151,47 @@ func TestNeonVerdictSettleOnlyWhenPanelComplete(t *testing.T) {
 		t.Fatal("演示兜底对局被结算 ELO")
 	}
 }
+
+func TestNeonVerdictPromptUsesChineseSideLabels(t *testing.T) {
+	for _, tc := range []struct {
+		stance   string
+		userSide string
+		aiSide   string
+	}{
+		{stance: "pro", userSide: "正方", aiSide: "反方"},
+		{stance: "con", userSide: "反方", aiSide: "正方"},
+	} {
+		detail := Detail{
+			Debate: Debate{TopicTitleSnapshot: "是否应当延长图书馆开放时间", UserStance: tc.stance},
+			Turns: []Turn{{RoundNo: 1, Messages: []Message{
+				{Role: "user", Content: "我方第一轮完整辩词。"},
+				{Role: "assistant", Content: "AI 对手第一轮完整辩词。"},
+			}}},
+		}
+		data := neonVerdictPromptDataFor(detail, "论据")
+		if data.UserSide != tc.userSide || data.AISide != tc.aiSide {
+			t.Fatalf("stance=%s sides = %q/%q, want %q/%q", tc.stance, data.UserSide, data.AISide, tc.userSide, tc.aiSide)
+		}
+		if len(data.Transcript) != 2 {
+			t.Fatalf("stance=%s transcript = %+v", tc.stance, data.Transcript)
+		}
+		if data.Transcript[0].Side != tc.userSide || data.Transcript[0].Party != "我方" ||
+			data.Transcript[0].Content != "我方第一轮完整辩词。" {
+			t.Fatalf("user transcript lost side labels: %+v", data.Transcript[0])
+		}
+		if data.Transcript[1].Side != tc.aiSide || data.Transcript[1].Party != "AI 对手" ||
+			data.Transcript[1].Content != "AI 对手第一轮完整辩词。" {
+			t.Fatalf("assistant transcript lost side labels: %+v", data.Transcript[1])
+		}
+	}
+	for _, want := range []string{
+		"每条发言都会标明「正方」或「反方」",
+		"属于「我方」还是「AI 对手」",
+		"必须使用「正方」「反方」指代双方",
+		"严禁出现英文 user 或 assistant",
+	} {
+		if !strings.Contains(neonVerdictJudgeRubric, want) {
+			t.Fatalf("裁判系统提示词缺少约束 %q:\n%s", want, neonVerdictJudgeRubric)
+		}
+	}
+}

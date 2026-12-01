@@ -270,8 +270,10 @@ func summarySystemPrompt(topic Topic, userStance, aiStance Stance, rounds int, c
 		"【本场信息】\n" +
 		topicBlock +
 		"用户立场：" + userStance.label() + "；陪练 AI 立场：" + aiStance.label() + "。\n" +
-		"总轮数：" + strconv.Itoa(rounds) + " 轮（按第 1 轮至第 " + strconv.Itoa(rounds) + " 轮顺序，每轮依次为 user 发言与 assistant 回复）。\n\n" +
+		"总轮数：" + strconv.Itoa(rounds) + " 轮（按第 1 轮至第 " + strconv.Itoa(rounds) + " 轮顺序，每轮先为练习者发言，后为陪练 AI 回复）。\n\n" +
 		"【评估与输出规则】\n" +
+		"展示约束：strengths、issues、suggestions 中的全部文本会展示给中文辩手，必须使用「正方」「反方」或「我方」「对方」指代双方，" +
+		"不得出现英文 user/assistant，也不得提及内部片段编号（如 f1、f13、f14 等）、字段名或调试标识。\n" +
 		"1. 聚焦用户在第 1 至第 " + strconv.Itoa(rounds) + " 轮中的论点、论据、逻辑推进与反驳质量，不做胜负判定、不打总分或排名。\n" +
 		"2. 只能输出一个合法的 JSON 对象，顶层只允许 strengths、issues、suggestions 三个字段；不要输出任何版本字段（版本由服务端另行标注）。不得输出 Markdown 代码块标记（如 ```json）、前后缀解释或任何额外字段：\n" +
 		`{"strengths":[{"round_no":1,"point":"具体优点","reason":"与用户发言对应的依据"}],"issues":[{"round_no":2,"point":"具体问题","reason":"为什么影响论证"}],"suggestions":[{"round_no":2,"action":"可执行的改进动作","example":"针对原问题的表达示例"}]}` + "\n" +

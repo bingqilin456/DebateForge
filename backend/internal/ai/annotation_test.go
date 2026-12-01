@@ -157,6 +157,22 @@ func TestAnnotationPromptCoachesCurrentPractitioner(t *testing.T) {
 	}
 }
 
+func TestAnnotationPromptProtectsUserFacingText(t *testing.T) {
+	prompt := annotationInputFor(t, annotationReq()).Prompt
+	system := prompt.Messages[0].Content
+	for _, want := range []string{
+		"label、reason、improvement",
+		"禁止内部片段编号（如 f1、f13、f14）",
+		"英文 user/assistant",
+		"「我方/你方/正方」",
+		"「对方/反方」",
+	} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("批注系统提示词缺少面向辩手的展示约束 %q:\n%s", want, system)
+		}
+	}
+}
+
 func TestBuildAnnotationPromptRejectsFutureRound(t *testing.T) {
 	req := annotationReq()
 	// 第 3 轮消息绝不能进入本次输入：那会让批注挂到尚未发生的发言上。

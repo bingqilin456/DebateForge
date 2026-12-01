@@ -434,6 +434,8 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"fragments 是按原文顺序排列的片段数组。每个片段含 text（逐字原文），可引用片段另有 id；" +
 		"没有 id 且 context 为 true 的是不可引用上下文，不得引用。片段 text 首尾可能带空格或换行，这些同样是原文的一部分。\n\n" +
 		"【教练反馈规则】\n" +
+		"展示约束：label、reason、improvement 禁止内部片段编号（如 f1、f13、f14）或英文 user/assistant；" +
+		"练习者侧用「我方/你方/正方」，陪练侧用「对方/反方」。\n" +
 		"1. 读者始终是当前练习者，无论其持哪一方。按 speaker 区分用户发言与陪练 AI 发言，不把角色写反；" +
 		"reason 要说明这句话对用户攻防意味着什么，improvement 要落到用户接下来可执行的动作。\n" +
 		"2. 引用用户发言时，指出可以巩固的论证、需要补充的证据或更清楚的表达，改进方向是用户自己怎么补强或改写。\n" +

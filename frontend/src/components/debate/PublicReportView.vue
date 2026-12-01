@@ -14,6 +14,7 @@ import { scrollMarkIntoCenter } from '../../utils/scrollToMark'
 const props = defineProps<{ shareId: string }>()
 const emit = defineEmits<{ close: [] }>()
 const report = ref<PublicReport | null>(null)
+const openingContent = computed(() => report.value?.opening_content?.trim() ?? '')
 const loading = ref(false)
 const error = ref('')
 const selectedNote = ref<PublicReportAnnotation | null>(null)
@@ -340,6 +341,13 @@ onUnmounted(() => {
             </div>
           </div>
           <div ref="roundList" class="round-list">
+            <article v-if="openingContent" class="round-card opening-round" data-public-opening>
+              <h3>开篇立论 · 先于第 1 轮</h3>
+              <div class="public-speech assistant">
+                <strong>正方一辩（AI）</strong>
+                <div class="opening-copy"><SafeMarkdown :content="openingContent" /></div>
+              </div>
+            </article>
             <article v-for="round in report.rounds" :key="round.number" class="round-card">
               <h3>第 {{ round.number }} 轮</h3>
               <div
@@ -503,13 +511,16 @@ onUnmounted(() => {
 .public-speech strong { color: var(--df-pro); font-size: 11px; }
 .public-speech.assistant strong { color: var(--df-con); }
 .public-speech p { margin: 4px 0 0; color: var(--df-ink); font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.opening-round { border-style: dashed; }
+.opening-copy { margin-top: 4px; color: var(--df-ink); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+.opening-copy :deep(.safe-markdown) { margin: 0; }
 .public-highlight { display: inline; padding: 0 1px; border: 0; border-radius: 3px; color: inherit; background: rgb(201 59 43 / .12); text-decoration: underline; text-decoration-color: var(--df-pro); text-decoration-thickness: 2px; text-underline-offset: 2px; font: inherit; text-align: left; }
 .public-highlight.category-strength { background: rgb(15 118 110 / .13); text-decoration-color: var(--df-jade); }
 .public-highlight.category-fallacy { background: rgb(201 59 43 / .13); text-decoration: underline dashed var(--df-pro); }
 .public-highlight.category-evidence { background: rgb(180 138 62 / .17); text-decoration: underline dotted var(--df-gold); }
 .public-highlight.category-ai_weakness { background: rgb(124 58 237 / .13); text-decoration: underline dashed var(--df-violet-600); }
 .public-highlight.category-ai_threat { background: rgb(29 78 216 / .13); text-decoration: underline var(--df-con); }
-.public-highlight[data-located-mark] { animation: public-mark-pulse 1.5s ease-out; }
+.public-highlight[data-located-mark] { animation: public-mark-blink 0.9s ease-in-out 2; }
 .note-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .note-pills button { padding: 2px 7px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-600); background: var(--df-surface); font-size: 9px; }
 .note-pills button.category-strength { border-color: var(--df-teal-200); color: var(--df-jade); background: var(--df-jade-light); }
@@ -517,11 +528,7 @@ onUnmounted(() => {
 .note-pills button.category-evidence { border-color: var(--df-amber-200); color: var(--df-amber-800); background: var(--df-gold-light); }
 .note-pills button.category-ai_weakness { border-color: var(--df-violet-200); color: var(--df-violet-700); background: var(--df-violet-50); }
 .note-pills button.category-ai_threat { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
-.public-speech.is-located { border-radius: 8px; animation: public-locate-pulse 900ms ease-out; }
-@keyframes public-locate-pulse {
-  0% { background: rgb(245 158 11 / .2); box-shadow: 0 0 0 3px rgb(245 158 11 / .18); }
-  100% { background: transparent; box-shadow: 0 0 0 0 rgb(245 158 11 / 0); }
-}
+.public-speech.is-located { border-radius: 8px; }
 .inspector-card { align-self: start; }
 .inspector-detail { display: grid; gap: 12px; margin-top: 12px; }
 .note-label { justify-self: start; padding: 3px 8px; border-radius: 999px; color: var(--df-jade); background: var(--df-jade-light); font-size: 10px; font-weight: 600; }
@@ -543,10 +550,9 @@ onUnmounted(() => {
 .inspector-empty { display: grid; justify-items: center; gap: 7px; margin-top: 12px; padding: 24px 12px; border: 1px dashed var(--df-stone-200); border-radius: 10px; color: var(--df-stone-400); text-align: center; }
 .inspector-empty strong { color: var(--df-stone-700); font-size: 12px; }
 .inspector-empty p { margin: 0; font-size: 11px; line-height: 1.6; }
-@keyframes public-mark-pulse {
-  0% { background: rgb(245 158 11 / .44); box-shadow: 0 0 0 4px rgb(245 158 11 / .26); }
-  60% { background: rgb(245 158 11 / .2); box-shadow: 0 0 0 2px rgb(245 158 11 / .12); }
-  100% { background: transparent; box-shadow: 0 0 0 0 rgb(245 158 11 / 0); }
+@keyframes public-mark-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 @media (min-width: 1024px) {

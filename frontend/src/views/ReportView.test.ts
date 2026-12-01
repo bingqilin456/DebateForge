@@ -98,6 +98,19 @@ describe('ReportView', () => {
     expect(host.querySelector('.transcript-message b')).toBeNull()
   })
 
+  it('对话原文顶部兼容展示 AI 正方开篇立论', () => {
+    const value = detail({ status: 'not_started', attempt_version: null })
+    value.debate.pro_speaks_first = true
+    value.debate.opening_status = 'completed'
+    value.debate.opening_content = '正方开篇 **核心判准** 原文'
+    const { host } = mount({ detail: value })
+    const opening = host.querySelector('[data-report-opening]')
+    expect(opening?.textContent).toContain('正方一辩（AI）')
+    expect(opening?.textContent).toContain('正方开篇')
+    expect(opening?.textContent).toContain('原文')
+    expect(opening?.querySelector('.safe-markdown strong')?.textContent).toBe('核心判准')
+  })
+
   it('按原文码点区间渲染批注标记并联动检查器', async () => {
     const annotation: ReportAnnotation = {
       id: 'annotation-1',

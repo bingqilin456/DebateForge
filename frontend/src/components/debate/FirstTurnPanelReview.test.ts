@@ -340,7 +340,7 @@ it('未发送草稿按会话与轮次跨组件卸载恢复', async () => {
     return value!
   })
   expect(restored.value).toBe('跨页保留的草稿')
-  expect(host.textContent).toContain('已恢复上次未发送的草稿')
+  expect(host.textContent).not.toContain('已恢复上次未发送的草稿')
 })
 
 it('发送确认落库后清理对应轮次草稿并进入下一轮', async () => {

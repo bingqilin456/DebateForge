@@ -18,6 +18,8 @@ const report = {
   title: '开放考核是否值得推广',
   user_stance: 'pro',
   ai_stance: 'con',
+  pro_speaks_first: true,
+  opening_content: '正方开篇：先核对证据来源。',
   rounds: [{
     number: 1,
     speeches: [
@@ -69,6 +71,7 @@ it('优先使用五类 category，并渲染结构化裁判与摘要', async () =
   expect(host.querySelector('.summary-group.is-strength')?.textContent).toContain('证据意识')
   expect(host.querySelector('.summary-group.is-issue')?.textContent).toContain('成本比较不足')
   expect(host.querySelector('.summary-group.is-suggestion')?.textContent).toContain('补量化对照')
+  expect(host.querySelector('[data-public-opening]')?.textContent).toContain('正方开篇：先核对证据来源。')
   expect(host.textContent).not.toMatch(/\b(user|assistant)\b/i)
   expect(host.querySelector('.inspector-detail strong')?.textContent).toBe('举证责任')
   expect(host.textContent).not.toContain('**')

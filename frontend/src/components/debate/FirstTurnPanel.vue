@@ -50,6 +50,9 @@ const frameworkDialog = ref(false)
 const timing = ref<{ round: number; start: number; first: number; elapsed: number }>()
 const streamLog = ref<string[]>([])
 const optimistic = ref<{ round: number; content: string; createdAt: string } | null>(null)
+const openingRequesting = ref(false)
+const openingError = ref('')
+let openingRequestedFor = ''
 let loadedSessionId = ''
 let lastAnnotationCount = 0
 const ARENA_DRAFT_PREFIX = 'siyige.arena.draft.'
@@ -139,8 +142,26 @@ const activeDraftKey = computed(() => {
   const round = nextRound.value
   return debateId && round !== null ? `${ARENA_DRAFT_PREFIX}${debateId}.${round}` : ''
 })
-const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null)
-const sendable = computed(() => canSend.value && !locked.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
+const openingPending = computed(() => {
+  const debate = detail.value?.debate
+  return Boolean(debate?.user_stance === 'con' && debate.pro_speaks_first
+    && (debate.opening_status === 'pending' || debate.opening_status === 'generating' || openingRequesting.value))
+})
+const openingBlocksSend = computed(() => openingPending.value && nextRound.value === 1 && !openingError.value)
+const openingContent = computed(() => {
+  const debate = detail.value?.debate
+  if (!debate?.pro_speaks_first || debate.opening_status !== 'completed') return ''
+  return debate.opening_content?.trim() ?? ''
+})
+const openingFailed = computed(() => {
+  const debate = detail.value?.debate
+  return Boolean(debate?.user_stance === 'con' && debate.pro_speaks_first
+    && (debate.opening_status === 'failed' || openingError.value))
+})
+const openingLoading = computed(() => openingPending.value && !openingFailed.value)
+const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null
+  && !openingBlocksSend.value)
+const sendable = computed(() => canSend.value && !locked.value && !openingBlocksSend.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
 const timerText = computed(() => `${String(Math.floor(secondsLeft.value / 60)).padStart(2, '0')}:${String(secondsLeft.value % 60).padStart(2, '0')}`)
 const streamStatus = computed(() => {
   if (streaming.value) return '正在接收 AI 回复'
@@ -201,8 +222,6 @@ watch(activeDraftKey, key => {
   }
   const saved = readDraft(key)
   input.value = saved
-  if (!saved) return
-  draftNotice.value = '已恢复上次未发送的草稿。'
 }, { immediate: true, flush: 'post' })
 watch(nextRound, () => {
   resetTimer()
@@ -221,13 +240,47 @@ watch(streamText, value => {
 }, { flush: 'sync' })
 
 watch(detail, value => {
-  if (!value || value.debate.id === loadedSessionId) return
+  if (!value) return
+  const debate = value.debate
+  if (debate.id !== loadedSessionId) openingError.value = ''
+  if (debate.user_stance === 'con' && debate.pro_speaks_first && debate.opening_status === 'pending'
+    && openingRequestedFor !== debate.id) {
+    void requestOpening()
+  }
+  if (debate.id === loadedSessionId) return
   loadedSessionId = value.debate.id
   for (const turn of value.turns) {
     clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
   }
   addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
 }, { immediate: true })
+
+async function requestOpening() {
+  const debate = detail.value?.debate
+  if (!active || openingRequesting.value || !debate) return
+  if (openingRequestedFor === debate.id && debate.opening_status !== 'failed') return
+  openingRequestedFor = debate.id
+  openingRequesting.value = true
+  openingError.value = ''
+  addLog('正方一辩（AI）开始开篇立论')
+  try {
+    await api.requestOpening(debate.id)
+    if (!active) return
+    await panel.refresh()
+  } catch (error) {
+    if (!active) return
+    openingError.value = error instanceof ApiError ? error.message : '正方开篇立论生成失败，请稍后重试。'
+  } finally {
+    if (active) openingRequesting.value = false
+  }
+}
+
+function retryOpening() {
+  if (openingRequesting.value) return
+  openingRequestedFor = ''
+  openingError.value = ''
+  void requestOpening()
+}
 
 watch(annotationItems, items => {
   let total = 0
@@ -595,6 +648,34 @@ onUnmounted(() => {
               @wheel.passive="handleFeedWheel"
               @touchmove.passive="handleFeedTouch"
             >
+              <article v-if="openingFailed" class="opening-failed" data-opening-failed role="alert">
+                <div class="opening-failed-head">
+                  <span class="message-label">正方一辩（AI）</span>
+                  <strong>开篇立论暂未完成</strong>
+                </div>
+                <p>{{ openingError || '正方开篇立论生成失败，你的反击发言将从第 1 轮开始保存。' }}</p>
+                <Button type="primary" :disabled="openingRequesting" :loading="openingRequesting" data-retry-opening @click="retryOpening">
+                  重试正方开篇立论
+                </Button>
+              </article>
+              <article v-else-if="openingLoading" class="message assistant opening-bubble" data-opening-loading aria-live="polite">
+                <div class="message-heading">
+                  <div>
+                    <span class="message-label">正方一辩（AI）</span>
+                    <span class="message-stage">开篇立论 · 正在立论…</span>
+                  </div>
+                </div>
+                <p class="opening-loading-text"><span class="opening-typing" aria-hidden="true"></span>正方一辩正在整理定义、判准与主论点，完成后即可直接反击。</p>
+              </article>
+              <article v-else-if="openingContent" class="message assistant opening-bubble" data-opening-content>
+                <div class="message-heading">
+                  <div>
+                    <span class="message-label">正方一辩（AI）</span>
+                    <span class="message-stage">开篇立论</span>
+                  </div>
+                </div>
+                <div class="message-body" data-opening-body><SafeMarkdown :content="openingContent" /></div>
+              </article>
               <div v-for="turn in detail?.turns" :key="turn.id" class="turn-block" :data-round-no="turn.round_no">
                 <article
                   v-for="message in turn.messages"
@@ -678,12 +759,12 @@ onUnmounted(() => {
               <div v-if="!detail?.turns.length && !streaming" class="feed-system-guide">
                 <span class="guide-seal"><ArenaIcon name="gavel" :size="18" /></span>
                 <div>
-                  <strong>本场你持{{ detail?.debate.user_stance === 'pro' ? '正方' : '反方' }} · 一辩立论</strong>
-                  <p>先确立核心定义、价值判准与 2 个主论点，再进入攻辩。发完首轮后，本引导会自动收起。</p>
+                  <strong>本场你持{{ detail?.debate.user_stance === 'pro' ? '正方' : '反方' }} · {{ detail?.debate.pro_speaks_first && detail?.debate.user_stance === 'con' ? '等待正方开篇' : '一辩立论' }}</strong>
+                  <p>{{ detail?.debate.pro_speaks_first && detail?.debate.user_stance === 'con' ? '正方一辩先行立论，完成后你可以直接接续反击。' : '先确立核心定义、价值判准与 2 个主论点，再进入攻辩。发完首轮后，本引导会自动收起。' }}</p>
                 </div>
               </div>
             </div>
-            <button v-if="!followFeed" type="button" class="jump-latest" data-jump-latest @click="scrollFeedToBottom"><ArenaIcon name="arrow-down" :size="14" />回到底部</button>
+            <button v-if="!followFeed && (Boolean(detail?.turns.length) || streaming || Boolean(optimistic))" type="button" class="jump-latest" data-jump-latest @click="scrollFeedToBottom"><ArenaIcon name="arrow-down" :size="14" />回到底部</button>
           </div>
 
           <form v-if="detail && nextRound !== null" class="debate-composer" data-first-turn @submit.prevent="submit">
@@ -776,7 +857,7 @@ onUnmounted(() => {
                   :loading="busy"
                 >
                   <ArenaIcon name="send" :size="16" />
-                  {{ busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
+                  {{ openingBlocksSend ? '等待正方立论…' : busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
                 </Button>
               </div>
             </div>

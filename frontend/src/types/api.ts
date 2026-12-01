@@ -45,7 +45,16 @@ export interface CustomTopic {
  */
 export type CreateDebateRequest = (
   { topic_id: string } | { custom_topic: CustomTopic } | { neon_topic_id: string }
-) & { user_stance: Stance; ai_style?: AIStyle; difficulty?: DebateDifficulty; practice?: boolean; cup_stage?: string; neon_opponent_id?: string }
+) & {
+  user_stance: Stance
+  ai_style?: AIStyle
+  difficulty?: DebateDifficulty
+  practice?: boolean
+  cup_stage?: string
+  neon_opponent_id?: string
+  /** 大厅可选项：默认正方先发言，反方持方时由 AI 正方开篇立论。 */
+  pro_speaks_first?: boolean
+}
 
 /** LegacyCreateDebateRequest 是预设题的兼容形状，供已有调用方继续引用。 */
 export interface LegacyCreateDebateRequest {
@@ -183,6 +192,10 @@ export interface Debate {
   status: DebateStatus
   completed_rounds: number
   review_status?: 'completed' | 'failed' | 'pending'
+  /** 正方先发言对局的可选开篇状态；旧会话缺失时按未启用处理。 */
+  pro_speaks_first?: boolean
+  opening_status?: 'not_required' | 'pending' | 'generating' | 'completed' | 'failed'
+  opening_content?: string
   /**
    * 训练赛轻量进度；V1 会话为 null 或省略。
    * 可选是为了让未包含该字段的 V1 旧响应仍可读取；训练赛响应必须给出。
@@ -199,6 +212,8 @@ export interface Message {
   role: MessageRole
   content: string
   created_at: string
+  /** 实际回复模型标识；演示兜底回复为 fake，用于复盘时限制裁判模型。 */
+  model_name?: string
 }
 
 export type TurnStatus = 'generating' | 'completed' | 'failed'

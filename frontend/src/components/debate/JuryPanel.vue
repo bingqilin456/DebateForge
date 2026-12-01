@@ -10,6 +10,8 @@ const props = defineProps<{
   client?: ApiClient
   debateId?: string
   practice?: boolean
+  /** 仅当本局含 fake 演示回复时限制为本地演示裁判；普通练手局不限制模型。 */
+  restrictDemo?: boolean
   compact?: boolean
   readOnly?: boolean
   previewVerdict?: Verdict
@@ -35,7 +37,7 @@ const JUDGES_PER_PAGE = 6
 let active = true
 
 const canEdit = computed(() => !props.readOnly && verdict.value.status === 'not_started')
-const availableModels = computed(() => props.practice ? models.value.filter(model => model.id === 'demo') : models.value)
+const availableModels = computed(() => props.restrictDemo ? models.value.filter(model => model.id === 'demo') : models.value)
 const selectedJudgeIds = computed(() => {
   const ids = verdict.value.seats.length ? verdict.value.seats.map(seat => seat.judge_id) : choices.value.map(choice => choice.judge_id)
   return [...new Set(ids)]
@@ -273,6 +275,13 @@ onBeforeUnmount(() => { active = false })
     </header>
 
     <p v-if="notice" class="jury-notice" role="alert">{{ notice }}</p>
+    <p v-if="practice && !restrictDemo" class="jury-practice-note" data-jury-practice>
+      <ArenaIcon name="scale" :size="13" />
+      当前为练手局：可调用真实 AI 裁判团生成五维评分与评语，但不计入正式 ELO。
+    </p>
+    <p v-else-if="restrictDemo" class="jury-practice-note is-demo" data-jury-demo-only>
+      本局包含演示兜底回复，裁判席仅可使用本地演示裁判。
+    </p>
 
     <section class="judge-pool" aria-label="选择上场评委">
       <div class="pool-heading">
@@ -455,6 +464,9 @@ onBeforeUnmount(() => { active = false })
 .judge-primary { color: var(--df-surface); background: var(--df-pro); box-shadow: var(--df-shadow-sm); }
 .judge-primary:enabled:hover { background: var(--df-red-700); }
 .jury-notice { margin: 0; padding: 8px 11px; border: 1px solid var(--df-amber-200); border-radius: var(--df-radius-xl); color: var(--df-amber-900); background: var(--df-gold-light); font-size: 12px; }
+.jury-practice-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 11px; border: 1px solid var(--df-blue-200); border-radius: var(--df-radius-xl); color: var(--df-con); background: color-mix(in srgb, var(--df-con-light) 72%, transparent); font-size: 12px; line-height: 1.6; }
+.jury-practice-note .arena-icon { flex: none; margin-top: 2px; }
+.jury-practice-note.is-demo { border-color: var(--df-amber-200); color: var(--df-amber-900); background: var(--df-gold-light); }
 .judge-pool { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-inset-bg); }
 .pool-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--df-stone-700); font-size: 11px; font-weight: 600; }
 .pool-heading strong { color: var(--df-pro); font-size: 11px; }

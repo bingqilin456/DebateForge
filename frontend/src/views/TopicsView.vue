@@ -86,6 +86,7 @@ const opponentChoice = computed({
 })
 const editorKind = ref<'topics' | 'opponents'>()
 const stance = ref<Stance>('pro')
+const proSpeaksFirst = ref(true)
 const aiStyle = ref<AIStyle>(DEFAULT_AI_STYLE)
 const styleDescriptions: Record<AIStyle, string> = {
   logical: '梳理前提与推理，逐层拆解论证。',
@@ -271,6 +272,7 @@ async function create() {
       ? { neon_topic_id: selectedCatalogTopic.value.id }
       : { topic_id: selectedTopicId.value }
     const debate = await createDebate({ ...topic, user_stance: stance.value, ai_style: aiStyle.value,
+        pro_speaks_first: proSpeaksFirst.value,
         ...(difficulty.value === 'beginner' ? {} : { difficulty: difficulty.value }),
         ...(practice.value ? { practice: true } : {}),
         ...(cupStage.value ? { cup_stage: cupStage.value } : {}),
@@ -294,7 +296,7 @@ watch([() => currentAuth.value, () => currentAuth.value.state.status, () => curr
   catalogAccount++
   catalogTopics.value = null; opponents.value = []; opponentId.value = ''; catalogLoading.value = false; topicFilter.value = 'all'
   opponentPage.value = 1; topicPage.value = 1; textDialog.value = null
-  topics.value = []; selectedTopicId.value = ''; stance.value = 'pro'; aiStyle.value = DEFAULT_AI_STYLE
+  topics.value = []; selectedTopicId.value = ''; stance.value = 'pro'; proSpeaksFirst.value = true; aiStyle.value = DEFAULT_AI_STYLE
   difficulty.value = 'beginner'
   practice.value = false
   cupStage.value = undefined
@@ -362,8 +364,17 @@ onUnmounted(() => { disposed = true; version++ })
               <button type="button" :aria-pressed="stance === 'pro'" :disabled="formDisabled" @click="stance = 'pro'">我持正方</button>
               <button type="button" :aria-pressed="stance === 'con'" :disabled="formDisabled" @click="stance = 'con'">我持反方</button>
             </div>
+            <label class="opening-toggle" :for="`${id}-pro-first`">
+              <input :id="`${id}-pro-first`" v-model="proSpeaksFirst" type="checkbox" :disabled="formDisabled" />
+              <span class="opening-track" aria-hidden="true"><span class="opening-thumb"></span></span>
+              <span>默认正方先发言</span>
+            </label>
           </div>
         </div>
+        <p v-if="stance === 'con' && proSpeaksFirst" class="opening-hint" role="note">
+          <span class="opening-hint-dot" aria-hidden="true"></span>
+          开场后由 AI 正方一辩先行立论，你再接续反击。
+        </p>
         <div class="persona-grid" aria-label="AI 辩手卡片">
           <article
             v-for="opponent in pagedOpponentCards" :key="opponent.value" class="persona-card"
@@ -546,6 +557,17 @@ onUnmounted(() => { disposed = true; version++ })
 .stance-switch button { padding: 6px 14px; border: 0; border-radius: 999px; color: var(--app-text-muted); background: transparent; font: 600 12px/16px var(--df-font-body); }
 .stance-switch button[aria-pressed='true'] { color: var(--app-text); background: var(--df-surface); box-shadow: 0 1px 3px rgba(28, 25, 23, .14); }
 .stance-switch button:disabled { opacity: .55; }
+.opening-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 10px 4px 8px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font: 600 11px/16px var(--df-font-body); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.opening-toggle:hover { border-color: var(--df-amber-300); background: var(--df-gold-light); }
+.opening-toggle input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.opening-track { position: relative; flex: none; width: 30px; height: 17px; border-radius: 999px; background: var(--df-stone-300); transition: background-color .18s ease; }
+.opening-thumb { position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(28, 25, 23, .28); transition: transform .18s ease; }
+.opening-toggle input:checked + .opening-track { background: var(--app-pro); }
+.opening-toggle input:checked + .opening-track .opening-thumb { transform: translateX(13px); }
+.opening-toggle input:focus-visible + .opening-track { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.opening-toggle:has(input:disabled) { cursor: not-allowed; opacity: .6; }
+.opening-hint { display: flex; align-items: center; gap: 7px; margin: 0; padding: 8px 12px; border: 1px solid var(--df-blue-200); border-radius: 10px; color: var(--df-con); background: color-mix(in srgb, var(--df-con-light) 72%, transparent); font-size: 11px; line-height: 1.55; }
+.opening-hint-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--df-con); box-shadow: 0 0 0 3px rgb(29 78 216 / .12); }
 .auto-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--df-inset-bg); font-size: 11px; line-height: 1.5; }
 .auto-hint strong { color: var(--app-text); font-weight: 650; }
 .persona-note { flex-basis: 100%; color: var(--app-text-muted); }

@@ -71,7 +71,13 @@ const transcript = computed(() => props.detail?.turns.flatMap(turn => turn.messa
   attemptVersion: turn.attempt_version,
   errorCode: turn.error_code,
 }))) ?? [])
-const hasTranscript = computed(() => transcript.value.length > 0 || (props.detail?.turns.length ?? 0) > 0)
+const openingContent = computed(() => props.detail?.debate.opening_content?.trim() ?? '')
+const hasTranscript = computed(() => transcript.value.length > 0 || (props.detail?.turns.length ?? 0) > 0
+  || Boolean(openingContent.value))
+// 只有真实演示兜底回复（model_name=fake）才限制裁判席为本地演示裁判；
+// 普通练手局即便未解锁赛段，也允许真实模型裁判团打分（不计正式 ELO）。
+const restrictJuryDemo = computed(() => props.detail?.turns.some(turn =>
+  turn.messages.some(message => message.model_name === 'fake')) ?? false)
 const selectedAnnotation = ref<ReportAnnotation | null>(null)
 const locatedAnnotationId = ref<string | null>(null)
 const messageElements = new Map<string, HTMLElement>()
@@ -303,6 +309,7 @@ onUnmounted(() => {
       :client="client"
       :debate-id="detail.debate.id"
       :practice="detail.debate.practice"
+      :restrict-demo="restrictJuryDemo"
       :user-stance="userStance"
       compact
       @verdict="emit('verdict', $event)"
@@ -336,6 +343,12 @@ onUnmounted(() => {
         </div>
         <p v-else-if="annotationLoading || annotationNotice" class="transcript-status" role="status">{{ annotationLoading ? '正在读取批注…' : annotationNotice }}</p>
         <div id="reportTranscriptList" ref="transcriptList" class="transcript-list" data-report-transcript>
+          <article v-if="openingContent" class="transcript-message assistant opening-transcript" data-report-opening>
+            <header>
+              <div><strong>正方一辩（AI）</strong><span>开篇立论 · 先于第 1 轮</span></div>
+            </header>
+            <div class="opening-copy"><SafeMarkdown :content="openingContent" /></div>
+          </article>
           <template v-if="hasTranscript">
             <article
               v-for="message in filteredTranscript"
@@ -486,13 +499,15 @@ onUnmounted(() => {
 .transcript-message { min-width: 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); }
 .transcript-message.user { border-color: var(--df-red-200); background: color-mix(in srgb, var(--df-pro-light) 55%, transparent); }
 .transcript-message.assistant { border-color: var(--df-blue-200); background: color-mix(in srgb, var(--df-con-light) 55%, transparent); }
+.transcript-message.opening-transcript { border-style: dashed; }
+.opening-copy { margin: 0; color: var(--df-ink); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.opening-copy :deep(.safe-markdown) { margin: 0; }
 .transcript-message header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--df-stone-400); font-size: 12px; }
 .transcript-message header div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .transcript-message.user header strong { color: var(--df-pro); }
 .transcript-message.assistant header strong { color: var(--df-con); }
 .revision-button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-md); color: var(--df-pro); background: var(--df-surface); font-size: 11px; font-weight: 600; }
 .transcript-message p { margin: 8px 0 0; color: var(--df-ink); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
-.transcript-message.is-located { border-color: var(--df-amber-400); box-shadow: 0 0 0 2px rgb(245 158 11 / .14); }
 .empty-state, .transcript-status { padding: 24px 12px; margin: 0; color: var(--df-stone-400); font-size: 13px; text-align: center; }
 .transcript-status { padding: 10px 12px; border: 1px solid var(--df-blue-200); border-radius: var(--df-radius-xl); background: var(--df-con-light); text-align: left; }
 .transcript-status.error { border-color: var(--df-red-200); color: var(--df-red-700); background: var(--df-pro-light); }
@@ -526,11 +541,10 @@ onUnmounted(() => {
 .repractice-card { width: 100%; }
 .summary-status-section { margin-top: -4px; }
 .summary-status-section :deep(.summary-panel) { margin-top: 0; padding: 18px; border-radius: var(--df-radius-2xl); }
-:deep([data-located-mark]) { animation: report-located-mark 1.5s ease-out; border-radius: 4px; }
+:deep([data-located-mark]) { animation: report-located-mark 0.9s ease-in-out 2; border-radius: 4px; }
 @keyframes report-located-mark {
-  0% { background: rgb(245 158 11 / .4); box-shadow: 0 0 0 4px rgb(245 158 11 / .24); }
-  60% { background: rgb(245 158 11 / .2); box-shadow: 0 0 0 2px rgb(245 158 11 / .12); }
-  100% { background: transparent; box-shadow: 0 0 0 0 rgb(245 158 11 / 0); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 @media (min-width: 1024px) {

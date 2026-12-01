@@ -1,6 +1,6 @@
 /* Neon view-arena 的布局，共用于 V1 和训练赛。 */
 .arena-shell.card { padding: 0; border: 0; background: transparent; box-shadow: none; font-size: 14px; line-height: 1.5; }
-.arena-score-card, .arena-main, .arena-rail { min-width: 0; border: 1px solid rgb(231 229 228 / .9); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.arena-score-card, .arena-main, .arena-rail, .arena-dock { min-width: 0; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
 .arena-score-card { padding: 16px; }
 .debate-heading { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
 .debate-heading > div:first-child { min-width: 0; }
@@ -37,10 +37,11 @@
 .momentum-empty span { flex: 1; transition: flex-grow .7s cubic-bezier(.4, 0, .2, 1); }
 .momentum-empty span:first-child { background: linear-gradient(to right, var(--df-pro), var(--df-red-400)); }
 .momentum-empty span:last-child { background: linear-gradient(to left, var(--df-con), var(--df-blue-400)); }
-.arena-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; margin-top: 16px; }
+.arena-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; margin-top: 16px; transition: grid-template-columns .24s ease; }
 .arena-main { display: flex; flex-direction: column; min-height: var(--df-arena-stage-min); overflow: hidden; }
-.arena-statusbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--df-stone-100); background: color-mix(in srgb, var(--df-inset-bg) 70%, transparent); }
+.arena-statusbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--df-stone-100); background: color-mix(in srgb, var(--df-inset-bg) 70%, transparent); }
 .arena-statusbar > div:first-child { display: flex; align-items: center; gap: 8px; color: var(--df-stone-600); font-size: 12px; line-height: 16px; }
+.arena-statusbar-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .status-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--df-emerald-500); }
 .status-dot.live { animation: arena-pulse .8s ease-in-out infinite alternate; }
 .annotation-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--df-stone-500); font-size: 11px; }
@@ -51,6 +52,19 @@
 .annotation-swatch.evidence { background: var(--df-gold); }
 .annotation-swatch.weakness { background: var(--df-violet-600); }
 .annotation-swatch.threat { background: var(--df-con); }
+.arena-toolbox-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 5px 9px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-600); background: var(--df-surface); font: 600 11px/16px var(--df-font-body); white-space: nowrap; }
+.arena-toolbox-toggle:hover { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
+.arena-toolbox-toggle.is-open { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
+.arena-toolbox-count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; color: white; background: var(--df-con); font: 700 9px/1 var(--df-font-mono); }
+.arena-drawer-backdrop { position: fixed; inset: 0; z-index: 59; width: 100%; height: 100%; padding: 0; border: 0; background: rgb(0 0 0 / .42); backdrop-filter: blur(2px); }
+.arena-toolbox { position: fixed; inset: 0; z-index: 60; min-width: 0; pointer-events: none; }
+.arena-drawer-panel { position: absolute; top: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; width: min(400px, calc(100vw - 24px)); max-height: none; overflow: hidden; pointer-events: auto; box-shadow: var(--df-shadow-xl); animation: arena-drawer-enter .22s ease-out; }
+.arena-drawer-header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--df-stone-200); background: color-mix(in srgb, var(--df-surface) 94%, transparent); }
+.arena-drawer-header .rail-tabs { flex: 1 1 auto; min-width: 0; padding: 0; border-bottom: 0; background: transparent; }
+.arena-drawer-header .rail-tabs button { min-width: 0; padding: 8px 5px; font-size: 11px; }
+.arena-drawer-close { display: inline-flex; flex: none; align-items: center; gap: 3px; min-height: 32px; padding: 6px 7px; border: 1px solid var(--df-stone-200); border-radius: 9px; color: var(--df-stone-600); background: var(--df-surface); font: 600 10px/1 var(--df-font-body); }
+.arena-drawer-close:hover { border-color: var(--df-stone-300); color: var(--df-ink); background: var(--df-stone-50); }
+.arena-drawer-panel > .rail-content { flex: 1 1 auto; min-height: 0; max-height: none; }
 .notice-inline, .panel-notice { margin: 0; padding: 8px 16px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .feed-wrap { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
 .speech-feed { flex: 1 1 auto; min-height: 0; max-height: var(--df-feed-max); overflow-y: auto; padding: 16px; }
@@ -150,11 +164,18 @@
 .coach-annotation-placeholder p { margin: 8px 0 0; color: var(--df-stone-500); font-size: 12px; }
 .coach-index-placeholder { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--df-stone-100); font-size: 12px; }
 .coach-index-placeholder span { color: var(--df-stone-500); }
+.arena-dock { display: none; flex-direction: column; gap: 4px; min-height: var(--df-arena-stage-min); padding: 8px 6px; }
+.arena-dock-button { display: grid; justify-items: center; gap: 5px; width: 100%; padding: 11px 2px; border: 0; border-radius: 12px; color: var(--df-stone-500); background: transparent; font: 600 10px/1.25 var(--df-font-body); }
+.arena-dock-button:hover { color: var(--df-ink); background: var(--df-inset-bg); }
+.arena-dock-icon { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--df-inset-bg); }
+.arena-dock-badge { position: absolute; top: -6px; right: -8px; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--df-surface); border-radius: 999px; color: white; background: var(--df-pro); font: 700 9px/1 var(--df-font-mono); }
+.arena-toolbox-toggle:focus-visible, .arena-dock-button:focus-visible, .arena-drawer-close:focus-visible { outline: 2px solid var(--df-pro); outline-offset: 2px; }
 .speech-feed::-webkit-scrollbar, .rail-content::-webkit-scrollbar, .stage-track::-webkit-scrollbar { width: 6px; height: 6px; }
 .speech-feed::-webkit-scrollbar-thumb, .rail-content::-webkit-scrollbar-thumb, .stage-track::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
 @keyframes arena-pulse { from { opacity: .45; } to { opacity: 1; } }
 @keyframes arena-cursor { 50% { opacity: 0; } }
 @keyframes voice-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(201 59 43 / .45); } 50% { box-shadow: 0 0 0 5px rgb(201 59 43 / 0); } }
+@keyframes arena-drawer-enter { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
 @media (min-width: 640px) {
   .debate-heading h2 { font-size: 20px; }
   .message { max-width: 86%; padding: 16px; }
@@ -169,8 +190,16 @@
   .debate-heading { flex-direction: row; align-items: center; }
   .debate-heading .heading-actions { flex: none; }
   .arena-grid, .score-card-lower { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-  .arena-main { grid-column: span 8; }
-  .arena-rail { grid-column: span 4; }
+  .arena-grid { justify-content: center; }
+  .arena-grid:not(.is-drawer-open) { grid-template-columns: minmax(0, 980px) 52px; }
+  .arena-grid.is-drawer-open { grid-template-columns: minmax(0, 1fr) 400px; }
+  .arena-main { grid-column: auto; width: 100%; max-width: 980px; margin-inline: auto; }
+  .arena-grid.is-drawer-open .arena-main { max-width: none; }
+  .arena-toolbox { position: static; width: 100%; pointer-events: auto; }
+  .arena-drawer-panel { position: static; width: 100%; height: 100%; max-height: none; animation: none; }
+  .arena-drawer-panel .rail-content { max-height: var(--df-rail-max); }
+  .arena-dock { display: flex; height: 100%; }
+  .arena-drawer-backdrop { display: none; }
   .stage-track-wrap { grid-column: span 7; }
   .score-summary { grid-column: span 5; }
   .arena-shell .stage-track { padding-bottom: 0; }
@@ -178,6 +207,8 @@
 @media (prefers-reduced-motion: reduce) {
   .status-dot.live, .stream-text[data-stream-text]:not(:empty)::after { animation: none; }
   .momentum-empty span { transition: none; }
+  .arena-grid { transition: none; }
+  .arena-drawer-panel { animation: none; }
   :deep([data-located-mark]) { animation: none; }
 }
 .tactical-hints { border: 1px solid rgb(253 230 138 / .85); border-radius: 14px; background: linear-gradient(to bottom, #fffbeb, #fffdf7); overflow: hidden; }

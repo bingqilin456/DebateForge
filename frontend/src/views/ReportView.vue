@@ -361,7 +361,6 @@ onUnmounted(() => {
             <p v-else-if="turn.status === 'failed'" class="transcript-status error" role="alert">第 {{ turn.round_no }} 轮生成失败（{{ turn.error_code }}），已保存的发言仍可查看。</p>
           </template>
         </div>
-        <RepracticePanel v-if="client && detail && canWrite" ref="repractice" :client="client" :debate-id="detail.debate.id" />
       </section>
 
       <aside class="report-card inspector-card" aria-labelledby="inspector-heading" data-report-inspector>
@@ -394,6 +393,14 @@ onUnmounted(() => {
         </div>
       </aside>
     </div>
+
+    <RepracticePanel
+      v-if="client && detail && canWrite"
+      ref="repractice"
+      class="repractice-card"
+      :client="client"
+      :debate-id="detail.debate.id"
+    />
 
     <div class="summary-status-section">
       <SummaryPanel :summary="displaySummary" :busy="busy" :can-retry="canRetry" :can-start="canStart" @retry="emit('retry-summary')" @start="emit('start-summary')" />
@@ -466,7 +473,8 @@ onUnmounted(() => {
 .radar-canvas { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; }
 .radar-canvas :deep(.neon-radar) { margin-block: auto; }
 
-.transcript-grid { align-items: start; }
+.transcript-grid { align-items: stretch; }
+.transcript-card, .inspector-card { height: 100%; }
 .transcript-card { display: grid; gap: 12px; }
 .transcript-heading { justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
 .filter-list { justify-content: flex-end; gap: 6px; }
@@ -490,14 +498,14 @@ onUnmounted(() => {
 .transcript-status.error { border-color: var(--df-red-200); color: var(--df-red-700); background: var(--df-pro-light); }
 .transcript-status button { margin-left: 6px; border: 0; color: inherit; background: transparent; font-weight: 600; text-decoration: underline; }
 
-.inspector-card { align-self: start; }
+.inspector-card { display: flex; flex-direction: column; align-self: stretch; }
 .inspector-heading { justify-content: space-between; }
 .inspector-heading h3 .arena-icon { color: var(--df-gold); }
-.inspector-placeholder { display: grid; justify-items: center; gap: 8px; margin-top: 14px; padding: 28px 14px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); text-align: center; }
+.inspector-placeholder { display: grid; flex: 1 1 auto; align-content: center; justify-items: center; gap: 8px; margin-top: 14px; padding: 28px 14px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); text-align: center; }
 .inspector-placeholder .arena-icon { color: var(--df-stone-300); }
 .inspector-placeholder strong { color: var(--df-stone-700); font-size: 13px; }
 .inspector-placeholder p { margin: 0; font-size: 12px; line-height: 1.7; }
-.inspector-detail { display: grid; gap: 14px; margin-top: 14px; }
+.inspector-detail { display: grid; flex: 1 1 auto; align-content: start; gap: 14px; margin-top: 14px; overflow-y: auto; }
 .inspector-meta { justify-content: space-between; color: var(--df-stone-400); font-size: 12px; }
 .inspector-label { padding: 4px 10px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-pill); color: var(--df-jade); background: var(--df-jade-light); font-size: 12px; font-weight: 600; }
 .badge-fallacy { border-color: var(--df-red-200); color: var(--df-pro); background: var(--df-pro-light); }
@@ -515,6 +523,7 @@ onUnmounted(() => {
 .inspector-suggestion { padding: 12px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-xl); color: var(--df-jade); background: var(--df-jade-light); }
 .inspector-suggestion strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .inspector-suggestion p, .inspector-suggestion :deep(.safe-markdown) { margin: 6px 0 0; color: inherit; font-size: 12px; line-height: 1.7; }
+.repractice-card { width: 100%; }
 .summary-status-section { margin-top: -4px; }
 .summary-status-section :deep(.summary-panel) { margin-top: 0; padding: 18px; border-radius: var(--df-radius-2xl); }
 :deep([data-located-mark]) { animation: report-located-mark 1.5s ease-out; border-radius: 4px; }
@@ -526,7 +535,7 @@ onUnmounted(() => {
 
 @media (min-width: 1024px) {
   .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .transcript-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+  .transcript-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 767px) {

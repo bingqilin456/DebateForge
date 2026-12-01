@@ -7,10 +7,12 @@ import type { RepracticeRequest, RepracticeVersion } from '../../types/api'
 import ReportAnnotationText, { type ReportAnnotation } from './ReportAnnotationText.vue'
 import { USER_CONTENT_MAX_CHARS } from '../../shared/limits'
 import ArenaIcon from './ArenaIcon.vue'
+import SafeMarkdown from '../SafeMarkdown.vue'
 
 const props = defineProps<{ client: ApiClient; debateId: string }>()
 const api = createRepracticeApi(props.client, props.debateId)
 const items = ref<RepracticeVersion[]>([])
+const REVISIONS_PER_PAGE = 5
 type Target = Omit<RepracticeRequest, 'client_request_id' | 'rewrite'>
 const target = ref<Target | null>(null)
 const notes = ref<ReportAnnotation[]>([])
@@ -21,8 +23,18 @@ const input = ref<HTMLTextAreaElement | null>(null)
 const busy = ref(false)
 const notice = ref('')
 const modalOpen = ref(false)
+const revisionPage = ref(1)
+const expandedId = ref<string | null>(null)
+let initialized = false
 const canSubmit = computed(() => draft.value.trim() && [...draft.value].length <= USER_CONTENT_MAX_CHARS)
-const revisionItems = computed(() => items.value)
+const revisionItems = computed(() => [...items.value].sort((left, right) =>
+  right.attempt_version - left.attempt_version || right.id.localeCompare(left.id, undefined, { numeric: true }),
+))
+const revisionPageCount = computed(() => Math.max(1, Math.ceil(revisionItems.value.length / REVISIONS_PER_PAGE)))
+const pagedRevisionItems = computed(() => {
+  const start = (revisionPage.value - 1) * REVISIONS_PER_PAGE
+  return revisionItems.value.slice(start, start + REVISIONS_PER_PAGE)
+})
 
 async function prepare(value: Target, annotations: ReportAnnotation[] = []) {
   if (busy.value) return
@@ -39,6 +51,13 @@ async function prepare(value: Target, annotations: ReportAnnotation[] = []) {
 async function load() {
   try {
     items.value = await api.list()
+    revisionPage.value = Math.min(Math.max(revisionPage.value, 1), revisionPageCount.value)
+    if (!initialized) {
+      expandedId.value = revisionItems.value[0]?.id ?? null
+      initialized = true
+    } else if (expandedId.value && !revisionItems.value.some(item => item.id === expandedId.value)) {
+      expandedId.value = null
+    }
   } catch (error) {
     notice.value = error instanceof ApiError ? error.message : '重练记录读取失败。'
   }
@@ -61,12 +80,13 @@ async function save(previous?: RepracticeVersion) {
   }
   busy.value = true
   notice.value = ''
+  let saved: RepracticeVersion | null = null
   try {
     if (previous) {
-      await api.retry(previous)
+      saved = await api.retry(previous)
     } else if (target.value) {
       pending.value ??= { ...target.value, client_request_id: crypto.randomUUID(), rewrite: draft.value }
-      await api.submit(pending.value)
+      saved = await api.submit(pending.value)
       pending.value = null
       draft.value = ''
       target.value = null
@@ -77,6 +97,10 @@ async function save(previous?: RepracticeVersion) {
     notice.value = error instanceof ApiError ? error.message : '操作未确认，请查询记录或重新发送原请求。'
   } finally {
     await load()
+    if (saved) {
+      revisionPage.value = 1
+      expandedId.value = saved.id
+    }
     busy.value = false
   }
 }
@@ -98,52 +122,95 @@ function statusLabel(status: RepracticeVersion['status']) {
   return '反馈生成中'
 }
 
+function toggleRevision(item: RepracticeVersion) {
+  expandedId.value = expandedId.value === item.id ? null : item.id
+}
+
+function goToRevisionPage(page: number) {
+  const next = Math.min(Math.max(page, 1), revisionPageCount.value)
+  if (next === revisionPage.value) return
+  revisionPage.value = next
+  expandedId.value = null
+}
+
 onMounted(load)
 defineExpose({ prepare })
 </script>
 
 <template>
-  <section class="training-repractice" aria-label="局部重练">
+  <section class="training-repractice" :class="{ 'has-history': revisionItems.length }" aria-label="局部重练" data-training-repractice>
     <div v-if="notice && !target" class="revision-notice" role="status">{{ notice }}</div>
 
     <div v-if="revisionItems.length" class="revision-history">
       <div class="revision-history-heading">
         <h4><ArenaIcon name="history" :size="15" />修订对比记录</h4>
-        <span>{{ revisionItems.length }} 次改写</span>
+        <span>{{ revisionItems.length }} 次改写 · 最新在前</span>
       </div>
-      <article v-for="item in revisionItems" :key="item.id" class="revision-card" data-training-repractice-item>
-        <header>
-          <div>
-            <strong>改写版本 {{ item.id }}</strong>
+      <article
+        v-for="item in pagedRevisionItems"
+        :key="item.id"
+        class="revision-card"
+        :class="{ 'is-expanded': expandedId === item.id }"
+        :data-training-repractice-item="item.id"
+        :data-repractice-version="item.attempt_version"
+      >
+        <button
+          type="button"
+          class="revision-summary"
+          :aria-expanded="expandedId === item.id"
+          :aria-controls="`revision-body-${item.id}`"
+          data-repractice-toggle
+          @click="toggleRevision(item)"
+        >
+          <span class="revision-summary-main">
+            <strong>改写版本 {{ item.attempt_version }}</strong>
             <span class="revision-status" :class="`is-${item.status}`">{{ statusLabel(item.status) }}</span>
+          </span>
+          <span class="revision-summary-side">
+            <span class="score-badge">{{ scoreBadge(item) }}</span>
+            <ArenaIcon class="revision-chevron" name="chevron-down" :size="14" />
+          </span>
+        </button>
+        <div v-if="expandedId === item.id" :id="`revision-body-${item.id}`" class="revision-body" data-repractice-body>
+          <div class="compare-grid">
+            <div class="compare-panel original">
+              <span>原话</span>
+              <SafeMarkdown :content="item.quote || '原始原话未保存'" />
+            </div>
+            <div class="compare-panel rewrite">
+              <span>改写</span>
+              <SafeMarkdown :content="item.rewrite" />
+            </div>
           </div>
-          <span class="score-badge">{{ scoreBadge(item) }}</span>
-        </header>
-        <div class="compare-grid">
-          <div class="compare-panel original">
-            <span>原话</span>
-            <p>{{ item.quote || '原始原话未保存' }}</p>
-          </div>
-          <div class="compare-panel rewrite">
-            <span>改写</span>
-            <p>{{ item.rewrite }}</p>
-          </div>
+          <template v-if="item.status === 'completed'">
+            <div class="revision-feedback">
+              <div class="revision-feedback-row"><strong>变化</strong><SafeMarkdown :content="item.feedback.change" /></div>
+              <div class="revision-feedback-row"><strong>理由</strong><SafeMarkdown :content="item.feedback.reason" /></div>
+              <div v-if="item.feedback.new_problem" class="revision-feedback-row"><strong>仍需留意</strong><SafeMarkdown :content="item.feedback.new_problem" /></div>
+            </div>
+          </template>
+          <template v-else-if="item.status === 'failed'">
+            <p class="revision-failed">反馈生成失败，改写已保存。</p>
+            <div><Button size="small" :disabled="busy" @click="save(item)">重试反馈</Button></div>
+          </template>
+          <template v-else>
+            <div><Button size="small" :disabled="busy" @click="load">查询反馈</Button></div>
+          </template>
         </div>
-        <template v-if="item.status === 'completed'">
-          <div class="revision-feedback">
-            <p><strong>变化</strong>{{ item.feedback.change }}</p>
-            <p><strong>理由</strong>{{ item.feedback.reason }}</p>
-            <p v-if="item.feedback.new_problem"><strong>仍需留意</strong>{{ item.feedback.new_problem }}</p>
-          </div>
-        </template>
-        <template v-else-if="item.status === 'failed'">
-          <p class="revision-failed">反馈生成失败，改写已保存。</p>
-          <Button size="small" :disabled="busy" @click="save(item)">重试反馈</Button>
-        </template>
-        <template v-else>
-          <Button size="small" :disabled="busy" @click="load">查询反馈</Button>
-        </template>
       </article>
+      <nav v-if="revisionPageCount > 1" class="revision-pagination" aria-label="修订记录分页" data-repractice-pagination>
+        <button type="button" :disabled="revisionPage === 1" aria-label="上一页修订" @click="goToRevisionPage(revisionPage - 1)">‹</button>
+        <button
+          v-for="page in revisionPageCount"
+          :key="page"
+          type="button"
+          :class="{ active: revisionPage === page }"
+          :aria-current="revisionPage === page ? 'page' : undefined"
+          :data-repractice-page="page"
+          @click="goToRevisionPage(page)"
+        >{{ page }}</button>
+        <button type="button" :disabled="revisionPage === revisionPageCount" aria-label="下一页修订" @click="goToRevisionPage(revisionPage + 1)">›</button>
+      </nav>
     </div>
 
     <Modal
@@ -192,32 +259,48 @@ defineExpose({ prepare })
 </template>
 
 <style scoped>
-.training-repractice { display: grid; gap: 14px; margin-top: 4px; }
-.revision-history { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }
+.training-repractice { display: grid; min-width: 0; gap: 14px; }
+.training-repractice.has-history { padding: 20px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.revision-history { display: grid; min-width: 0; gap: 10px; }
 .revision-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .revision-history-heading h4 { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--df-ink); font-size: 13px; }
 .revision-history-heading h4 .arena-icon { color: var(--df-jade); }
 .revision-history-heading span { color: var(--df-stone-400); font-size: 11px; }
-.revision-card { display: grid; gap: 10px; padding: 13px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
-.revision-card > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.revision-card > header > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.revision-card > header strong { color: var(--df-ink); font-size: 12px; }
+.revision-card { min-width: 0; overflow: hidden; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
+.revision-card.is-expanded { border-color: var(--df-stone-300); box-shadow: var(--df-shadow-sm); }
+.revision-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 11px 13px; border: 0; color: inherit; background: transparent; text-align: left; cursor: pointer; }
+.revision-summary:hover { background: var(--df-stone-50); }
+.revision-summary-main, .revision-summary-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.revision-summary-main strong { color: var(--df-ink); font-size: 12px; white-space: nowrap; }
+.revision-summary-side { flex: none; }
+.revision-chevron { color: var(--df-stone-400); transition: transform .18s ease; }
+.revision-card.is-expanded .revision-chevron { transform: rotate(180deg); }
+.revision-body { display: grid; gap: 10px; padding: 12px 13px 13px; border-top: 1px solid var(--df-stone-100); }
 .revision-status, .score-badge { padding: 2px 8px; border-radius: var(--df-radius-pill); font-size: 10px; font-weight: 600; }
+.revision-status, .score-badge { white-space: nowrap; }
 .revision-status { color: var(--df-stone-600); background: var(--df-stone-100); }
 .revision-status.is-completed { color: var(--df-jade); background: var(--df-jade-light); }
 .revision-status.is-failed { color: var(--df-pro); background: var(--df-pro-light); }
 .score-badge { color: var(--df-jade); background: var(--df-jade-light); }
 .compare-grid { display: grid; gap: 8px; }
-.compare-panel { padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 9px; background: var(--df-surface); }
-.compare-panel span { color: var(--df-stone-500); font-size: 10px; font-weight: 600; }
-.compare-panel p { margin: 4px 0 0; color: var(--df-ink); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.compare-panel { min-width: 0; max-height: 240px; padding: 10px; overflow-y: auto; scrollbar-gutter: stable; border: 1px solid var(--df-stone-200); border-radius: 9px; background: var(--df-surface); }
+.compare-panel > span { display: block; margin-bottom: 4px; color: var(--df-stone-500); font-size: 10px; font-weight: 600; }
+.compare-panel :deep(.safe-markdown) { color: var(--df-ink); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .compare-panel.rewrite { border-color: var(--df-teal-200); background: color-mix(in srgb, var(--df-jade-light) 70%, transparent); }
-.compare-panel.rewrite span { color: var(--df-jade); }
-.revision-feedback { display: grid; gap: 4px; padding: 10px; border-radius: 9px; background: var(--df-surface); }
-.revision-feedback p { margin: 0; color: var(--df-stone-600); font-size: 11px; line-height: 1.65; }
-.revision-feedback strong { margin-right: 7px; color: var(--df-ink); font-size: 10px; }
+.compare-panel.rewrite > span { color: var(--df-jade); }
+.compare-panel::-webkit-scrollbar { width: 5px; }
+.compare-panel::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
+.revision-feedback { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--df-stone-100); border-radius: 9px; background: var(--df-inset-bg); }
+.revision-feedback-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: start; gap: 6px; }
+.revision-feedback-row strong { color: var(--df-ink); font-size: 10px; line-height: 1.7; }
+.revision-feedback-row :deep(.safe-markdown) { color: var(--df-stone-600); font-size: 11px; line-height: 1.65; }
 .revision-failed, .revision-notice { margin: 0; color: var(--df-pro); font-size: 12px; }
 .revision-notice { padding: 8px 10px; border-radius: 9px; background: var(--df-pro-light); }
+.revision-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding-top: 10px; border-top: 1px solid var(--df-stone-100); }
+.revision-pagination button { display: grid; place-items: center; min-width: 28px; height: 26px; padding: 0 7px; border: 1px solid var(--df-stone-200); border-radius: 8px; color: var(--df-stone-600); background: var(--df-surface); font: 600 10px/1 var(--df-font-body); }
+.revision-pagination button:hover:not(:disabled) { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
+.revision-pagination button.active { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
+.revision-pagination button:disabled { cursor: not-allowed; opacity: .4; }
 .revision-modal-title { display: inline-flex; align-items: center; gap: 7px; color: var(--df-ink); font: 700 18px/1.4 var(--df-font-serif); }
 .revision-modal-title .arena-icon { color: var(--df-pro); }
 .revision-modal { display: grid; gap: 13px; }
@@ -245,6 +328,9 @@ defineExpose({ prepare })
 
 @media (min-width: 640px) {
   .compare-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .revision-chevron { transition: none; }
 }
 </style>
 

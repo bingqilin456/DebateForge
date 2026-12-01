@@ -120,12 +120,18 @@ const emit = defineEmits<{
 .summary-grid {
   display: grid;
   gap: 16px;
+  align-items: stretch;
 }
 .summary-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
   padding: 16px;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-panel);
-  background: var(--app-surface);
+  background: var(--df-surface);
+  box-shadow: var(--df-shadow-sm);
 }
 .summary-group h4 {
   margin: 0 0 12px;
@@ -167,5 +173,10 @@ const emit = defineEmits<{
   color: var(--app-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+@media (min-width: 1024px) {
+  .summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 </style>

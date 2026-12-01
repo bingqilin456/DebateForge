@@ -50,11 +50,11 @@ function detail(): DebateDetail {
   }
 }
 
-async function mount(customDetail?: () => DebateDetail) {
+async function mount(customDetail?: () => DebateDetail, annotationBatches: unknown[] = []) {
   fetcher.mockImplementation(async input => {
     const url = String(input)
     if (url.endsWith('/strategy')) return json({ status: 'not_started', attempt_version: null })
-    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/annotations')) return json({ items: annotationBatches })
     if (url.endsWith('/debates/123')) return json(customDetail ? customDetail() : detail())
     throw new Error(`不允许的测试请求: ${url}`)
   })
@@ -70,6 +70,7 @@ beforeEach(() => {
   fetcher.mockReset()
   vi.stubGlobal('fetch', fetcher)
   sessionStorage.clear()
+  localStorage.clear()
   history.replaceState(null, '', '/#debate=123')
 })
 afterEach(() => {
@@ -85,6 +86,67 @@ it('完赛收口保留原文与复盘入口', async () => {
   expect(host.querySelector('[data-summary-panel], [data-review-panel]')).toBeNull()
   expect(host.textContent).toContain('第 1 轮用户原文')
   expect(fetcher.mock.calls.some(([input]) => /\/(review|repractice)$/.test(String(input)))).toBe(false)
+})
+
+it('AI 工具箱默认收进 52px 停靠栏，可由入口展开并记忆状态', async () => {
+  await mount()
+  const toolbox = host.querySelector<HTMLElement>('[data-arena-toolbox]')!
+  expect(toolbox.dataset.drawerOpen).toBe('false')
+  expect(host.querySelector('[data-arena-dock-tab="coach"]')?.textContent).toContain('批注')
+  expect(host.querySelector('[data-arena-dock-tab="clash"]')?.textContent).toContain('图谱')
+  expect(host.querySelector('[data-arena-dock-tab="stream"]')?.textContent).toContain('动态')
+
+  host.querySelector<HTMLButtonElement>('[data-arena-dock-tab="clash"]')!.click()
+  await nextTick()
+  expect(toolbox.dataset.drawerOpen).toBe('true')
+  expect(host.querySelector('[data-arena-tab="clash"]')?.getAttribute('aria-selected')).toBe('true')
+  expect(localStorage.getItem('siyige.arena.drawer')).toBe('open')
+
+  host.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click()
+  await nextTick()
+  expect(toolbox.dataset.drawerOpen).toBe('false')
+  expect(localStorage.getItem('siyige.arena.drawer')).toBe('closed')
+
+  host.querySelector<HTMLButtonElement>('[data-arena-toolbox-toggle]')!.click()
+  await nextTick()
+  expect(toolbox.dataset.drawerOpen).toBe('true')
+
+  app?.unmount()
+  host.remove()
+  await mount()
+  expect(host.querySelector<HTMLElement>('[data-arena-toolbox]')?.dataset.drawerOpen).toBe('true')
+})
+
+it('收起状态下点击行内高亮批注会自动展开并聚焦行内批注', async () => {
+  const batch = [{
+    turn_id: '10',
+    round_no: 1,
+    status: 'completed',
+    attempt_version: 1,
+    items: [{
+      category: 'fallacy',
+      label: '因果倒置',
+      reason: '**诊断**说明',
+      improvement: '**改写**建议',
+      anchor: { message_id: '202', quote: '第 1 轮用户原文', start_cp: 0, end_cp: 9, resolved: true },
+      turn_no: 1,
+      role: 'user',
+    }],
+  }]
+  await mount(undefined, batch)
+  const toolbox = host.querySelector<HTMLElement>('[data-arena-toolbox]')!
+  const marker = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLElement>('[data-annotation-keys]')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  expect(toolbox.dataset.drawerOpen).toBe('false')
+
+  marker.click()
+  await vi.waitFor(() => expect(toolbox.dataset.drawerOpen).toBe('true'))
+  expect(host.querySelector('[data-arena-tab="coach"]')?.getAttribute('aria-selected')).toBe('true')
+  expect(localStorage.getItem('siyige.arena.drawer')).toBe('open')
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-annotation-detail')).not.toBeNull())
 })
 
 it('对话气泡按安全 Markdown 渲染，不出现裸露的星号', async () => {

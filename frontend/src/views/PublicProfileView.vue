@@ -1,18 +1,27 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { getPublicProfile, type PublicProfile } from '../api/profile'
+import { getPublicActivity, getPublicProfile, type PublicActivity, type PublicProfile } from '../api/profile'
 import type { ApiClient } from '../api/client'
 import { listPublicReports } from '../api/publicReports'
 import ProfileAvatar from '../components/ProfileAvatar.vue'
 import ProfileStats from '../components/ProfileStats.vue'
+import ActivityHeatmapCard from '../components/ActivityHeatmapCard.vue'
 import ArenaIcon from '../components/debate/ArenaIcon.vue'
 
 const props = defineProps<{ userId: string; client: ApiClient }>()
 const profile = ref<PublicProfile>()
+const activity = ref<PublicActivity>()
 const reports = ref<Awaited<ReturnType<typeof listPublicReports>>>()
 const failed = ref(false)
+const activityFailed = ref(false)
 const reportsFailed = ref(false)
 const loadingReports = ref(false)
+
+async function loadActivity() {
+  activityFailed.value = false
+  try { activity.value = await getPublicActivity(props.client, props.userId) }
+  catch { activityFailed.value = true }
+}
 
 async function loadReports(page: number) {
   loadingReports.value = true
@@ -29,6 +38,7 @@ function publishedAt(value: string) {
 onMounted(async () => {
   try { profile.value = await getPublicProfile(props.client, props.userId) }
   catch { failed.value = true; return }
+  void loadActivity()
   void loadReports(1)
 })
 </script>
@@ -49,6 +59,15 @@ onMounted(async () => {
         </div>
         <ProfileStats :profile="profile" />
       </header>
+
+      <ActivityHeatmapCard
+        v-if="activity"
+        :summary="activity.summary"
+        :days="activity.days"
+        public-only
+        heading="公开辩手成就与全年活跃度"
+      />
+      <p v-else-if="activityFailed" class="activity-state">公开成就暂不可用。</p>
 
       <section class="reports-section neon-card" aria-labelledby="public-reports-heading">
         <div class="section-heading">
@@ -110,6 +129,7 @@ onMounted(async () => {
 .profile-hero :deep(.profile-stats div) { padding: 12px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); box-shadow: none; }
 .profile-hero :deep(dt) { color: var(--df-stone-500); font-size: 10px; }
 .profile-hero :deep(dd) { margin-top: 4px; color: var(--df-ink); font-size: 17px; font-weight: 700; }
+.activity-state { margin: -4px 2px 0; color: var(--df-stone-400); font-size: 10px; line-height: 1.5; }
 .reports-section { display: grid; gap: 15px; }
 .section-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-bottom: 13px; border-bottom: 1px solid var(--df-stone-100); }
 .section-heading h2 { display: inline-flex; align-items: center; gap: 7px; margin: 0; color: var(--df-ink); font-size: 15px; font-weight: 700; }

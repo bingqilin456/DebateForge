@@ -19,6 +19,44 @@ const profile = {
   elo_history: [{ elo: 1200, created_at: time }, { elo: 1205, created_at: time }],
   vulnerabilities: [{ label: '草率归因', count: 2 }],
 }
+const activity = {
+  summary: {
+    total_chars: 18_400,
+    best_score: 88.5,
+    completed_debates: 12,
+    longest_streak: 9,
+    current_streak: 4,
+    active_days: 37,
+    total_tokens: 92_000,
+    estimated_cost_cny: 1.26,
+  },
+  days: [{
+    date: '2026-11-30',
+    debates: 2,
+    rounds: 8,
+    dojo_count: 3,
+    chars: 1_240,
+    level: 3,
+    tokens: 4_560,
+  }],
+  usage_by_scene: [
+    { scene: 'debate', label: '对辩交锋', calls: 4, input_tokens: 1_200, output_tokens: 2_400, estimated_cost_cny: 0.03 },
+  ],
+}
+const balance = {
+  supported: true,
+  provider: 'deepseek',
+  configured: true,
+  currency: 'CNY',
+  total_balance: '18.42',
+  granted_balance: '0.00',
+  topped_up_balance: '18.42',
+  is_available: true,
+  checked_at: time,
+  cached: false,
+  console_url: 'https://platform.deepseek.com/usage',
+  message: '',
+}
 const updated = vi.fn()
 const selectDebate = vi.fn()
 
@@ -32,6 +70,8 @@ async function mountProfile(items: unknown[] = [], total = items.length) {
     if (url.pathname === '/api/v1/profile') {
       return reply(init?.method === 'POST' ? { ...identity, ...JSON.parse(String(init.body)) } : profile)
     }
+    if (url.pathname === '/api/v1/profile/activity') return reply(activity)
+    if (url.pathname === '/api/v1/settings/model/balance') return reply(balance)
     if (url.pathname === '/api/v1/leaderboard') {
       const row = page === 1
         ? { ...profile, user_id: '9', rank: 1, nickname: '山风' }
@@ -68,6 +108,9 @@ afterEach(() => {
 it('展示真实资料、积分曲线和薄弱点，并保存编辑结果', async () => {
   const host = await mountProfile()
   await vi.waitFor(() => expect(host.querySelector('#profileDisplayName')?.textContent).toBe('青石'))
+  await vi.waitFor(() => expect(host.textContent).toContain('辩手成就与全年活跃度'))
+  expect(host.querySelector('[data-achievement="chars"]')?.textContent).toContain('1.84 万字')
+  await vi.waitFor(() => expect(host.textContent).toContain('¥18.42'))
   expect(Array.from(host.querySelectorAll('.metric dd'), metric => metric.textContent)).toEqual(['1205', '50.0%', '复赛'])
   expect(host.querySelector('path.chart-trend')?.getAttribute('d')).toBe('M 52,150 L 456,16')
   expect(host.querySelector('path.chart-area')).not.toBeNull()

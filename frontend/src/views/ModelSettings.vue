@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button } from '@arco-design/web-vue'
 import { ApiError, type ApiClient } from '../api/client'
-import { createPersonalModelApi } from '../api/personalModel'
+import { createPersonalModelApi, type ModelBalance } from '../api/personalModel'
 import { createJuryApi, type JuryModel } from '../api/jury'
 import type { PersonalModelProvider, PersonalModelStatus } from '../types/api'
 
@@ -59,12 +59,77 @@ const judgeTestState = ref<Record<string, 'testing' | 'ok' | 'fail'>>({})
 const notice = ref('')
 const error = ref('')
 const confirmRemove = ref(false)
+const balance = ref<ModelBalance>()
+const balanceState = ref<'loading' | 'ready' | 'unsupported' | 'unconfigured' | 'unavailable' | 'error'>('loading')
+const balanceBusy = ref(false)
+const balanceError = ref('')
+let balanceRequest = 0
 let active = true
 
 const currentProvider = computed(() => providerMap[provider.value])
 const docsUrl = computed(() => currentProvider.value.docs ?? '')
+const balanceProvider = computed(() => balance.value?.provider ?? '')
+const balanceConsoleUrl = computed(() => {
+  const server = balance.value?.console_url
+  if (server && /^https:\/\//i.test(server)) return server
+  if (balanceProvider.value === 'deepseek') return 'https://platform.deepseek.com/usage'
+  if (balanceProvider.value === 'openai') return 'https://platform.openai.com/usage'
+  if (balanceProvider.value === 'doubao') return 'https://console.volcengine.com/ark'
+  return ''
+})
+const balanceMark = computed(() => (balance.value?.currency ?? 'CNY') === 'CNY' ? '¥' : `${balance.value?.currency ?? ''} `)
+const balanceAmount = computed(() => {
+  const raw = balance.value?.total_balance
+  if (!raw) return ''
+  const amount = Number(raw)
+  return Number.isFinite(amount) ? amount.toFixed(2) : ''
+})
+const balanceTitle = computed(() => balanceError.value || balance.value?.message || '点击刷新余额')
 const canSave = computed(() => Boolean(status.value?.enabled) && Boolean(model.value.trim()) && Boolean(alias.value.trim())
   && key.value.trim().length >= 16 && (provider.value !== 'custom' || baseUrl.value.trim().startsWith('https://')))
+
+function classifyBalance(data: ModelBalance) {
+  if (!data.configured) return 'unconfigured' as const
+  if (!data.supported) return 'unsupported' as const
+  if (data.error_code || !data.total_balance) return 'error' as const
+  return 'ready' as const
+}
+
+function resetBalance() {
+  balanceRequest += 1
+  balance.value = undefined
+  balanceState.value = 'loading'
+  balanceBusy.value = false
+  balanceError.value = ''
+}
+
+async function loadBalance(refresh = false) {
+  if (!active || !status.value?.enabled || !status.value.configured || balanceBusy.value) return
+  const request = ++balanceRequest
+  balanceBusy.value = true
+  balanceError.value = ''
+  if (!balance.value) balanceState.value = 'loading'
+  try {
+    const data = await api.balance(refresh)
+    if (!active || request !== balanceRequest) return
+    balance.value = data
+    balanceState.value = classifyBalance(data)
+  } catch (cause) {
+    if (!active || request !== balanceRequest) return
+    if (cause instanceof ApiError && cause.status === 404) {
+      balanceState.value = 'unavailable'
+      return
+    }
+    balanceError.value = cause instanceof ApiError ? cause.message : '余额读取失败，请稍后重试。'
+    balanceState.value = balance.value ? classifyBalance(balance.value) : 'error'
+  } finally {
+    if (active && request === balanceRequest) balanceBusy.value = false
+  }
+}
+
+function refreshBalance() {
+  void loadBalance(true)
+}
 
 watch(provider, next => {
   const value = model.value.trim()
@@ -88,6 +153,7 @@ function load() {
     if (!status.value.enabled) return
     void getJudgeModels()
     if (!status.value.configured) {
+      resetBalance()
       model.value = providerMap[provider.value].modelPreset
       return
     }
@@ -95,6 +161,7 @@ function load() {
     model.value = status.value.model ?? providerMap[provider.value].modelPreset
     alias.value = status.value.alias ?? ''
     baseUrl.value = status.value.base_url ?? ''
+    void loadBalance(false)
   })
 }
 
@@ -137,6 +204,8 @@ function save(saveForJudge = false) {
     if (active) emit('status-change', status.value)
     confirmRemove.value = false
     notice.value = '主模型配置已保存，下一次生成将使用此配置。'
+    resetBalance()
+    void loadBalance(true)
   })
 }
 
@@ -201,13 +270,18 @@ function remove() {
     status.value = { enabled: true, configured: false }
     if (active) emit('status-change', status.value)
     key.value = ''
+    resetBalance()
     confirmRemove.value = false
     notice.value = '主模型已移除，之后可重新录入。'
   })
 }
 
 onMounted(load)
-onUnmounted(() => { active = false; key.value = '' })
+onUnmounted(() => {
+  active = false
+  balanceRequest += 1
+  key.value = ''
+})
 </script>
 
 <template>
@@ -224,10 +298,51 @@ onUnmounted(() => { active = false; key.value = '' })
             <div class="model-row-head">
               <span class="role-tag primary">主模型</span>
               <strong>{{ status.configured ? status.alias || '个人模型' : '尚未配置主模型' }}</strong>
-              <span v-if="status.configured" class="model-state">
-                <i class="state-dot" :class="status.verified ? 'ok' : 'warn'" aria-hidden="true"></i>
-                {{ status.verified ? '已连接' : '待验证' }}
-              </span>
+              <div v-if="status.configured" class="model-status-group">
+                <span class="model-state">
+                  <i class="state-dot" :class="status.verified ? 'ok' : 'warn'" aria-hidden="true"></i>
+                  {{ status.verified ? '已连接' : '待验证' }}
+                </span>
+                <span v-if="balanceState === 'loading'" class="balance-pill is-loading" role="status">
+                  余额读取中…
+                </span>
+                <button
+                  v-else-if="balanceState === 'ready'"
+                  type="button"
+                  class="balance-pill is-action"
+                  :disabled="balanceBusy"
+                  :title="balanceTitle"
+                  :aria-label="`余额 ${balanceMark}${balanceAmount}，点击刷新`"
+                  @click="refreshBalance"
+                >
+                  <span>余额 {{ balanceMark }}{{ balanceAmount }}</span>
+                  <svg class="balance-refresh" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5" />
+                  </svg>
+                </button>
+                <a
+                  v-else-if="balanceState === 'unsupported' && balanceConsoleUrl"
+                  class="balance-link"
+                  :href="balanceConsoleUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >查看官方账单 ↗</a>
+                <span v-else-if="balanceState === 'unsupported'" class="balance-pill is-muted">暂不支持直查余额</span>
+                <span v-else-if="balanceState === 'unavailable'" class="balance-pill is-muted">余额查询暂未开放</span>
+                <button
+                  v-else
+                  type="button"
+                  class="balance-pill is-muted"
+                  :disabled="balanceBusy"
+                  :title="balanceTitle"
+                  @click="refreshBalance"
+                >
+                  余额暂不可查
+                  <svg class="balance-refresh" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5" />
+                  </svg>
+                </button>
+              </div>
             </div>
             <p class="usage">用于对辩、教练批注、队友/框架/锦囊、修订重评、道场 AI 与默认裁判。</p>
             <div v-if="status.configured" class="row-actions">
@@ -387,10 +502,42 @@ onUnmounted(() => { active = false; key.value = '' })
 }
 .role-tag.primary { color: var(--df-pro); background: var(--df-pro-light); }
 .model-state { display: inline-flex; align-items: center; gap: 4px; color: var(--df-stone-500); font-size: 10px; line-height: 1; white-space: nowrap; }
+.model-status-group { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--df-stone-300); }
 .state-dot.ok { background: var(--df-jade); }
 .state-dot.warn { background: var(--df-gold); }
 .state-dot.fail { background: var(--df-pro); }
+.balance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--df-teal-200) 72%, transparent);
+  border-radius: 999px;
+  color: var(--df-jade);
+  background: var(--df-jade-light);
+  font: 650 10px/1.2 var(--df-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+button.balance-pill { cursor: pointer; }
+.balance-pill.is-action:hover:not(:disabled) {
+  border-color: var(--df-jade);
+  background: color-mix(in srgb, var(--df-jade-light) 76%, var(--df-card-bg));
+}
+.balance-pill:disabled { cursor: wait; opacity: .65; }
+.balance-pill.is-loading,
+.balance-pill.is-muted {
+  border-color: var(--df-inset-border);
+  color: var(--df-stone-500);
+  background: var(--df-inset-bg);
+  font-family: var(--df-font-body);
+  font-weight: 500;
+}
+.balance-refresh { flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.balance-link { color: var(--df-jade); font-size: 10px; font-weight: 650; line-height: 1.4; text-decoration: none; white-space: nowrap; }
+.balance-link:hover { text-decoration: underline; }
 .usage { grid-column: 1; margin: 0; color: var(--df-stone-500); font-size: 11px; line-height: 1.55; }
 .row-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 4px; }
 .row-btn {

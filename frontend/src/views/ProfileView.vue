@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { Alert, Modal } from '@arco-design/web-vue'
-import { getLeaderboard, getProfile, saveProfile, type ProfileIdentity } from '../api/profile'
+import { getLeaderboard, getOwnActivity, getProfile, saveProfile, type ProfileIdentity } from '../api/profile'
 import ProfileAvatar from '../components/ProfileAvatar.vue'
+import ActivityHeatmapCard from '../components/ActivityHeatmapCard.vue'
+import ModelUsageCard from '../components/ModelUsageCard.vue'
 import { authState, type AuthState } from '../auth/state'
 import { listDebates } from '../api/debate'
 import { ApiError } from '../api/client'
@@ -39,6 +41,7 @@ const selectedDebateId = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(history.value.total / history.value.page_size)))
 const profile = ref<Awaited<ReturnType<typeof getProfile>>>()
 const profileError = ref(false)
+const activity = ref<Awaited<ReturnType<typeof getOwnActivity>>>()
 const displayElo = ref(0)
 const displayWinRate = ref(0)
 let metricFrame = 0
@@ -103,6 +106,17 @@ async function loadProfile() {
     if (!disposed && request === accountVersion) profile.value = data
   } catch {
     if (!disposed && request === accountVersion) profileError.value = true
+  }
+}
+
+// 成就与活跃度是增量能力：后端未就绪时静默跳过，不让个人中心整体报错。
+async function loadActivity() {
+  const request = accountVersion
+  try {
+    const data = await getOwnActivity(currentAuth.value.client)
+    if (!disposed && request === accountVersion) activity.value = data
+  } catch {
+    if (!disposed && request === accountVersion) activity.value = undefined
   }
 }
 
@@ -365,6 +379,7 @@ watch([currentAuth, authenticated, () => currentAuth.value.state.user?.id], () =
   accountVersion++
   profile.value = undefined
   profileError.value = false
+  activity.value = undefined
   leaderboard.value = undefined
   rankPage.value = 1
   myRank.value = undefined
@@ -374,6 +389,7 @@ watch([currentAuth, authenticated, () => currentAuth.value.state.user?.id], () =
   cancelEdit()
   if (authenticated.value) {
     void loadProfile()
+    void loadActivity()
     if (leaderboardOpen.value) void loadRanks(rankPage.value)
   }
 }, { immediate: true })
@@ -499,8 +515,20 @@ onUnmounted(() => {
         </article>
       </section>
 
-      <p v-else-if="profileError" class="profile-state" role="alert">个人资料读取失败。 <button class="profile-button secondary-button" type="button" @click="loadProfile">重试</button></p>
-      <p v-else class="profile-state" role="status">正在读取个人资料…</p>
+      <ActivityHeatmapCard
+        v-if="profile && activity"
+        :summary="activity.summary"
+        :days="activity.days"
+        :usage="activity.usage_by_scene"
+      />
+      <ModelUsageCard
+        v-if="profile"
+        :client="currentAuth.client"
+        :activity="activity ?? null"
+      />
+
+      <p v-if="!profile && profileError" class="profile-state" role="alert">个人资料读取失败。 <button class="profile-button secondary-button" type="button" @click="loadProfile">重试</button></p>
+      <p v-if="!profile && !profileError" class="profile-state" role="status">正在读取个人资料…</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <Modal :visible="!!draft" title="修改个人昵称与头像" modal-class="neon-profile-modal" :footer="false" :closable="!saving"
         :mask-closable="false" :esc-to-close="!saving" width="min(440px, calc(100vw - 32px))" @cancel="cancelEdit">

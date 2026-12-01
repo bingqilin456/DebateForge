@@ -314,7 +314,7 @@ func ValidateSummaryJSON(raw string) (Summary, error) {
 
 // ParseSummary 严格解析并校验 schema_version = 1 的结构化总结 JSON。
 func ParseSummary(raw string) (Summary, error) {
-	return parseSummary(raw, MaxRounds())
+	return parseSummary(raw, MaxRounds(), false)
 }
 
 // ParseSummaryForMode 在 ParseSummary 基础上按会话实际赛制收窄合法轮号范围。
@@ -324,14 +324,15 @@ func ParseSummaryForMode(raw string, m Mode) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	return parseSummary(raw, rounds)
+	return parseSummary(raw, rounds, false)
 }
 
 // ParseSummaryReply 面向真实供应商回复：先严格解析；失败时剥离 Markdown 代码围栏与
 // 前后说明，再对提取出的第一个 JSON 对象重新执行同一套严格校验。
-// 提取不会放宽字段、轮号或长度限制——只是容忍模型的格式包装。
+// 提取不会放宽字段、轮号或长度限制；唯一放宽的是供应商多写 1–2 条时按组保留前
+// MaxSummaryItems 条，避免整份总结因为多给一条而失败。
 func ParseSummaryReply(raw string) (Summary, error) {
-	summary, err := ParseSummary(raw)
+	summary, err := parseSummary(raw, MaxRounds(), true)
 	if err == nil {
 		return summary, nil
 	}
@@ -339,10 +340,10 @@ func ParseSummaryReply(raw string) (Summary, error) {
 	if !ok {
 		return Summary{}, err
 	}
-	return ParseSummary(object)
+	return parseSummary(object, MaxRounds(), true)
 }
 
-func parseSummary(raw string, maxRound int) (Summary, error) {
+func parseSummary(raw string, maxRound int, truncateOverLimit bool) (Summary, error) {
 	if !utf8.ValidString(raw) {
 		return Summary{}, &Error{Code: CodeModelError, Message: "总结 JSON 不是合法 UTF-8"}
 	}
@@ -358,15 +359,15 @@ func parseSummary(raw string, maxRound int) (Summary, error) {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
 
-	strengths, err := parseSummaryPoints("strengths", topFields["strengths"])
+	strengths, err := parseSummaryPoints("strengths", topFields["strengths"], truncateOverLimit)
 	if err != nil {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
-	issues, err := parseSummaryPoints("issues", topFields["issues"])
+	issues, err := parseSummaryPoints("issues", topFields["issues"], truncateOverLimit)
 	if err != nil {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
-	suggestions, err := parseSummarySuggestions("suggestions", topFields["suggestions"])
+	suggestions, err := parseSummarySuggestions("suggestions", topFields["suggestions"], truncateOverLimit)
 	if err != nil {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
@@ -466,10 +467,13 @@ func validateSummaryText(field, value string) error {
 	return nil
 }
 
-func parseSummaryPoints(name string, raw json.RawMessage) ([]SummaryPoint, error) {
+func parseSummaryPoints(name string, raw json.RawMessage, truncateOverLimit bool) ([]SummaryPoint, error) {
 	elements, err := decodeStrictJSONArray(name, raw)
 	if err != nil {
 		return nil, err
+	}
+	if truncateOverLimit && len(elements) > MaxSummaryItems {
+		elements = elements[:MaxSummaryItems]
 	}
 	if len(elements) < MinSummaryItems || len(elements) > MaxSummaryItems {
 		return nil, fmt.Errorf("%s 条目数必须为 %d 至 %d", name, MinSummaryItems, MaxSummaryItems)
@@ -497,10 +501,13 @@ func parseSummaryPoints(name string, raw json.RawMessage) ([]SummaryPoint, error
 	return out, nil
 }
 
-func parseSummarySuggestions(name string, raw json.RawMessage) ([]SummarySuggestion, error) {
+func parseSummarySuggestions(name string, raw json.RawMessage, truncateOverLimit bool) ([]SummarySuggestion, error) {
 	elements, err := decodeStrictJSONArray(name, raw)
 	if err != nil {
 		return nil, err
+	}
+	if truncateOverLimit && len(elements) > MaxSummaryItems {
+		elements = elements[:MaxSummaryItems]
 	}
 	if len(elements) < MinSummaryItems || len(elements) > MaxSummaryItems {
 		return nil, fmt.Errorf("%s 条目数必须为 %d 至 %d", name, MinSummaryItems, MaxSummaryItems)
@@ -644,7 +651,8 @@ func decodeStrictString(data json.RawMessage) (string, error) {
 }
 
 // GenerateSummary 使用真实 Eino OpenAI 协议适配器执行总结生成与 Schema 校验。
-// 校验失败直接返回 CodeModelError，绝不自动发起修复调用或保存无效结构。
+// 校验失败时最多用一次带具体违规原因的纠正提示重问；仍失败则返回 CodeModelError，
+// 绝不保存无效结构，也不会无限重试。
 func (a *OpenAIAdapter) GenerateSummary(ctx context.Context, req SummaryRequest) (SummaryResult, error) {
 	if ctx == nil {
 		ctx = context.Background()

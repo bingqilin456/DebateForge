@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -155,17 +157,18 @@ type AnnotationCandidate struct {
 }
 
 // AnnotationRejections 按固定类别统计单条候选被弃置的原因：
-// 编号不存在/不可选、字段结构或文本非法、与已接受条目完全重复。
+// 编号不存在/不可选、字段结构或文本非法、与已接受条目完全重复、超出批次上限。
 // 只用于内部失败分类与脱敏日志，不包含任何正文或模型字段。
 type AnnotationRejections struct {
 	UnknownFragment int
 	InvalidFields   int
 	Duplicate       int
+	OverLimit       int
 }
 
 // Total 返回被弃置的候选总数。
 func (r AnnotationRejections) Total() int {
-	return r.UnknownFragment + r.InvalidFields + r.Duplicate
+	return r.UnknownFragment + r.InvalidFields + r.Duplicate + r.OverLimit
 }
 
 // AnnotationParse 是一次候选解析的结果，Total 是模型给出的条目数（含被弃置的）。
@@ -471,9 +474,10 @@ func annotationTriggerPrompt(req AnnotationRequest) string {
 
 // ParseAnnotationCandidates 严格校验模型给出的候选列表，并把单条失败与整批失败分开。
 //
-// 整批失败（返回 error）：非法 UTF-8、超过 16 KiB、空白、根对象/items 结构非法、
-// 超过 3 条。单条失败只计数并弃置：字段结构、类别、文本长度、片段编号不存在或
-// 不可选；与已接受条目完全重复的候选保留第一条并计入 Duplicate。
+// 整批失败（返回 error）：非法 UTF-8、超过 16 KiB、空白、根对象/items 结构非法。
+// 单条失败只计数并弃置：字段结构、类别、文本长度、片段编号不存在或不可选；
+// 与已接受条目完全重复的候选保留第一条并计入 Duplicate；超过 3 条时只保留
+// 前 3 条有效候选，其余计入 OverLimit，避免供应商多给几条就丢掉整批批注。
 // 显式空数组是成功结果（Total=0），不会被当成失败。
 func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (AnnotationParse, error) {
 	bad := func(message string) (AnnotationParse, error) {
@@ -503,9 +507,6 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 	if err != nil {
 		return bad(err.Error())
 	}
-	if len(elements) > MaxAnnotationItems {
-		return bad("批注条数超过 3 条")
-	}
 	selectable := make(map[string]AnnotationFragment, len(catalog.Fragments))
 	for _, fragment := range catalog.Fragments {
 		if fragment.Selectable {
@@ -534,6 +535,10 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 			parse.Rejected.Duplicate++
 			continue
 		}
+		if len(parse.Candidates) >= MaxAnnotationItems {
+			parse.Rejected.OverLimit++
+			continue
+		}
 		seen[key] = true
 		parse.Candidates = append(parse.Candidates, candidate)
 	}
@@ -547,7 +552,7 @@ var (
 )
 
 func parseAnnotationCandidate(raw json.RawMessage, selectable map[string]AnnotationFragment) (AnnotationCandidate, error) {
-	fields, err := decodeStrictJSONObject(raw, []string{"fragment_id", "category", "label", "reason", "improvement"})
+	fields, err := decodeAnnotationCandidateFields(raw, []string{"fragment_id", "category", "label", "reason", "improvement"})
 	if err != nil {
 		return AnnotationCandidate{}, errAnnotationInvalidFields
 	}
@@ -565,15 +570,27 @@ func parseAnnotationCandidate(raw json.RawMessage, selectable map[string]Annotat
 		return AnnotationCandidate{}, errAnnotationInvalidFields
 	}
 	label, err := decodeStrictString(fields["label"])
-	if err != nil || validateText("批注标签", label, MaxAnnotationLabelCodepoints) != nil {
+	if err != nil {
+		return AnnotationCandidate{}, errAnnotationInvalidFields
+	}
+	label = clampAnnotationText(sanitizeAnnotationText(label), MaxAnnotationLabelCodepoints)
+	if validateText("批注标签", label, MaxAnnotationLabelCodepoints) != nil {
 		return AnnotationCandidate{}, errAnnotationInvalidFields
 	}
 	reason, err := decodeStrictString(fields["reason"])
-	if err != nil || validateText("批注理由", reason, MaxAnnotationTextCodepoints) != nil {
+	if err != nil {
+		return AnnotationCandidate{}, errAnnotationInvalidFields
+	}
+	reason = clampAnnotationText(sanitizeAnnotationText(reason), MaxAnnotationTextCodepoints)
+	if validateText("批注理由", reason, MaxAnnotationTextCodepoints) != nil {
 		return AnnotationCandidate{}, errAnnotationInvalidFields
 	}
 	improvement, err := decodeStrictString(fields["improvement"])
-	if err != nil || validateText("批注改进方向", improvement, MaxAnnotationTextCodepoints) != nil {
+	if err != nil {
+		return AnnotationCandidate{}, errAnnotationInvalidFields
+	}
+	improvement = clampAnnotationText(sanitizeAnnotationText(improvement), MaxAnnotationTextCodepoints)
+	if validateText("批注改进方向", improvement, MaxAnnotationTextCodepoints) != nil {
 		return AnnotationCandidate{}, errAnnotationInvalidFields
 	}
 	return AnnotationCandidate{
@@ -583,6 +600,98 @@ func parseAnnotationCandidate(raw json.RawMessage, selectable map[string]Annotat
 		Reason:      reason,
 		Improvement: improvement,
 	}, nil
+}
+
+// decodeAnnotationCandidateFields 与 decodeStrictJSONObject 保持相同的结构与重复键校验，
+// 但忽略真实供应商额外附带的说明字段（例如 quote、anchor、explanation）。
+// 片段编号与五类字段仍由服务端覆盖或校验，未知字段不会进入任何结果。
+func decodeAnnotationCandidateFields(data []byte, allowedKeys []string) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	tok, err := decoder.Token()
+	if err != nil {
+		return nil, errors.New("候选不是合法 JSON 对象")
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, errors.New("候选必须是 JSON 对象")
+	}
+	allowed := make(map[string]bool, len(allowedKeys))
+	for _, key := range allowedKeys {
+		allowed[key] = true
+	}
+	fields := make(map[string]json.RawMessage, len(allowedKeys))
+	for decoder.More() {
+		keyToken, err := decoder.Token()
+		if err != nil {
+			return nil, errors.New("候选键名解析失败")
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil, errors.New("候选键名必须是字符串")
+		}
+		var rawValue json.RawMessage
+		if err := decoder.Decode(&rawValue); err != nil {
+			return nil, errors.New("候选字段值无效")
+		}
+		if !allowed[key] {
+			continue
+		}
+		if _, exists := fields[key]; exists {
+			return nil, errors.New("候选包含重复字段")
+		}
+		fields[key] = rawValue
+	}
+	endTok, err := decoder.Token()
+	if err != nil {
+		return nil, errors.New("候选对象未正常闭合")
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, errors.New("候选对象闭合标记无效")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("候选对象后存在多余内容")
+	}
+	for _, key := range allowedKeys {
+		if _, ok := fields[key]; !ok {
+			return nil, errors.New("候选缺少必填字段")
+		}
+	}
+	return fields, nil
+}
+
+var (
+	// 片段编号只在本请求的目录内有效，展示给用户没有意义且会泄露实现细节。
+	annotationFragmentRef = regexp.MustCompile(`(?i)\bf[0-9]{1,3}\b`)
+	annotationRoleWord    = regexp.MustCompile(`(?i)\b(user|assistant)\b`)
+)
+
+// sanitizeAnnotationText 清除模型误带出的内部片段编号与英文角色名。
+// 真实供应商偶尔会把提示词里的编号（f05）或协议字段名（user/assistant）
+// 写进评语；这些都不该出现在面向练习者的中文批注里。
+func sanitizeAnnotationText(text string) string {
+	text = annotationFragmentRef.ReplaceAllString(text, "该句")
+	return annotationRoleWord.ReplaceAllStringFunc(text, func(word string) string {
+		if strings.EqualFold(word, "user") {
+			return "练习者"
+		}
+		return "陪练 AI"
+	})
+}
+
+// clampAnnotationText 把超长文本收敛到字段上限，而不是丢掉整条批注。
+// 真实供应商偶尔超写几十字；优先在句末或分句标点处收束，保持语义完整。
+func clampAnnotationText(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	runes = runes[:limit]
+	for i := len(runes) - 1; i >= limit*3/4; i-- {
+		if isAnnotationSentenceEnd(runes[i]) || runes[i] == '；' {
+			return strings.TrimSpace(string(runes[:i+1]))
+		}
+	}
+	return strings.TrimSpace(string(runes))
 }
 
 // buildAnnotationResult 是 Fake 与真实适配器共用的收尾：解析 → 目录映射 → 规范化 JSON。

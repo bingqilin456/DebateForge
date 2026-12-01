@@ -283,6 +283,7 @@ type annotationLogFields struct {
 	unknownFragment       int
 	invalidFields         int
 	duplicate             int
+	overLimit             int
 	unselectableFragments int
 }
 
@@ -294,6 +295,7 @@ func annotationLogFieldsOf(result ai.AnnotationResult) annotationLogFields {
 		unknownFragment:       result.Rejected.UnknownFragment,
 		invalidFields:         result.Rejected.InvalidFields,
 		duplicate:             result.Rejected.Duplicate,
+		overLimit:             result.Rejected.OverLimit,
 		unselectableFragments: result.UnselectableFragments,
 	}
 }

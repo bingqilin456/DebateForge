@@ -442,7 +442,7 @@ func TestT14StrategyCancellationAndDisabled(t *testing.T) {
 }
 
 func TestT14StrategyDailyQuotaSharedWithTurnsAndReplayExemption(t *testing.T) {
-	steps := make([]ai.FakeStep, 20)
+	steps := make([]ai.FakeStep, debate.DailyGenerationAttempts)
 	for i := range steps {
 		steps[i].Err = &ai.Error{Code: ai.CodeModelError}
 	}
@@ -453,7 +453,7 @@ func TestT14StrategyDailyQuotaSharedWithTurnsAndReplayExemption(t *testing.T) {
 	f.gate = debate.NewGate(func() time.Time { return time.Unix(moment.Load(), 0) })
 	f.mount(t, fake)
 	first := ""
-	for i := 0; i < 20; i++ {
+	for i := 0; i < debate.DailyGenerationAttempts; i++ {
 		path := strategyPath(f, t)
 		if i == 0 {
 			first = path
@@ -471,7 +471,7 @@ func TestT14StrategyDailyQuotaSharedWithTurnsAndReplayExemption(t *testing.T) {
 		t.Fatalf("quota %d %s", r.status, r.body)
 	}
 	r = f.request(t, "POST", strings.TrimSuffix(other, "/strategy")+"/turns", submit("轮次共享每日额度", uuid.NewString(), 1))
-	if r.status != 429 || r.errorCode() != "daily_quota_exhausted" || fake.Calls() != 20 {
+	if r.status != 429 || r.errorCode() != "daily_quota_exhausted" || fake.Calls() != debate.DailyGenerationAttempts {
 		t.Fatalf("turn quota %d %s", r.status, r.body)
 	}
 	s := strategyStatus(t, f.request(t, "GET", other, nil))

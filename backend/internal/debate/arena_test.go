@@ -172,6 +172,44 @@ func TestArenaTeammateScalesTaskByDifficultyAndCupStage(t *testing.T) {
 	}
 }
 
+// 队友草稿必须落在 PRD D3 的 +20% 硬上限内，超长时按句末标点收束。
+func TestArenaTeammateDraftHardLimit(t *testing.T) {
+	cases := []struct {
+		difficulty string
+		cupStage   string
+		soft       int
+		hard       int
+	}{
+		{difficulty: "beginner", soft: 280, hard: 660},
+		{cupStage: "prelim", soft: 280, hard: 660},
+		{cupStage: "quarter", soft: 480, hard: 1020},
+		{difficulty: "national", soft: 680, hard: 1380},
+		{cupStage: "semi", soft: 680, hard: 1380},
+		{cupStage: "final", soft: 800, hard: 1620},
+	}
+	for _, tc := range cases {
+		soft, hard := arenaTeammateRange(tc.difficulty, tc.cupStage)
+		if soft != tc.soft || hard != tc.hard {
+			t.Fatalf("range %q/%q = %d-%d, want %d-%d", tc.difficulty, tc.cupStage, soft, hard, tc.soft, tc.hard)
+		}
+	}
+
+	text := strings.Repeat("这是一句用于测试的完整发言。", 200)
+	clamped := clampArenaTeammateDraft(text, 1620)
+	if n := len([]rune(clamped)); n > 1620 {
+		t.Fatalf("clamp 后仍超长: %d", n)
+	}
+	if !strings.HasSuffix(clamped, "。") {
+		t.Fatalf("应在句末标点收束: %q", clamped)
+	}
+	if len([]rune(clamped)) < 1500 {
+		t.Fatalf("clamp 过度截断: %d", len([]rune(clamped)))
+	}
+	if short := "短草稿。"; clampArenaTeammateDraft(short, 1620) != short {
+		t.Fatal("未超长的草稿不应改写")
+	}
+}
+
 func TestArenaTeammatePayloadUsesFullCommittedTranscript(t *testing.T) {
 	detail := Detail{
 		Debate: Debate{

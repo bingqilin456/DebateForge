@@ -86,6 +86,7 @@ func (s *Service) logAnnotation(ctx context.Context, reason, code string, turnID
 		slog.Int("unknown_fragment", fields.unknownFragment),
 		slog.Int("invalid_fields", fields.invalidFields),
 		slog.Int("duplicate", fields.duplicate),
+		slog.Int("over_limit", fields.overLimit),
 		slog.Int("unselectable_fragments", fields.unselectableFragments),
 		slog.Int64("latency_ms", latency.Milliseconds()),
 	)

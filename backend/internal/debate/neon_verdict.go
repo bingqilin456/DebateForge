@@ -648,10 +648,7 @@ func (h *Handler) postNeonVerdict(c *gin.Context) {
 					continue
 				}
 				if modelErr != nil {
-					item.Status, item.ErrorCode = "failed", "model_error"
-					if errors.Is(modelErr, ErrNotFound) {
-						item.ErrorCode = "not_found"
-					}
+					item.Status, item.ErrorCode = "failed", neonSeatErrorCode(modelErr)
 				} else {
 					item.Status, item.User, item.Assistant, item.Reason = "completed", result.User, result.Assistant, result.Reason
 				}
@@ -673,4 +670,48 @@ func (h *Handler) postNeonVerdict(c *gin.Context) {
 		}
 	}
 	writeData(c, 200, view)
+}
+
+// neonSeatErrorCode 把单席生成失败归类为稳定的受控错误码。
+// 429 额度/并发与供应商不可用统一归入 model_unavailable（稍后重试或次日再试），
+// 超时与取消保留独立码；客户端至少能区分可恢复的方向，而不是一律看到 model_error。
+func neonSeatErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, ErrNotFound) {
+		return "not_found"
+	}
+	var failure *Failure
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case "daily_quota_exhausted", "generation_busy", "rate_limited", "model_unavailable":
+			return "model_unavailable"
+		case "model_timeout":
+			return "model_timeout"
+		case "generation_cancelled":
+			return "generation_cancelled"
+		case "dependency_unavailable":
+			return "dependency_unavailable"
+		}
+		return "model_error"
+	}
+	var aiErr *ai.Error
+	if errors.As(err, &aiErr) {
+		switch aiErr.Code {
+		case ai.CodeModelTimeout:
+			return "model_timeout"
+		case ai.CodeModelCanceled:
+			return "generation_cancelled"
+		case ai.CodeQuotaExceeded, ai.CodeRateLimited, ai.CodeModelUnavailable:
+			return "model_unavailable"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "model_timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "generation_cancelled"
+	}
+	return "model_error"
 }

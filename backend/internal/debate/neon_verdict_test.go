@@ -1,12 +1,42 @@
 package debate
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bingqilin456/DebateForge/backend/internal/ai"
 )
+
+func TestNeonSeatErrorCode(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"成功", nil, ""},
+		{"席位不存在", ErrNotFound, "not_found"},
+		{"每日额度用尽", retry(codeDailyQuotaExhausted, time.Hour), "model_unavailable"},
+		{"并发占用", retry(codeGenerationBusy, time.Second), "model_unavailable"},
+		{"分钟限流", retry(codeRateLimited, time.Second), "model_unavailable"},
+		{"模型超时", &ai.Error{Code: ai.CodeModelTimeout}, "model_timeout"},
+		{"模型取消", &ai.Error{Code: ai.CodeModelCanceled}, "generation_cancelled"},
+		{"供应商不可用", &ai.Error{Code: ai.CodeModelUnavailable}, "model_unavailable"},
+		{"数据库不可用", dependency(errors.New("db down"), false), "dependency_unavailable"},
+		{"上下文超时", context.DeadlineExceeded, "model_timeout"},
+		{"上下文取消", context.Canceled, "generation_cancelled"},
+		{"未知模型错误", errors.New("boom"), "model_error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := neonSeatErrorCode(tc.err); got != tc.want {
+				t.Fatalf("neonSeatErrorCode(%v) = %q，期望 %q", tc.err, got, tc.want)
+			}
+		})
+	}
+}
 
 func TestNeonVerdictPartialAndSettledScore(t *testing.T) {
 	high := []float64{100, 80, 60, 80, 80}

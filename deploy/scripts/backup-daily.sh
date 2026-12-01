@@ -59,9 +59,17 @@ cleanup() { rm -f -- "${partial}"; }
 trap cleanup EXIT
 
 dump_database() {
-    # 容器内 root 走本地 socket；--single-transaction 保证一致性快照且不锁表。
-    "${compose[@]}" exec -T mysql bash -c \
-        'exec bash /opt/siyige/mysql-client.sh root --single-transaction --quick --routines --triggers --no-tablespaces --set-gtid-purged=OFF --databases "$MYSQL_DATABASE"'
+    # 容器内 root 走本地 socket；口令只写入短寿命 defaults 文件，不出现在命令行。
+    # --single-transaction 保证一致性快照且不锁表。
+    "${compose[@]}" exec -T mysql bash -s <<'EOS'
+set -euo pipefail
+umask 077
+cfg="$(mktemp)"
+trap 'rm -f -- "$cfg"' EXIT
+printf '[client]\nuser=root\npassword=%s\nhost=localhost\n' "$(cat /run/secrets/root_password)" >"$cfg"
+mysqldump --defaults-extra-file="$cfg" --single-transaction --quick --routines --triggers \
+    --no-tablespaces --set-gtid-purged=OFF --databases "$MYSQL_DATABASE"
+EOS
 }
 
 log "开始备份 -> ${target}"

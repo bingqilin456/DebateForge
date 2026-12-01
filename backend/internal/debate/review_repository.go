@@ -252,7 +252,7 @@ func (r *Repository) CompleteReview(ctx context.Context, uid uint64, d Debate, r
 			saved.PromptVersion = &meta.PromptVersion
 		}
 		saved.UpdatedAt = now
-		return nil
+		return refreshNeonPublishedReport(tx, row.ID)
 	})
 	return
 }

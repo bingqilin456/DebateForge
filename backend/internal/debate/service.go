@@ -436,13 +436,14 @@ func (s *Service) runSummaryGeneration(ctx context.Context, uid uint64, d Detail
 		})
 	}
 	result, genErr := s.generateSummary(ctx, ai.SummaryRequest{
-		ForceFake:  hasFakeArenaReply(d.Turns) || practiceForcesFake(ctx, s.generator, uid, d.Debate.Practice),
-		UserID:     uid,
-		Mode:       mode,
-		Topic:      ai.Topic{Title: d.Debate.TopicTitleSnapshot, Description: d.Debate.TopicDescriptionSnapshot},
-		UserStance: ai.Stance(d.Debate.UserStance),
-		Turns:      completedTurns,
-		Custom:     d.Debate.Custom(),
+		ForceFake:      hasFakeArenaReply(d.Turns) || practiceForcesFake(ctx, s.generator, uid, d.Debate.Practice),
+		UserID:         uid,
+		Mode:           mode,
+		Topic:          ai.Topic{Title: d.Debate.TopicTitleSnapshot, Description: d.Debate.TopicDescriptionSnapshot},
+		UserStance:     ai.Stance(d.Debate.UserStance),
+		Turns:          completedTurns,
+		Custom:         d.Debate.Custom(),
+		OpeningContent: d.Debate.CompletedOpening(),
 	})
 	if s.demoAnnotationsEnabled() {
 		// 等总结释放同一账号的调用槽。批注独立取证，能否调用仍由费用账本判定。
@@ -540,7 +541,8 @@ func (s *Service) runTurnGeneration(ctx context.Context, uid uint64, d Detail, s
 		CompletedTurns:  completedTurns,
 		UserContent:     turn.Messages[0].Content,
 		// topic_id 为空即自定义语义：题目原文只作为 user 数据段外发。
-		Custom: d.Debate.Custom(),
+		Custom:         d.Debate.Custom(),
+		OpeningContent: d.Debate.CompletedOpening(),
 	}, emit)
 	if genErr == nil {
 		genErr = ai.ValidateReply(result.Content)

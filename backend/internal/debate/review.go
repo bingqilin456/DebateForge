@@ -289,13 +289,14 @@ func (s *Service) runReviewGeneration(ctx context.Context, uid uint64, claim Rev
 		}
 	}
 	result, genErr := s.generateReview(ctx, ai.ReviewRequest{
-		ForceFake:  practiceForcesFake(ctx, s.generator, uid, d.Practice),
-		UserID:     uid,
-		Mode:       ai.Mode(d.Mode),
-		Topic:      ai.Topic{Title: d.TopicTitleSnapshot, Description: d.TopicDescriptionSnapshot},
-		UserStance: ai.Stance(d.UserStance),
-		Messages:   claim.Messages,
-		Custom:     d.Custom(),
+		ForceFake:      practiceForcesFake(ctx, s.generator, uid, d.Practice),
+		UserID:         uid,
+		Mode:           ai.Mode(d.Mode),
+		Topic:          ai.Topic{Title: d.TopicTitleSnapshot, Description: d.TopicDescriptionSnapshot},
+		UserStance:     ai.Stance(d.UserStance),
+		Messages:       claim.Messages,
+		Custom:         d.Custom(),
+		OpeningContent: d.CompletedOpening(),
 	})
 	if genErr == nil {
 		genErr = s.locateAndValidateReview(ctx, uid, d, claim.Messages, result, &result.ContentJSON)

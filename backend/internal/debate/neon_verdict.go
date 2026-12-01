@@ -105,8 +105,12 @@ func updateNeonVerdict(ctx context.Context, repo *Repository, owner, id uint64, 
 		if err != nil {
 			return err
 		}
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "debate_id"}}, DoUpdates: clause.AssignmentColumns([]string{"result"})}).
-			Create(&neonVerdictRow{DebateID: id, Result: string(raw)}).Error
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "debate_id"}}, DoUpdates: clause.AssignmentColumns([]string{"result"})}).
+			Create(&neonVerdictRow{DebateID: id, Result: string(raw)}).Error; err != nil {
+			return err
+		}
+		// 公开复盘可能先于裁判团发布；裁决落库后在同一事务内刷新已发布快照。
+		return refreshNeonPublishedReport(tx, id)
 	})
 	return view, err
 }
@@ -374,6 +378,7 @@ type neonVerdictPromptData struct {
 	UserSide   string                       `json:"user_side"`
 	AISide     string                       `json:"ai_side"`
 	JudgeFocus string                       `json:"judge_focus"`
+	Opening    string                       `json:"opening,omitempty"`
 	Transcript []neonVerdictTranscriptEntry `json:"transcript"`
 }
 
@@ -426,6 +431,7 @@ func neonVerdictPromptDataFor(d Detail, judgeFocus string) neonVerdictPromptData
 		UserSide:   userSide,
 		AISide:     aiSide,
 		JudgeFocus: judgeFocus,
+		Opening:    d.Debate.CompletedOpening(),
 		Transcript: transcript,
 	}
 }

@@ -11,6 +11,9 @@ import "strconv"
 // Training 非空时转而构建训练赛 Prompt：训练赛按发言步骤建模，不使用 V1 轮号，
 // 也不能由轮号反推阶段，因此两条构建路径必须分开。
 func BuildPrompt(req Request) (Prompt, error) {
+	if req.Opening {
+		return BuildOpeningPrompt(req)
+	}
 	if req.Training != nil {
 		return BuildTrainingPrompt(req)
 	}
@@ -33,6 +36,9 @@ func BuildPrompt(req Request) (Prompt, error) {
 	block := ""
 	if req.Custom {
 		block = customTopicUserBlock(req.Topic)
+		// 自定义辩题的题目原文必须留在 user 数据段；开篇立论可能复述题目，
+		// 因此同样放在数据段，而不是放进 system 规则段。
+		block += openingContextBlock(req.OpeningContent)
 	}
 	if req.OpponentPersona != "" {
 		block += "【用户选择的辩手风格参考】\n" + req.OpponentPersona + "\n【风格资料结束】\n\n"
@@ -84,6 +90,10 @@ func systemPrompt(req Request, aiStance Stance) string {
 	if cupStage := cupStageRequirement(req.CupStage); cupStage != "" {
 		difficultyNote = cupStage
 	}
+	openingNote := ""
+	if !req.Custom {
+		openingNote = openingContextBlock(req.OpeningContent)
+	}
 	return "你是中文辩论训练中的陪练，始终持与用户相反的立场并用中文回应。\n\n" +
 		"【本场信息】\n" +
 		topic +
@@ -91,6 +101,7 @@ func systemPrompt(req Request, aiStance Stance) string {
 		"本场赛制：" + req.Mode.label() + "；当前是第 " + strconv.Itoa(req.RoundNo) + " 轮，共 " + strconv.Itoa(rounds) + " 轮。\n" +
 		"本轮环节：" + StageFor(req.Mode, req.RoundNo).label() + "。\n" +
 		"你的辩手流派：" + style + "。\n\n" + personaNote +
+		openingNote +
 		stageRequirement(req.Mode, req.RoundNo) +
 		"【回复要求】\n" +
 		"1. 只输出本轮的中文辩论回复正文，不要输出角色名、标题或额外说明。\n" +

@@ -28,6 +28,7 @@ func (h *Handler) RegisterRoutes(group *gin.RouterGroup, a *auth.Handler) {
 	}
 	group.GET("/debates", a.RequireAuth(), h.list)
 	group.POST("/debates", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.create)
+	group.POST("/debates/:id/opening", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.limitGeneration, h.openPro)
 	group.POST("/debates/:id/turns", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.limitGeneration, h.submit)
 	group.POST("/debates/:id/turns/stream", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.limitGeneration, h.stream)
 	group.POST("/debates/:id/turns/:turn_id/retry", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.limitGeneration, h.retry)
@@ -110,6 +111,7 @@ type createRequest struct {
 	Difficulty     json.RawMessage
 	Practice       json.RawMessage
 	CupStage       json.RawMessage
+	ProSpeaksFirst json.RawMessage
 	// unknown/duplicate 记录顶层额外键与重复键。自定义分支是新入口，
 	// 必须严格拒绝；预设分支保留既有“忽略未知字段”的行为，避免破坏旧客户端。
 	unknown   []string
@@ -164,6 +166,8 @@ func (in *createRequest) UnmarshalJSON(raw []byte) error {
 			in.Practice = value
 		case "cup_stage":
 			in.CupStage = value
+		case "pro_speaks_first":
+			in.ProSpeaksFirst = value
 		default:
 			in.unknown = append(in.unknown, key)
 		}
@@ -196,6 +200,11 @@ func parseCreateRequest(in createRequest) (CreateInput, error) {
 	if len(in.Practice) > 0 && (isJSONNull(in.Practice) || json.Unmarshal(in.Practice, &out.Practice) != nil) {
 		return out, ErrInvalidRequest
 	}
+	proSpeaksFirst := true
+	if len(in.ProSpeaksFirst) > 0 && (isJSONNull(in.ProSpeaksFirst) || json.Unmarshal(in.ProSpeaksFirst, &proSpeaksFirst) != nil) {
+		return out, ErrInvalidRequest
+	}
+	out.ProSpeaksFirst = &proSpeaksFirst
 	if len(in.Difficulty) > 0 {
 		if json.Unmarshal(in.Difficulty, &out.Difficulty) != nil || !ai.ValidDifficulty(out.Difficulty) {
 			return out, ErrInvalidRequest
@@ -335,6 +344,21 @@ func (h *Handler) create(c *gin.Context) {
 		return
 	}
 	writeData(c, 201, d.DTO())
+}
+
+func (h *Handler) openPro(c *gin.Context) {
+	id, e := ParseID(c.Param("id"))
+	if e != nil {
+		serviceError(c, e)
+		return
+	}
+	current, _ := auth.CurrentUserFrom(c)
+	data, status, e := h.service.opening(c.Request.Context(), current.User.ID, id)
+	if e != nil {
+		serviceError(c, e)
+		return
+	}
+	writeData(c, status, data)
 }
 func (h *Handler) list(c *gin.Context) {
 	query, e := url.ParseQuery(c.Request.URL.RawQuery)

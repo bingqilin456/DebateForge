@@ -61,6 +61,8 @@ type SummaryRequest struct {
 	// Custom 表示本场是私有自定义辩题：题目原文只作为第一条 user 消息的数据段，
 	// system 规则段不出现用户文本，并使用独立的 Prompt 版本。
 	Custom bool
+	// OpeningContent 是本场已完成的正方一辩开篇立论，仅作为复盘背景。
+	OpeningContent string
 }
 
 // SummaryPoint 表示 strengths 或 issues 中的单条训练反馈。
@@ -131,6 +133,11 @@ func normalizeSummaryMessages(req SummaryRequest) ([]PromptMessage, error) {
 	}
 	if _, err := req.UserStance.Opposite(); err != nil {
 		return nil, err
+	}
+	if req.OpeningContent != "" {
+		if err := validateText("正方一辩开篇立论", req.OpeningContent, MaxUserContentCodepoints); err != nil {
+			return nil, err
+		}
 	}
 	// 期望条数与轮号范围都由赛制推导，避免把轮数写死成三轮。
 	rounds, err := RoundsFor(req.Mode)
@@ -235,13 +242,13 @@ func BuildSummaryPrompt(req SummaryRequest) (Prompt, error) {
 			return Prompt{}, invalidInput("自定义辩题总结必须包含已完成的辩论消息")
 		}
 		// 与对辩一致：题目数据段固定在整场第一条 user 消息上。
-		history[0] = PromptMessage{Role: history[0].Role, Content: customTopicUserBlock(req.Topic) + history[0].Content}
+		history[0] = PromptMessage{Role: history[0].Role, Content: customTopicUserBlock(req.Topic) + openingContextBlock(req.OpeningContent) + history[0].Content}
 	}
 
 	messages := make([]PromptMessage, 0, 2+len(history))
 	messages = append(messages, PromptMessage{
 		Role:    RoleSystem,
-		Content: summarySystemPrompt(req.Topic, req.UserStance, aiStance, rounds, req.Custom),
+		Content: summarySystemPrompt(req.Topic, req.UserStance, aiStance, rounds, req.Custom, req.OpeningContent),
 	})
 	messages = append(messages, history...)
 	messages = append(messages, PromptMessage{
@@ -259,12 +266,14 @@ func BuildSummaryPrompt(req SummaryRequest) (Prompt, error) {
 	}, nil
 }
 
-func summarySystemPrompt(topic Topic, userStance, aiStance Stance, rounds int, custom bool) string {
+func summarySystemPrompt(topic Topic, userStance, aiStance Stance, rounds int, custom bool, opening string) string {
 	// 自定义辩题的题目是用户原文，只能作为 user 数据段外发。
 	topicBlock := "辩题：" + topic.Title + "\n" +
 		"辩题说明：" + topic.Description + "\n"
 	if custom {
 		topicBlock = customTopicSystemNote()
+	} else {
+		topicBlock += openingContextBlock(opening)
 	}
 	return "你是中文辩论训练中的“训练反馈者”，任务是基于已完成的 " + strconv.Itoa(rounds) + " 轮（共 " + strconv.Itoa(rounds*2) + " 条消息）辩论记录，聚焦用户（练习者）的论证表现提供结构化复盘反馈。\n\n" +
 		"【本场信息】\n" +

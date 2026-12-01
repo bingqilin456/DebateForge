@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/bingqilin456/DebateForge/backend/internal/ai"
@@ -49,6 +50,7 @@ type arenaTeammatePayload struct {
 	Goal       string               `json:"goal"`
 	Difficulty string               `json:"difficulty"`
 	CupStage   string               `json:"cup_stage,omitempty"`
+	Opening    string               `json:"opening,omitempty"`
 	Transcript []arenaTeammateRound `json:"transcript"`
 }
 
@@ -128,24 +130,46 @@ func arenaSignals(content string) int {
 
 func pointExcerpt(content string) string {
 	content = strings.TrimSpace(content)
-	first := ""
+	firstClean := ""
+	firstSubstantial := ""
 	for _, sentence := range arenaSentences(content) {
-		if first == "" && strings.TrimSpace(sentence) != "" {
-			first = sentence
+		candidate := arenaTrimPleasantries(sentence)
+		if candidate == "" {
+			continue
 		}
-		if candidate := arenaTrimPleasantries(sentence); candidate != "" {
-			content = candidate
+		if firstClean == "" {
+			firstClean = candidate
+		}
+		// 称呼与客套去掉后不足 8 个有效字，继续向后找实质论点。
+		if arenaEffectiveRuneCount(candidate) >= 8 {
+			firstSubstantial = candidate
 			break
 		}
 	}
-	if strings.TrimSpace(content) == "" {
-		content = first
+	switch {
+	case firstSubstantial != "":
+		content = firstSubstantial
+	case firstClean != "":
+		content = firstClean
+	default:
+		return ""
 	}
 	runes := []rune(strings.TrimSpace(content))
 	if len(runes) > 100 {
 		return string(runes[:100]) + "…"
 	}
 	return string(runes)
+}
+
+func arenaEffectiveRuneCount(content string) int {
+	count := 0
+	for _, r := range content {
+		if unicode.IsSpace(r) || strings.ContainsRune("，,。！？!?；;：:、…—－-“”‘’（）()【】[]《》〈〉<>《》/／", r) {
+			continue
+		}
+		count++
+	}
+	return count
 }
 
 func arenaSentences(content string) []string {
@@ -167,7 +191,9 @@ func arenaSentences(content string) []string {
 var arenaPleasantryPrefixes = []string{
 	"各位评委老师好", "评委老师好", "各位老师好", "问候在场各位", "对方辩友你好", "对方辩友您好",
 	"感谢对方辩友的精彩发言", "感谢对方辩友的发言", "感谢对方辩友", "感谢主席", "谢谢主席",
-	"各位评委", "各位老师", "各位观众", "在场各位", "主席好", "大家好", "谢谢大家", "谢谢",
+	"尊敬的各位评委", "尊敬的评委老师", "尊敬的评委", "尊敬的各位老师", "尊敬的",
+	"对方辩友", "正方辩友", "反方辩友", "评委好", "主持人好", "主席好",
+	"各位评委", "各位老师", "各位观众", "在场各位", "主持人", "评委", "主席", "大家好", "谢谢大家", "谢谢",
 	"的精彩发言", "的发言",
 }
 
@@ -441,7 +467,7 @@ func (h *Handler) getArena(c *gin.Context) {
 		return
 	}
 	view := projectArena(detail)
-	if !view.Practice && hasRealArenaReply(detail.Turns) {
+	if hasRealArenaReply(detail.Turns) && !hasFakeArenaReply(detail.Turns) {
 		batches, err := h.service.store.ListAnnotations(c.Request.Context(), userID, detail.Debate.ID)
 		if err != nil {
 			serviceError(c, dependency(err, false))
@@ -613,6 +639,7 @@ func arenaTeammatePayloadFor(detail Detail, stance, hint string) arenaTeammatePa
 		Goal:       hint,
 		Difficulty: ai.NormalizeDifficulty(detail.Debate.Difficulty),
 		CupStage:   detail.Debate.CupStage,
+		Opening:    detail.Debate.CompletedOpening(),
 		Transcript: arenaCompletedTranscript(detail),
 	}
 }
@@ -695,7 +722,7 @@ func (h *Handler) assistArena(c *gin.Context) {
 			if in.Action == "teammate" {
 				data, _ = json.Marshal(teammate)
 			} else {
-				data, _ = json.Marshal(map[string]any{"topic": detail.Debate.TopicTitleSnapshot, "stance": stance, "round": round, "goal": hint, "opponent": opponent})
+				data, _ = json.Marshal(map[string]any{"topic": detail.Debate.TopicTitleSnapshot, "stance": stance, "round": round, "goal": hint, "opponent": opponent, "opening": detail.Debate.CompletedOpening()})
 			}
 			var text string
 			if in.Action == "teammate" {

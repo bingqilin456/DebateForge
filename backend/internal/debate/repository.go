@@ -97,15 +97,21 @@ func (r *Repository) Create(ctx context.Context, uid uint64, in CreateInput) (d 
 			in.Difficulty, in.AIStyle = stage.Difficulty, stage.AIStyle
 			in.Practice = in.Practice || index > player.UnlockedIndex
 		}
+		proSpeaksFirst := true
+		if in.ProSpeaksFirst != nil {
+			proSpeaksFirst = *in.ProSpeaksFirst
+		}
 		d = Debate{
-			UserID:     uid,
-			UserStance: in.UserStance,
-			Mode:       string(ai.ModeStandard4),
-			AIStyle:    in.AIStyle,
-			Difficulty: ai.NormalizeDifficulty(in.Difficulty),
-			Practice:   in.Practice,
-			CupStage:   in.CupStage,
-			Status:     "active",
+			UserID:         uid,
+			UserStance:     in.UserStance,
+			Mode:           string(ai.ModeStandard4),
+			AIStyle:        in.AIStyle,
+			Difficulty:     ai.NormalizeDifficulty(in.Difficulty),
+			Practice:       in.Practice,
+			CupStage:       in.CupStage,
+			Status:         "active",
+			ProSpeaksFirst: proSpeaksFirst,
+			OpeningStatus:  OpeningStatusFor(in.UserStance, proSpeaksFirst),
 		}
 		if in.NeonOpponentID != nil {
 			var opponent neonOpponentRow
@@ -705,7 +711,7 @@ func (r *Repository) CompleteSummary(ctx context.Context, uid uint64, d Debate, 
 		saved.ErrorCode = nil
 		saved.LeaseExpiresAt = nil
 		saved.UpdatedAt = now
-		return nil
+		return refreshNeonPublishedReport(tx, row.ID)
 	})
 	return
 }

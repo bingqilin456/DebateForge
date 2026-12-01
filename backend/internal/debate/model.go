@@ -83,6 +83,10 @@ type Debate struct {
 	Difficulty               string  `json:"-" gorm:"default:beginner"`
 	Practice                 bool    `json:"-"`
 	CupStage                 string  `json:"-"`
+	ProSpeaksFirst           bool    `json:"-"`
+	OpeningStatus            string  `json:"-"`
+	OpeningContent           *string `json:"-"`
+	OpeningModelName         *string `json:"-"`
 	// TrainingStage / TrainingStageStep 是产品 V2 训练赛的权威阶段进度；
 	// V1 行保持 NULL 与 0，且只有训练赛路径读写它们（见 training_model.go）。
 	TrainingStage     *string   `json:"-"`
@@ -132,6 +136,8 @@ type CreateInput struct {
 	Difficulty     string
 	Practice       bool
 	CupStage       string
+	// ProSpeaksFirst 缺省为 true；nil 表示客户端未指定，由仓储按默认正方先发言落库。
+	ProSpeaksFirst *bool
 }
 
 type DebateDTO struct {
@@ -148,6 +154,9 @@ type DebateDTO struct {
 	Difficulty      string `json:"difficulty"`
 	Practice        bool   `json:"practice"`
 	CupStage        string `json:"cup_stage,omitempty"`
+	ProSpeaksFirst  bool   `json:"pro_speaks_first"`
+	OpeningStatus   string `json:"opening_status"`
+	OpeningContent  string `json:"opening_content,omitempty"`
 	TotalRounds     int    `json:"total_rounds"`
 	Status          string `json:"status"`
 	CompletedRounds int    `json:"completed_rounds"`
@@ -187,6 +196,14 @@ func (d Debate) DTO() DebateDTO {
 	dto.OpponentTag = d.OpponentTagSnapshot
 	dto.Practice = d.Practice
 	dto.CupStage = d.CupStage
+	dto.ProSpeaksFirst = d.ProSpeaksFirst
+	dto.OpeningStatus = d.OpeningStatus
+	if dto.OpeningStatus == "" {
+		dto.OpeningStatus = "not_required"
+	}
+	if dto.OpeningStatus == "completed" && d.OpeningContent != nil {
+		dto.OpeningContent = *d.OpeningContent
+	}
 	if d.NeonTopicID != nil {
 		dto.NeonTopicID = formatID(*d.NeonTopicID)
 	}
@@ -197,6 +214,22 @@ func (d Debate) DTO() DebateDTO {
 		dto.Training = trainingSummaryDTO(d)
 	}
 	return dto
+}
+
+// CompletedOpening 返回已完成的正方一辩开篇立论；未完成或未要求时为空串。
+func (d Debate) CompletedOpening() string {
+	if d.OpeningStatus != "completed" || d.OpeningContent == nil {
+		return ""
+	}
+	return *d.OpeningContent
+}
+
+// OpeningStatusFor 决定新建会话应进入的开篇立论状态。
+func OpeningStatusFor(userStance string, proSpeaksFirst bool) string {
+	if userStance == "con" && proSpeaksFirst {
+		return "pending"
+	}
+	return "not_required"
 }
 
 func (d Debate) topicIDString() *string {

@@ -330,6 +330,16 @@ func (f *Fake) Generate(ctx context.Context, req Request) (Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.records = append(f.records, FakeRecord{Request: cloneRequest(req), Prompt: clonePrompt(prompt)})
+	if req.Opening {
+		content := FakeOpeningReply(req)
+		if err := ValidateReply(content); err != nil {
+			return Result{}, err
+		}
+		return Result{
+			Content:  content,
+			Metadata: Metadata{Model: "fake", PromptVersion: prompt.Version, FinishReason: "stop"},
+		}, nil
+	}
 
 	step := FakeStep{}
 	hasStep := false

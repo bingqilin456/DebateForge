@@ -305,4 +305,6 @@ func (r *Repository) RegisterNeonProfileRoutes(group *gin.RouterGroup, a *auth.H
 		}
 		writeData(c, http.StatusOK, out.publicDTO())
 	})
+	// 思辨热力图：本人接口含私密用量/花费，公开接口只返回可展示的活跃度。
+	r.registerNeonActivityRoutes(group, a)
 }

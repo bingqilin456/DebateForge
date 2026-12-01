@@ -86,10 +86,11 @@ func normalizePersonalModel(in personalModelInput) (personalModelInput, error) {
 }
 
 type PersonalModel struct {
-	db     *gorm.DB
-	vault  cipher.AEAD
-	client *http.Client
-	fake   *ai.Fake
+	db      *gorm.DB
+	vault   cipher.AEAD
+	client  *http.Client
+	fake    *ai.Fake
+	balance neonBalanceCache
 }
 
 func NewPersonalModel(db *gorm.DB, key []byte) (*PersonalModel, error) {

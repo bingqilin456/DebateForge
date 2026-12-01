@@ -87,10 +87,12 @@ const emit = defineEmits<{
 <style scoped>
 .summary-panel {
   margin-top: 28px;
-  padding: 22px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-panel);
-  background: var(--app-info-bg);
+  padding: 20px;
+  border: 1px solid var(--df-card-border);
+  border-radius: var(--df-card-radius);
+  background: var(--df-card-bg);
+  box-shadow: var(--df-card-shadow);
+  font-variant-numeric: tabular-nums;
 }
 .summary-header {
   display: flex;
@@ -98,28 +100,34 @@ const emit = defineEmits<{
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--df-stone-100);
 }
 .summary-header h3 {
   margin: 0;
-  font-size: 18px;
+  color: var(--df-ink);
+  font: 700 16px/1.4 var(--df-font-serif);
 }
 .summary-state p,
 .summary-failed p {
   margin: 0 0 12px;
+  color: var(--df-stone-600);
+  font-size: 13px;
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .summary-failed {
-  padding: 16px;
-  border: 1px solid var(--app-error-border);
-  border-radius: var(--app-radius-panel);
-  background: var(--app-error-bg);
-  color: var(--app-error-text);
+  padding: 14px;
+  border: 1px solid var(--df-red-200);
+  border-radius: var(--df-inset-radius);
+  background: var(--df-pro-light);
+  color: var(--df-red-700);
 }
 .summary-grid {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   align-items: stretch;
 }
 .summary-group {
@@ -127,53 +135,82 @@ const emit = defineEmits<{
   flex-direction: column;
   min-width: 0;
   height: 100%;
-  padding: 16px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-panel);
+  padding: 14px;
+  border: 1px solid var(--df-inset-border);
+  border-left-width: 3px;
+  border-radius: var(--df-inset-radius);
   background: var(--df-surface);
-  box-shadow: var(--df-shadow-sm);
+  box-shadow: none;
 }
 .summary-group h4 {
-  margin: 0 0 12px;
-  font-size: 15px;
-  color: var(--app-accent);
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--df-ink);
 }
 .summary-group ul {
   list-style: none;
   padding: 0;
   margin: 0;
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
 .summary-group li {
-  padding-top: 8px;
-  border-top: 1px dashed var(--app-border);
+  padding-top: 9px;
+  border-top: 1px dashed var(--df-stone-200);
 }
 .summary-group li:first-child {
   padding-top: 0;
   border-top: none;
 }
 .round-badge {
-  display: inline-block;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--app-accent);
-  background: var(--app-info-bg);
+  color: var(--df-stone-600);
+  background: var(--df-stone-100);
   padding: 2px 8px;
   border-radius: 999px;
   margin-right: 8px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
 }
 .summary-point {
+  color: var(--df-ink);
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .summary-reason {
   margin: 6px 0 0;
-  color: var(--app-text-secondary);
+  color: var(--df-stone-600);
+  font-size: 12px;
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.summary-group[data-summary-group='strengths'] {
+  border-left-color: var(--df-jade);
+  background: color-mix(in srgb, var(--df-jade-light) 46%, var(--df-surface));
+}
+.summary-group[data-summary-group='strengths'] h4 { color: var(--df-jade); }
+.summary-group[data-summary-group='strengths'] .round-badge { color: var(--df-jade); background: var(--df-jade-light); }
+.summary-group[data-summary-group='issues'] {
+  border-left-color: var(--df-pro);
+  background: color-mix(in srgb, var(--df-pro-light) 46%, var(--df-surface));
+}
+.summary-group[data-summary-group='issues'] h4 { color: var(--df-pro); }
+.summary-group[data-summary-group='issues'] .round-badge { color: var(--df-pro); background: var(--df-pro-light); }
+.summary-group[data-summary-group='suggestions'] {
+  border-left-color: var(--df-gold);
+  background: color-mix(in srgb, var(--df-gold-light) 52%, var(--df-surface));
+}
+.summary-group[data-summary-group='suggestions'] h4 { color: var(--df-amber-800); }
+.summary-group[data-summary-group='suggestions'] .round-badge { color: var(--df-amber-800); background: var(--df-gold-light); }
 @media (min-width: 1024px) {
   .summary-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

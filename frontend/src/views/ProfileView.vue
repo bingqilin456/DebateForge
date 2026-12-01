@@ -47,6 +47,7 @@ const displayWinRate = ref(0)
 let metricFrame = 0
 const leaderboard = ref<Awaited<ReturnType<typeof getLeaderboard>>>()
 const leaderboardOpen = ref(true)
+const rankListOpen = ref(false)
 const rankPage = ref(1)
 const rankPages = computed(() => leaderboard.value ? Math.max(1, Math.ceil(leaderboard.value.total / leaderboard.value.page_size)) : 1)
 const loadingRanks = ref(false)
@@ -515,17 +516,19 @@ onUnmounted(() => {
         </article>
       </section>
 
-      <ActivityHeatmapCard
-        v-if="profile && activity"
-        :summary="activity.summary"
-        :days="activity.days"
-        :usage="activity.usage_by_scene"
-      />
-      <ModelUsageCard
-        v-if="profile"
-        :client="currentAuth.client"
-        :activity="activity ?? null"
-      />
+      <div class="profile-data-layer">
+        <ActivityHeatmapCard
+          v-if="profile && activity"
+          :summary="activity.summary"
+          :days="activity.days"
+          :usage="activity.usage_by_scene"
+        />
+        <ModelUsageCard
+          v-if="profile"
+          :client="currentAuth.client"
+          :activity="activity ?? null"
+        />
+      </div>
 
       <p v-if="!profile && profileError" class="profile-state" role="alert">个人资料读取失败。 <button class="profile-button secondary-button" type="button" @click="loadProfile">重试</button></p>
       <p v-if="!profile && !profileError" class="profile-state" role="status">正在读取个人资料…</p>
@@ -582,23 +585,26 @@ onUnmounted(() => {
       </form>
       </Modal>
 
-      <details class="leaderboard-card profile-card" id="eloLeaderboardDetails" :open="leaderboardOpen" @toggle="toggleRanks">
+      <details class="leaderboard-card profile-card" id="eloLeaderboardDetails" :class="{ 'is-list-open': rankListOpen }" :open="leaderboardOpen" @toggle="toggleRanks">
         <summary>
           <div>
             <h3>
               <svg class="profile-icon crown-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294zM5 21h14" />
               </svg>
-              全站 ELO 思辨排行榜 <span class="fold-hint">（默认展开，点击可折叠）</span>
+              全站 ELO 思辨排行榜 <span class="fold-hint">（默认收起榜单，保留我的排名）</span>
             </h3>
-            <p>按 ELO 积分排名</p>
+            <p>按 ELO 积分排名<template v-if="leaderboard"> · 共 {{ leaderboard.total }} 位辩手</template></p>
           </div>
           <div class="leaderboard-actions">
-            <span class="rank-pill">我的排名 {{ myRank ? '#' + myRank : findingRank ? '查询中…' : '—' }}</span>
+            <span class="rank-pill my-rank-pill">我的排名 {{ myRank ? '#' + myRank : findingRank ? '查询中…' : '—' }}</span>
+            <button type="button" class="profile-button secondary-button rank-toggle" :aria-expanded="rankListOpen" @click.prevent.stop="rankListOpen = !rankListOpen">
+              {{ rankListOpen ? '收起榜单' : '展开完整榜单' }}
+            </button>
             <ArenaIcon name="chevron-down" :size="16" class="details-chevron" />
           </div>
         </summary>
-        <div class="leaderboard-body">
+        <div v-show="rankListOpen" class="leaderboard-body">
           <div id="eloLeaderboardList" class="leaderboard-list">
             <p v-if="loadingRanks" role="status">正在读取排行榜…</p>
             <p v-else-if="rankError" role="alert">排行榜读取失败。 <button class="profile-button secondary-button" type="button" @click="loadRanks(rankPage)">重试</button></p>
@@ -690,7 +696,7 @@ onUnmounted(() => {
 
 <style scoped>
 :global(.main-content:has(> .profile-view)) { padding: 16px; }
-.profile-view { display: grid; min-width: 0; gap: 20px; }
+.profile-view { display: grid; min-width: 0; gap: 20px; font-variant-numeric: tabular-nums; }
 .profile-view :is(h2, h3, h4, p, dl, dd) { margin: 0; }
 .profile-view h3 { color: var(--df-ink); font-size: 14px; line-height: 20px; font-weight: 700; }
 .profile-heading, .identity-header, .trend-heading, .leaderboard-card summary, .history-heading, .pagination {
@@ -741,19 +747,20 @@ onUnmounted(() => {
   box-shadow: var(--df-shadow-sm);
 }
 .identity-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.identity-card { display: grid; align-content: start; gap: 16px; }
+.profile-data-layer { display: grid; gap: 16px; }
+.identity-card { display: grid; align-content: start; gap: 16px; background: linear-gradient(165deg, var(--df-card-bg) 0%, color-mix(in srgb, var(--df-jade-light) 34%, var(--df-card-bg)) 100%); }
 .identity-header { gap: 12px; }
 .identity-user, .identity-name { display: flex; align-items: center; min-width: 0; gap: 14px; }
-.identity-name { flex-wrap: wrap; gap: 2px 8px; }
+.identity-name { flex-wrap: wrap; gap: 3px 9px; }
 .profile-view .identity-portrait {
-  width: 48px;
-  height: 48px;
+  width: 54px;
+  height: 54px;
   border-radius: var(--df-radius-2xl);
   box-shadow: var(--df-shadow-sm);
-  font: 700 20px/28px var(--df-font-serif);
+  font: 700 22px/30px var(--df-font-serif);
 }
 .identity-copy { min-width: 0; }
-.identity-copy h3 { font-size: 16px; line-height: 24px; overflow-wrap: anywhere; }
+.identity-copy h3 { font-size: 20px; line-height: 28px; overflow-wrap: anywhere; }
 .identity-copy p, .leaderboard-card summary p { margin-top: 2px; color: var(--df-stone-500); font-size: 12px; line-height: 16px; }
 .rank-pill {
   flex: none;
@@ -762,12 +769,12 @@ onUnmounted(() => {
   border-radius: var(--df-radius-pill);
   color: var(--df-amber-800);
   background: var(--df-gold-light);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
 }
-.edit-button small { color: var(--df-stone-500); font-size: 10px; font-weight: 400; }
+.edit-button small { color: var(--df-stone-500); font-size: 11px; font-weight: 400; }
 .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .metric {
   display: flex;
@@ -776,11 +783,11 @@ onUnmounted(() => {
   min-width: 0;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--df-stone-200) 80%, transparent);
-  border-radius: var(--df-radius-xl);
+  border-radius: var(--df-inset-radius);
   text-align: center;
 }
-.metric dt { color: var(--df-stone-600); font-size: 11px; line-height: 1.5; }
-.metric dd { font-size: 18px; font-weight: 700; line-height: 28px; }
+.metric dt { color: var(--df-stone-600); font-size: 12px; line-height: 1.5; }
+.metric dd { font-size: 20px; font-weight: 700; line-height: 28px; font-variant-numeric: tabular-nums; }
 .metric-elo { background: var(--df-paper); }
 .metric-elo dt { color: var(--df-stone-500); }
 .metric-win { color: var(--df-jade); border-color: color-mix(in srgb, var(--df-teal-200) 60%, transparent); background: color-mix(in srgb, var(--df-jade-light) 70%, transparent); }
@@ -792,12 +799,13 @@ onUnmounted(() => {
   gap: 6px;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--df-stone-200) 80%, transparent);
-  border-radius: var(--df-radius-xl);
+  border-radius: var(--df-inset-radius);
   background: var(--df-stone-50);
 }
-.weakness-card h4 { font-size: 12px; font-weight: 600; line-height: 16px; }
-.weakness-card p { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.weakness-card h4 { font-size: 13px; font-weight: 600; line-height: 18px; }
+.weakness-card p { color: var(--df-stone-500); font-size: 12px; line-height: 1.55; }
 .trend-heading { flex-wrap: wrap; margin-bottom: 8px; }
+.trend-heading h3, .leaderboard-card h3, .history-heading h3 { font-size: 15px; }
 .trend-heading span, .history-count, .history-tools { color: var(--df-stone-500); font-size: 12px; line-height: 16px; font-weight: 400; }
 .trend-placeholder { display: grid; place-items: center; height: 224px; color: var(--df-stone-500); font-size: 12px; line-height: 16px; text-align: center; }
 .leaderboard-card { padding: 0; overflow: hidden; }
@@ -807,14 +815,16 @@ onUnmounted(() => {
 .leaderboard-card summary:focus-visible { outline: 2px solid var(--df-pro); outline-offset: -2px; }
 .leaderboard-card h3, .history-heading h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .crown-icon { color: var(--df-gold); }
-.fold-hint { color: var(--df-stone-500); font-size: 11px; font-weight: 400; }
+.fold-hint { color: var(--df-stone-500); font-size: 12px; font-weight: 400; }
 .leaderboard-actions, .history-tools, .pagination-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.leaderboard-actions .rank-pill { border: 0; padding: 4px 10px; }
+.leaderboard-actions .rank-pill { border: 0; padding: 5px 11px; }
+.my-rank-pill { color: var(--df-jade); background: var(--df-jade-light); border: 1px solid var(--df-teal-200); font-variant-numeric: tabular-nums; }
+.rank-toggle { min-height: 30px; padding: 5px 11px; font-size: 12px; }
 .details-chevron { color: var(--df-stone-400); transition: transform .15s; }
-.leaderboard-card[open] .details-chevron { transform: rotate(180deg); }
-.leaderboard-body { padding: 8px 20px 20px; border-top: 1px solid var(--df-stone-100); }
+.leaderboard-card.is-list-open .details-chevron { transform: rotate(180deg); }
+.leaderboard-body { padding: 12px 20px 20px; border-top: 1px solid var(--df-stone-100); }
 .leaderboard-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.profile-state { color: var(--df-stone-500); font-size: 12px; line-height: 20px; overflow-wrap: anywhere; }
+.profile-state { color: var(--df-stone-500); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .leaderboard-placeholder { grid-column: 1 / -1; padding: 12px 0 0; }
 .history-card { display: grid; gap: 14px; }
 .history-heading { flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
@@ -834,8 +844,8 @@ onUnmounted(() => {
 }
 .profile-history-list li:hover { background: var(--df-surface); }
 .record-copy { min-width: 0; }
-.record-copy h4 { margin-top: 4px; color: var(--df-ink); font: 700 14px/20px var(--df-font-serif); overflow-wrap: anywhere; }
-.record-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
+.record-copy h4 { margin-top: 5px; color: var(--df-ink); font: 700 15px/1.5 var(--df-font-serif); overflow-wrap: anywhere; }
+.record-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--df-stone-500); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .record-meta time { color: var(--df-stone-400); }
 .status, .mode-label { padding: 2px 8px; border-radius: var(--df-radius-pill); }
 .status { color: var(--df-pro); background: var(--df-pro-light); font-weight: 600; }
@@ -843,14 +853,14 @@ onUnmounted(() => {
 .mode-label { color: var(--df-amber-800); background: var(--df-gold-light); font-weight: 500; }
 .record-actions { display: flex; flex: none; align-items: center; gap: 12px; }
 .record-rounds { display: flex; min-width: 96px; min-height: 34px; flex-direction: column; justify-content: center; text-align: right; }
-.record-rounds strong { color: var(--df-ink); font: 700 14px/20px var(--df-font-mono); }
-.record-rounds span { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; font-weight: 600; }
+.record-rounds strong { color: var(--df-ink); font: 700 15px/20px var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.record-rounds span { color: var(--df-stone-500); font-size: 12px; line-height: 1.5; font-weight: 600; }
 .open-button { display: inline-flex; align-items: center; justify-content: center; min-width: 96px; height: 34px; padding: 0 12px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-pro-light); font-weight: 600; text-decoration: none; }
 .open-button:enabled:hover, a.open-button:hover { border-color: var(--df-red-400); color: var(--df-red-700); background: var(--df-red-100); }
 .open-button:disabled { color: var(--df-stone-500); border-color: var(--df-stone-200); background: var(--df-stone-50); }
-.pagination { flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--df-stone-100); color: var(--df-stone-500); font-size: 12px; line-height: 16px; }
+.pagination { flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--df-stone-100); color: var(--df-stone-500); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .pagination-actions { gap: 6px; }
-.page-button { padding-block: 4px; font-weight: 400; }
+.page-button { min-height: 32px; padding-block: 5px; font-weight: 500; }
 .page-button:disabled { opacity: .4; }
 
 @media (min-width: 640px) {
@@ -877,7 +887,7 @@ onUnmounted(() => {
 .elo-chart { margin: 16px 0 0; text-align: center; color: var(--df-stone-600); }
 .elo-chart svg { display: block; width: 100%; height: 205px; overflow: visible; }
 .chart-lines { stroke: var(--df-stone-200); stroke-width: 1; stroke-dasharray: 3 5; }
-.chart-axis-label { fill: var(--df-stone-400); font: 500 10px var(--df-font-mono); }
+.chart-axis-label { fill: var(--df-stone-400); font: 500 11px var(--df-font-mono); font-variant-numeric: tabular-nums; }
 .chart-area { stroke: none; animation: chart-area-in .9s ease-out both; }
 .chart-trend {
   fill: none;
@@ -904,15 +914,15 @@ onUnmounted(() => {
 .chart-guide { stroke: var(--df-stone-300); stroke-width: 1; stroke-dasharray: 3 4; }
 .chart-tooltip { pointer-events: none; }
 .chart-tooltip rect { fill: var(--df-surface); stroke: var(--df-stone-200); filter: drop-shadow(0 8px 18px rgb(58 42 30 / .18)); }
-.tooltip-date { fill: var(--df-stone-500); font: 500 10px var(--df-font-mono); }
-.tooltip-value { fill: var(--df-ink); font: 700 14px var(--df-font-mono); }
-.tooltip-delta { fill: var(--df-jade); font-size: 10px; font-weight: 600; }
+.tooltip-date { fill: var(--df-stone-500); font: 500 11px var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.tooltip-value { fill: var(--df-ink); font: 700 14px var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.tooltip-delta { fill: var(--df-jade); font-size: 11px; font-weight: 600; }
 .tooltip-delta.down { fill: var(--df-pro); }
 @keyframes chart-trend-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes chart-area-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes chart-point-in { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: scale(1); } }
-.elo-chart figcaption { margin-top: 4px; color: var(--df-stone-500); font-size: 11px; }
-.rank-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--df-stone-200); border-radius: 12px; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.elo-chart figcaption { margin-top: 6px; color: var(--df-stone-500); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rank-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; min-width: 0; padding: 11px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); transition: border-color .15s, background-color .15s, box-shadow .15s; }
 .rank-entry.podium { background: linear-gradient(to right, color-mix(in srgb, var(--df-gold-light) 55%, var(--df-surface)), var(--df-surface)); }
 .rank-entry.own { border-color: var(--df-amber-500); background: var(--df-gold-light); box-shadow: 0 0 0 1px rgb(214 168 88 / .35); }
 .rank-slot { display: grid; flex: none; place-items: center; width: 34px; }
@@ -922,7 +932,7 @@ onUnmounted(() => {
 .rank-2 { background: linear-gradient(135deg, #b8bcc2, #8f959d); }
 .rank-3 { background: linear-gradient(135deg, #c98a55, #a9663a); }
 .rank-identity { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.rank-identity small { display: block; color: var(--df-stone-600); }
+.rank-identity small { display: block; margin-top: 2px; color: var(--df-stone-600); font-size: 12px; font-variant-numeric: tabular-nums; }
 .rank-entry a, .record-actions a { text-decoration: none; }
 .profile-view a { color: var(--df-ink); }
 .profile-view a:hover { color: var(--df-pro); }
@@ -943,7 +953,7 @@ onUnmounted(() => {
 .upload-button:hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
 .upload-button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .upload-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
-.avatar-preview { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--df-stone-200); border-radius: 12px; color: var(--df-stone-500); background: var(--df-paper); font-size: 11px; }
+.avatar-preview { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); color: var(--df-stone-500); background: var(--df-inset-bg); font-size: 12px; }
 .preview-portrait { width: 42px !important; height: 42px !important; border-radius: 12px !important; font-size: 20px !important; }
 .form-error { margin: 0; padding: 8px 10px; border-radius: 8px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; }
 .profile-controls { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }

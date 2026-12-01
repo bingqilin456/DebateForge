@@ -1,0 +1,40 @@
+# 思弈阁 2C2G 单机 MySQL 8.4 低内存配置。
+# 挂载到 /etc/mysql/conf.d/10-siyige-2c2g.cnf，由官方镜像自带的 my.cnf 自动 include。
+
+[mysqld]
+# --- 内存裁剪：2GB 主机给 MySQL 的硬预算约 768MB ---
+# performance_schema 常驻数百 MB 采集结构，2C2G 用不到，直接关闭。
+performance_schema = OFF
+# X Protocol（33060）无业务用途，关闭插件省常驻内存。
+mysqlx = OFF
+
+# 缓冲池是 MySQL 内存大头：256MB 足以承载单机小站点的热数据集，
+# 剩余内存留给连接线程、临时表与 Go 应用。
+innodb_buffer_pool_size = 256M
+innodb_log_buffer_size = 8M
+# 单机小站点并发有限，60 个连接足够；超出时排队比 OOM 更安全。
+max_connections = 60
+table_open_cache = 400
+thread_cache_size = 16
+# 排序/去重临时表超过该值会落盘，避免小内存被大查询吃满。
+tmp_table_size = 16M
+max_heap_table_size = 16M
+
+# --- 小硬盘与 I/O 策略 ---
+# 生产备份策略是宿主机 cron 每日逻辑加密备份（deploy/scripts/backup-daily.sh），
+# 不依赖 binlog 做时间点恢复；关闭 binlog 可省下持续写入、磁盘与 fsync 开销。
+# 若将来确实需要 PITR，改用下面两行并重新评估磁盘：
+#   binlog_expire_logs_seconds = 259200
+#   max_binlog_size = 64M
+skip-log-bin
+
+# --- 字符集、时区与解析 ---
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci
+# API 时间统一 UTC，数据库会话也固定 UTC，避免宿主机时区漂移。
+default-time-zone = '+00:00'
+# 只允许 IP 连接（容器内网），关闭反向 DNS 解析，省去每次连接的解析开销。
+skip-name-resolve = ON
+
+[client]
+default-character-set = utf8mb4

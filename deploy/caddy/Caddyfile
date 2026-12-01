@@ -1,0 +1,112 @@
+# 思弈阁生产边缘配置（Caddy 2 + 全自动 HTTPS）。
+# 仅由 deploy/compose.prod.yaml 的 edge 服务加载；镜像内路径 /etc/caddy/Caddyfile。
+
+{
+	# 管理接口只留在容器回环，供健康检查与 caddy reload 使用，不对外发布。
+	admin 127.0.0.1:2019
+	# Let's Encrypt 不强制邮箱；需要到期提醒时设置 ACME_EMAIL 并取消下一行注释。
+	# email {$ACME_EMAIL}
+}
+
+# 站点地址来自环境变量。使用裸域名（无 http://）时 Caddy 自动申请
+# 并续期 Let's Encrypt 证书，同时把 :80 的明文请求 308 跳转到 HTTPS。
+{$SITE_HOST} {
+	root * /srv
+
+	# 基础安全响应头。header 指令先于各 handle 执行，因此覆盖 API 与静态响应。
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+	}
+
+	# 1. 拒绝原始 URI 中的点段路径穿越。
+	#    Caddy 会先把路径归一化，所以必须检查未归一化的原始 URI。
+	#    %2e 用小写形式比较，覆盖 %2E / %2e 及其混合组合。
+	@traversal expression <<CEL
+		{http.request.uri}.lowerAscii().contains("%2e") ||
+		{http.request.uri.path}.contains("/./") ||
+		{http.request.uri.path}.contains("/../") ||
+		{http.request.uri.path}.startsWith("../") ||
+		{http.request.uri.path}.endsWith("/..")
+	CEL
+	handle @traversal {
+		respond 404
+	}
+
+	# 2. 屏蔽容器内部探针路径；业务健康只看 /api/health/live|ready。
+	@internal_health path /health /health/*
+	handle @internal_health {
+		respond 404
+	}
+
+	# 3. SSE 流式轮次：关闭响应缓冲，单独放宽等待上游响应头的超时。
+	#    该正则只匹配 turns/stream，其余 /api/ 路由走下面的通用规则。
+	@turns_stream path_regexp turns_stream ^/api/v1/debates/[0-9]+/turns/stream$
+	handle @turns_stream {
+		# 请求体上限与普通 API 一致：仍由 Go 处理 32KiB 以内的业务校验，
+		# 边缘只挡住明显超限的请求。
+		request_body {
+			max_size 64KiB
+		}
+		reverse_proxy app:8080 {
+			# -1 关闭缓冲，逐字下发事件；否则浏览器只能等到整段结束。
+			flush_interval -1
+			# 只信任边缘重写的单一客户端地址；清掉客户端自带的转发头。
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+			header_up -Forwarded
+			transport http {
+				# 长于 Go 侧 60 秒业务预算与 15 秒心跳间隔。
+				response_header_timeout 75s
+			}
+		}
+	}
+
+	# 4. 普通 API 与 /api/health/*：68s 响应头超时，与 Nginx 旧配置保持一致。
+	@api path /api /api/*
+	handle @api {
+		request_body {
+			max_size 64KiB
+		}
+		reverse_proxy app:8080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+			header_up -Forwarded
+			transport http {
+				response_header_timeout 68s
+			}
+		}
+	}
+
+	# 5. 带哈希的静态资源：长缓存 + zstd/gzip 压缩。
+	handle /assets/* {
+		encode zstd gzip
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle /index.html {
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# 6. 其余路径按 SPA 回落到 /index.html；回落响应同样禁止缓存。
+	handle {
+		try_files {path} /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# 7. 把 request_body 的 413 转成受控 JSON，避免 Caddy 默认纯文本错误页。
+	handle_errors {
+		@too_large expression {http.error.status_code} == 413
+		handle @too_large {
+			header Content-Type application/json
+			header Cache-Control "no-store"
+			respond `{"error":{"code":"request_too_large","message":"请求体超过限制"}}` 413
+		}
+	}
+}

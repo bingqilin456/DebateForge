@@ -455,7 +455,7 @@ paths:
       operationId: submitTurn
       summary: 按会话赛制提交轮次或重放结果
       description: 校验会话所有权，round_no = completed_rounds + 1，轮数上限由会话 mode 决定（standard_4 为 4，quick_3 为 3）；越界返回 409 round_conflict，最后一轮完整 AI 回复落库后会话 status 置为 completed。相同 UUID、轮号和原文重放不再调用模型或消耗生成额度；不同内容/轮号为 idempotency_conflict，失败重放为 turn_failed，新键抢占同轮为
-        round_conflict。新尝试短事务认领、保存原文及 attempt_version=1，事务外调用模型，按状态和版本写回。每用户每分钟 6 次、每天最多 20 次尝试（失败也计入）；单用户并发 1、全局
+        round_conflict。新尝试短事务认领、保存原文及 attempt_version=1，事务外调用模型，按状态和版本写回。每用户每分钟 6 次、每天最多 40 次尝试（失败也计入）；单用户并发 1、全局
         2。请求预算 60 秒、模型 45 秒；前端超时 70 秒。
       tags:
       - 辩论
@@ -858,7 +858,7 @@ paths:
     post:
       operationId: generateOrRetrySummary
       summary: 生成或显式重试结构化总结
-      description: 仅允许 status=completed（已完成该会话 mode 的全部轮次）的会话生成总结，未完成辩论返回 409 round_conflict；共享用户分钟防刷（6 次/分）、每日生成额度（20 次/日）及模型并发槽（1/用户、2/进程）。首次生成成功返回 201，已完成重放返回 200（不调模型），进行中返回 202。失败后 retry=false 不调模型并返回 200（failed 状态）；须显式传 retry=true 且 expected_attempt_version 匹配才认领重试并 attempt_version+1，版本不匹配返回 409 attempt_version_conflict；not_started 时传 retry=true 返回 400。
+      description: 仅允许 status=completed（已完成该会话 mode 的全部轮次）的会话生成总结，未完成辩论返回 409 round_conflict；共享用户分钟防刷（6 次/分）、每日生成额度（40 次/日）及模型并发槽（1/用户、2/进程）。首次生成成功返回 201，已完成重放返回 200（不调模型），进行中返回 202。失败后 retry=false 不调模型并返回 200（failed 状态）；须显式传 retry=true 且 expected_attempt_version 匹配才认领重试并 attempt_version+1，版本不匹配返回 409 attempt_version_conflict；not_started 时传 retry=true 返回 400。
       tags:
       - 辩论
       x-implementation-status: implemented

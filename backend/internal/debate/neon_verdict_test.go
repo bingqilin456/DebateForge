@@ -2,6 +2,7 @@ package debate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -182,7 +183,7 @@ func TestNeonVerdictSettleOnlyWhenPanelComplete(t *testing.T) {
 	}
 }
 
-func TestNeonVerdictPromptUsesChineseSideLabels(t *testing.T) {
+func TestNeonVerdictPromptUsesBlindChineseSideLabels(t *testing.T) {
 	for _, tc := range []struct {
 		stance   string
 		userSide string
@@ -194,34 +195,47 @@ func TestNeonVerdictPromptUsesChineseSideLabels(t *testing.T) {
 		detail := Detail{
 			Debate: Debate{TopicTitleSnapshot: "是否应当延长图书馆开放时间", UserStance: tc.stance},
 			Turns: []Turn{{RoundNo: 1, Messages: []Message{
-				{Role: "user", Content: "我方第一轮完整辩词。"},
-				{Role: "assistant", Content: "AI 对手第一轮完整辩词。"},
+				{Role: "user", Content: "第一段发言。"},
+				{Role: "assistant", Content: "第二段发言。"},
 			}}},
 		}
 		data := neonVerdictPromptDataFor(detail, "论据")
-		if data.UserSide != tc.userSide || data.AISide != tc.aiSide {
-			t.Fatalf("stance=%s sides = %q/%q, want %q/%q", tc.stance, data.UserSide, data.AISide, tc.userSide, tc.aiSide)
-		}
 		if len(data.Transcript) != 2 {
 			t.Fatalf("stance=%s transcript = %+v", tc.stance, data.Transcript)
 		}
-		if data.Transcript[0].Side != tc.userSide || data.Transcript[0].Party != "我方" ||
-			data.Transcript[0].Content != "我方第一轮完整辩词。" {
+		if data.Transcript[0].Side != tc.userSide || data.Transcript[0].Content != "第一段发言。" {
 			t.Fatalf("user transcript lost side labels: %+v", data.Transcript[0])
 		}
-		if data.Transcript[1].Side != tc.aiSide || data.Transcript[1].Party != "AI 对手" ||
-			data.Transcript[1].Content != "AI 对手第一轮完整辩词。" {
+		if data.Transcript[1].Side != tc.aiSide || data.Transcript[1].Content != "第二段发言。" {
 			t.Fatalf("assistant transcript lost side labels: %+v", data.Transcript[1])
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"user_side", "ai_side", "我方", "AI 对手"} {
+			if strings.Contains(string(raw), forbidden) {
+				t.Fatalf("盲审输入泄露了身份标识 %q: %s", forbidden, string(raw))
+			}
 		}
 	}
 	for _, want := range []string{
-		"每条发言都会标明「正方」或「反方」",
-		"属于「我方」还是「AI 对手」",
+		"盲审",
+		"严禁以字数篇幅长短",
 		"必须使用「正方」「反方」指代双方",
-		"严禁出现英文 user 或 assistant",
+		"严禁出现英文 user、assistant",
 	} {
 		if !strings.Contains(neonVerdictJudgeRubric, want) {
 			t.Fatalf("裁判系统提示词缺少约束 %q:\n%s", want, neonVerdictJudgeRubric)
 		}
+	}
+	blindJSON := `{"pro":[88,86,84,82,80],"con":[79,78,77,76,75],"reason":"正方立论更稳。"}`
+	proOut, err := parseNeonJudgeOutputForStance(blindJSON, "pro")
+	if err != nil || proOut.User[0] != 88 || proOut.Assistant[0] != 79 {
+		t.Fatalf("pro stance mapping failed: %+v err=%v", proOut, err)
+	}
+	conOut, err := parseNeonJudgeOutputForStance(blindJSON, "con")
+	if err != nil || conOut.User[0] != 79 || conOut.Assistant[0] != 88 {
+		t.Fatalf("con stance mapping failed: %+v err=%v", conOut, err)
 	}
 }

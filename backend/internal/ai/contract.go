@@ -213,6 +213,9 @@ type Request struct {
 	Opening bool
 	// OpeningContent 是本场已完成的正方一辩开篇立论，仅作为后续生成背景注入。
 	OpeningContent string
+	// AISpeaksAfterOpening 表示用户持反方且正方先发言：开篇立论已由正方一辩完成，
+	// 用户第 k 轮发言之后由 AI 以正方第 k+1 辩的身份回应。
+	AISpeaksAfterOpening bool
 	// Training 非空表示本次是产品 V2 训练赛的 AI 发言步骤。
 	Training *TrainingContext
 }
@@ -244,6 +247,10 @@ type Usage struct {
 	PromptTokens     TokenCount
 	CompletionTokens TokenCount
 	TotalTokens      TokenCount
+	// PromptCacheHitTokens 是供应商报告的命中提示词缓存的输入 token 数。
+	// DeepSeek 在顶层返回 prompt_cache_hit_tokens，OpenAI 在
+	// prompt_tokens_details.cached_tokens 中返回；未知时保持 Unknown。
+	PromptCacheHitTokens TokenCount
 }
 
 // Metadata 是可供持久化和排障的受控元数据；不含发言、Key、拒答原文或供应商原始正文。

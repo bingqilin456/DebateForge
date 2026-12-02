@@ -243,16 +243,18 @@ watch(detail, value => {
   if (!value) return
   const debate = value.debate
   if (debate.id !== loadedSessionId) openingError.value = ''
+  if (debate.id !== loadedSessionId) {
+    loadedSessionId = value.debate.id
+    for (const turn of value.turns) {
+      clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
+    }
+    addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
+  }
+  // 先让“会话已就绪”落日志，再记录正方自动开篇。
   if (debate.user_stance === 'con' && debate.pro_speaks_first && debate.opening_status === 'pending'
     && openingRequestedFor !== debate.id) {
     void requestOpening()
   }
-  if (debate.id === loadedSessionId) return
-  loadedSessionId = value.debate.id
-  for (const turn of value.turns) {
-    clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
-  }
-  addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
 }, { immediate: true })
 
 async function requestOpening() {
@@ -338,7 +340,6 @@ async function submit() {
   followFeed.value = true
   timing.value = { round, start: performance.now(), first: 0, elapsed: 0 }
   addLog(`第 ${round} 轮提交发言（${[...content].length} 字）`)
-  addLog('教练扫描：开始生成本轮批注与攻防建议')
   await nextTick()
   await scrollFeedToBottom()
   try {
@@ -359,6 +360,7 @@ async function submit() {
     optimistic.value = null
     const completed = turn.status === 'completed'
     addLog(completed ? `第 ${round} 轮已保存，AI 流式响应结束` : `第 ${round} 轮状态待确认，可查询会话`)
+    addLog('教练扫描：开始生成本轮批注与攻防建议')
   }
 }
 
@@ -479,12 +481,22 @@ function toggleTimer() {
   }, 1000)
 }
 
+function replyRound(role: MessageRole, round: number) {
+  const debate = detail.value?.debate
+  if (role !== 'assistant' || debate?.user_stance !== 'con' || !debate.pro_speaks_first) return round
+  return Math.min(debate.total_rounds, round + 1)
+}
+
 function messageLabel(role: MessageRole, round: number) {
   const stance = role === 'user' ? detail.value?.debate.user_stance : detail.value?.debate.ai_stance
   const side = stance === 'pro' ? '正方' : '反方'
   const name = role === 'user' ? '我方' : detail.value ? AI_STYLE_LABELS[detail.value.debate.ai_style] : 'AI 对手'
-  const speaker = ['一辩', '二辩', '三辩', '四辩'][round - 1] ?? ''
+  const speaker = ['一辩', '二辩', '三辩', '四辩'][replyRound(role, round) - 1] ?? ''
   return `${side}${speaker}（${name}）`
+}
+
+function messageStage(role: MessageRole, round: number) {
+  return stageItems.value[replyRound(role, round) - 1]?.short ?? ''
 }
 
 function localTime(value: string) {
@@ -686,7 +698,7 @@ onUnmounted(() => {
                   <div class="message-heading">
                     <div>
                       <span class="message-label" :title="message.role === 'assistant' ? 'AI 回复 · 仅供练习参考' : undefined">{{ messageLabel(message.role, turn.round_no) }}</span>
-                      <span class="message-stage">第 {{ turn.round_no }} 轮 · {{ stageItems[turn.round_no - 1]?.short }}</span>
+                      <span class="message-stage">第 {{ turn.round_no }} 轮 · {{ messageStage(message.role, turn.round_no) }}</span>
                     </div>
                     <time :datetime="message.created_at">{{ localTime(message.created_at) }}</time>
                   </div>
@@ -747,7 +759,7 @@ onUnmounted(() => {
               <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="AI 实时回复" :aria-busy="streaming">
                 <div class="stream-heading">
                   <span class="message-label">AI 对手</span>
-                  <span class="stream-stage">第 {{ streamRound }} 轮 · 正在回应</span>
+                  <span class="stream-stage">第 {{ streamRound }} 轮 · {{ messageStage('assistant', streamRound ?? 1) }} · 正在回应</span>
                   <button type="button" class="stream-stop" data-stop-stream :disabled="props.auth.state.pending" @click="panel.cancelStream">
                     停止
                   </button>
@@ -976,11 +988,11 @@ onUnmounted(() => {
               </template>
             </div>
             <div v-show="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel" aria-labelledby="arena-tab-stream">
-              <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog" :engine-label="engineLabel">
+              <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog" :engine-label="engineLabel" :live="Boolean(timing)">
                 {{ notice || (streaming ? 'AI 正在生成回复…' : `已完成 ${detail?.debate.completed_rounds ?? 0} / ${detail?.debate.total_rounds ?? 0} 轮`) }}
               </ArenaProgress>
               <p class="muted">{{ streamStatus }}</p>
-              <details v-if="detail" class="tactical-hints" :open="detail.turns.length === 0">
+              <details v-if="detail && detail.debate.status !== 'completed'" class="tactical-hints" :open="detail.turns.length === 0">
                 <summary>
                   <strong><ArenaIcon name="lightbulb" :size="14" />第 {{ nextRound ?? detail.debate.completed_rounds }} 轮攻防锦囊</strong>
                   <span class="tactical-grow">点击锦囊可填入输入框</span>
@@ -1004,6 +1016,11 @@ onUnmounted(() => {
                 <p v-else class="tactical-empty">{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或让 AI 生成本轮提示。' }}</p>
                 <p v-if="arenaError" class="tactical-error" role="status">{{ arenaError }}</p>
               </details>
+              <div v-else-if="detail" class="post-match-card" data-post-match>
+                <strong><ArenaIcon name="trophy" :size="14" />本场已收官</strong>
+                <p>赛中攻防锦囊已停止更新，发言原文、批注与深度复盘仍可回看。</p>
+                <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 →</a>
+              </div>
             </div>
           </div>
         </aside>

@@ -70,6 +70,13 @@ func (s *testStore) Complete(_ context.Context, _ uint64, _ Debate, _ Turn, _ ai
 	d.Turns[0].Status = "completed"
 	return d, nil
 }
+func (s *testStore) CompleteUserOnly(_ context.Context, _ uint64, _ Debate, _ Turn, _ bool) (Detail, error) {
+	s.completed = true
+	d := sample()
+	d.Debate.CompletedRounds = 1
+	d.Turns[0].Status = "completed"
+	return d, nil
+}
 func (s *testStore) Fail(c context.Context, _ uint64, _ Debate, t Turn, code string, _ ai.Usage, _ ai.Metadata) (Turn, error) {
 	s.failContext = c.Err()
 	s.failCode = code
@@ -220,9 +227,14 @@ func (m *memoryStore) Create(_ context.Context, uid uint64, in CreateInput) (Deb
 		AIStyle:                  in.AIStyle,
 		Status:                   "active",
 		CompletedRounds:          0,
+		ProSpeaksFirst:           true,
 		CreatedAt:                now,
 		UpdatedAt:                now,
 	}
+	if in.ProSpeaksFirst != nil {
+		d.ProSpeaksFirst = *in.ProSpeaksFirst
+	}
+	d.OpeningStatus = OpeningStatusFor(in.UserStance, d.ProSpeaksFirst)
 	if in.CustomTopic != nil {
 		// 自定义题没有题库实体：topic_id 保持 nil，快照保存用户原文。
 		d.TopicTitleSnapshot = in.CustomTopic.Title
@@ -410,6 +422,42 @@ func (m *memoryStore) Complete(_ context.Context, uid uint64, d Debate, t Turn, 
 		Content:   result.Content,
 		CreatedAt: m.now().UTC(),
 	})
+	turns[idx] = cur
+	m.turns[d.ID] = turns
+	curDebate.CompletedRounds = t.RoundNo
+	if curDebate.CompletedRounds >= testRounds(curDebate.Mode) {
+		curDebate.Status = "completed"
+	}
+	curDebate.UpdatedAt = m.now().UTC()
+	m.debates[d.ID] = curDebate
+	return Detail{Debate: curDebate, Turns: []Turn{cur}}, nil
+}
+
+func (m *memoryStore) CompleteUserOnly(_ context.Context, uid uint64, d Debate, t Turn, eligible bool) (Detail, error) {
+	curDebate, ok := m.debates[d.ID]
+	if !ok || curDebate.UserID != uid {
+		return Detail{}, ErrNotFound
+	}
+	turns := m.turns[d.ID]
+	idx := -1
+	for i := range turns {
+		if turns[i].ID == t.ID {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return Detail{}, ErrRoundConflict
+	}
+	cur := turns[idx]
+	if cur.Status != "generating" || cur.AttemptVersion != t.AttemptVersion || curDebate.Status != "active" ||
+		curDebate.CompletedRounds != t.RoundNo-1 || !curDebate.FinalRoundUserOnly(t.RoundNo) {
+		return Detail{}, ErrRoundConflict
+	}
+	cur.Status = "completed"
+	cur.ErrorCode = nil
+	cur.LeaseExpiresAt = nil
+	cur.AnnotationEligible = eligible
 	turns[idx] = cur
 	m.turns[d.ID] = turns
 	curDebate.CompletedRounds = t.RoundNo

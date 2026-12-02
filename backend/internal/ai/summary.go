@@ -168,22 +168,29 @@ func normalizeSummaryMessages(req SummaryRequest) ([]PromptMessage, error) {
 			if err := validateText("历史用户发言", turn.UserContent, MaxUserContentCodepoints); err != nil {
 				return nil, err
 			}
-			if err := validateText("历史 AI 回复", turn.AssistantContent, MaxUserContentCodepoints); err != nil {
-				return nil, err
+			// 只有最后一轮允许没有 AI 回复：用户反方结辩后不再追加第 N+1 次发言。
+			if turn.AssistantContent == "" && i != rounds-1 {
+				return nil, invalidInput("只有最后一轮可以缺少 AI 回复")
 			}
-			fromTurns = append(fromTurns,
-				PromptMessage{Role: RoleUser, Content: turn.UserContent},
-				PromptMessage{Role: RoleAssistant, Content: turn.AssistantContent},
-			)
+			if turn.AssistantContent != "" {
+				if err := validateText("历史 AI 回复", turn.AssistantContent, MaxUserContentCodepoints); err != nil {
+					return nil, err
+				}
+			}
+			fromTurns = append(fromTurns, PromptMessage{Role: RoleUser, Content: turn.UserContent})
+			if turn.AssistantContent != "" {
+				fromTurns = append(fromTurns, PromptMessage{Role: RoleAssistant, Content: turn.AssistantContent})
+			}
 		}
 	}
 
 	var fromMessages []PromptMessage
 	if len(req.Messages) > 0 {
-		if len(req.Messages) != messageCount {
-			return nil, invalidInput(fmt.Sprintf("总结必须恰好包含 %d 条有序消息", messageCount))
+		// 反方结辩场次少最后一条 assistant，因此允许 2N 或 2N-1 条。
+		if len(req.Messages) != messageCount && len(req.Messages) != messageCount-1 {
+			return nil, invalidInput(fmt.Sprintf("总结必须包含 %d 或 %d 条有序消息", messageCount-1, messageCount))
 		}
-		fromMessages = make([]PromptMessage, messageCount)
+		fromMessages = make([]PromptMessage, len(req.Messages))
 		for i, msg := range req.Messages {
 			wantRole := RoleUser
 			field := "历史用户发言"
@@ -205,6 +212,9 @@ func normalizeSummaryMessages(req SummaryRequest) ([]PromptMessage, error) {
 	}
 
 	if fromTurns != nil && fromMessages != nil {
+		if len(fromTurns) != len(fromMessages) {
+			return nil, invalidInput("Turns 与 Messages 内容不一致")
+		}
 		for i := range fromTurns {
 			if fromTurns[i] != fromMessages[i] {
 				return nil, invalidInput("Turns 与 Messages 内容不一致")

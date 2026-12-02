@@ -535,6 +535,7 @@ const chartLabel = computed(() => (
   box-shadow: var(--df-card-shadow);
   font-family: var(--df-font-body);
   font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
 .activity-card :is(h3, p, dl, dd) { margin: 0; }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
@@ -602,7 +603,9 @@ const chartLabel = computed(() => (
   grid-template-columns: 18px minmax(0, 1fr);
   gap: 6px;
   margin-top: 16px;
+  /* 100cqi 为卡片内容宽；扣除星期轴 18px、列间距 6px 与 52 个格间距。 */
   --cell: 11px;
+  --cell: clamp(11px, calc((100cqi - 180px) / 53), 17px);
   --cell-gap: 3px;
 }
 .weekday-axis {
@@ -675,8 +678,7 @@ const chartLabel = computed(() => (
   align-items: center;
   justify-content: flex-end;
   gap: 3px;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   margin-top: 6px;
   color: var(--df-stone-400);
   font-size: 11px;

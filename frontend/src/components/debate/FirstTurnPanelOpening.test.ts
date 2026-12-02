@@ -108,6 +108,13 @@ it('反方持方自动请求一次正方开篇，生成中禁用首轮发送，�
   expect(openingCalls).toBe(1)
   expect(host.textContent).toContain('正方一辩（AI）')
   expect(host.textContent).toContain('正在立论')
+  const progressLog = host.querySelector('[data-progress-log]')?.textContent ?? ''
+  const readyAt = progressLog.indexOf('会话已就绪')
+  const openingAt = progressLog.indexOf('正方一辩（AI）开始开篇立论')
+  expect(readyAt).toBeGreaterThanOrEqual(0)
+  expect(openingAt).toBeGreaterThanOrEqual(0)
+  // 最新在前：开篇日志应出现在“会话已就绪”之前。
+  expect(openingAt).toBeLessThan(readyAt)
 
   const textarea = host.querySelector<HTMLTextAreaElement>('#first-content')!
   textarea.value = '我的反击'
@@ -147,4 +154,30 @@ it('开篇失败时提供重试入口，重试成功后恢复可直接反击', a
   retry.click()
   await vi.waitFor(() => expect(host.querySelector('[data-opening-content]')?.textContent).toContain('重试后的正方立论'))
   expect(attempts).toBe(2)
+})
+
+it('反方先手局 AI 回复显示正方二辩与攻辩环节，不重复开篇立论', async () => {
+  const current: DebateDetail = {
+    debate: debate({ opening_status: 'completed', opening_content: '正方开篇原文', completed_rounds: 1 }),
+    turns: [{
+      id: '9', round_no: 1, client_request_id: '550e8400-e29b-41d4-a716-446655440009',
+      status: 'completed', attempt_version: 1, error_code: null,
+      messages: [
+        { id: '10', role: 'user', content: '反方一辩立论', created_at: time },
+        { id: '11', role: 'assistant', content: '正方二辩攻辩回应', created_at: time },
+      ],
+    }],
+    summary_status: { status: 'not_started', attempt_version: null },
+  }
+  mockBase(async () => { throw new Error('本局开篇已完成，不应再次请求') }, () => current)
+
+  await mount()
+  await vi.waitFor(() => expect(host.querySelector('[data-opening-content]')).not.toBeNull())
+  const user = host.querySelector('[data-message-id="10"] .message-label')!
+  const assistant = host.querySelector('[data-message-id="11"] .message-label')!
+  const assistantStage = host.querySelector('[data-message-id="11"] .message-stage')!
+  expect(user.textContent).toContain('反方一辩')
+  expect(assistant.textContent).toContain('正方二辩')
+  expect(assistantStage.textContent).toContain('攻辩')
+  expect(assistantStage.textContent).not.toContain('立论')
 })

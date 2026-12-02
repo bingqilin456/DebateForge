@@ -388,13 +388,17 @@ onUnmounted(() => {
             <span>当前选中原文</span>
           </div>
           <div class="inspect-block quote-box">
-            <span class="block-kicker">原文定位</span>
-            <blockquote>
-              <button v-if="selectedAnnotation.message_id" type="button" data-inspector-locate @click="locateSelectedAnnotation">
-                <SafeMarkdown :content="`“${selectedAnnotation.quote}”`" inline />
-                <span class="quote-locate-cue">定位原文 ↗</span>
+            <div class="quote-heading">
+              <span class="block-kicker">原文定位</span>
+              <button v-if="selectedAnnotation.message_id" type="button" class="quote-locate-link" data-inspector-locate @click="locateSelectedAnnotation">
+                定位原文 ↗
               </button>
-              <template v-else>“{{ selectedAnnotation.quote }}”</template>
+            </div>
+            <blockquote>
+              <button v-if="selectedAnnotation.message_id" type="button" @click="locateSelectedAnnotation">
+                <SafeMarkdown :content="`“${selectedAnnotation.quote.trim()}”`" inline />
+              </button>
+              <template v-else>“{{ selectedAnnotation.quote.trim() }}”</template>
             </blockquote>
           </div>
           <div class="inspect-block diagnosis">
@@ -541,10 +545,13 @@ onUnmounted(() => {
 .badge-threat { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
 .inspect-block { display: grid; gap: 8px; padding: 12px 13px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); }
 .block-kicker { display: inline-flex; align-items: center; gap: 5px; color: var(--df-stone-500); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.quote-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .quote-box blockquote { margin: 0; color: var(--df-ink); font-size: 13px; font-style: italic; line-height: 1.75; overflow-wrap: anywhere; }
-.quote-box button { position: relative; display: block; width: 100%; padding: 7px 76px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; font-style: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.quote-box blockquote button { display: block; width: 100%; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; font-style: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background-color .15s; }
 .quote-box button:hover, .quote-box button:focus-visible { border-color: var(--df-blue-200); outline: 0; background: var(--df-con-light); }
-.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 2px 6px; border-radius: 999px; color: var(--df-con); background: var(--df-surface); font-size: 11px; font-style: normal; font-weight: 700; white-space: nowrap; }
+.quote-locate-link { flex: none; padding: 2px 8px; border: 1px solid var(--df-blue-200); border-radius: 999px; color: var(--df-con); background: var(--df-surface); font: 700 11px/1.5 var(--df-font-body); white-space: nowrap; cursor: pointer; transition: background-color .15s; }
+.quote-locate-link:hover { background: var(--df-con-light); }
+.quote-locate-link:focus-visible { outline: 2px solid var(--df-con); outline-offset: 2px; }
 .diagnosis p, .diagnosis :deep(.safe-markdown) { margin: 0; color: var(--df-stone-600); font-size: 13px; line-height: 1.75; }
 .inspector-suggestion { border-color: var(--df-teal-200); color: var(--df-jade); background: var(--df-jade-light); }
 .inspector-suggestion .block-kicker { color: var(--df-jade); }

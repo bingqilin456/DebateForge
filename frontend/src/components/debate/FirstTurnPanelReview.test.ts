@@ -88,6 +88,25 @@ it('完赛收口保留原文与复盘入口', async () => {
   expect(fetcher.mock.calls.some(([input]) => /\/(review|repractice)$/.test(String(input)))).toBe(false)
 })
 
+it('完赛局隐藏赛中锦囊，侧栏改为赛后状态卡与复盘入口', async () => {
+  await mount()
+  expect(host.querySelector('.tactical-hints')).toBeNull()
+  expect(host.textContent).not.toContain('点击锦囊可填入输入框')
+  const card = host.querySelector<HTMLElement>('[data-post-match]')!
+  expect(card).not.toBeNull()
+  expect(card.textContent).toContain('本场已收官')
+  expect(card.querySelector('a[href="#review=123"]')).not.toBeNull()
+})
+
+it('历史完赛局遥测只说明实时采集，不误报为异常', async () => {
+  await mount()
+  const telemetry = host.querySelector('.telemetry-data')!
+  expect(telemetry.textContent).toContain('仅实时流式采集')
+  expect(telemetry.textContent).not.toContain('暂无计量')
+  expect(telemetry.textContent).not.toContain('暂无片段')
+  expect(telemetry.textContent).not.toContain('本场完整轨迹')
+})
+
 it('AI 工具箱默认收进 52px 停靠栏，可由入口展开并记忆状态', async () => {
   await mount()
   const toolbox = host.querySelector<HTMLElement>('[data-arena-toolbox]')!
@@ -402,9 +421,17 @@ it('发送确认落库后清理对应轮次草稿并进入下一轮', async () =
   }
   const frame = (event: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
   frame('start', { turn_id: '9', request_id: 'ui' })
+  expect(host.textContent).not.toContain('教练扫描：开始生成本轮批注与攻防建议')
   frame('done', { turn, completed_rounds: 1, status: 'active' })
   controller.close()
   await vi.waitFor(() => expect(sessionStorage.getItem('siyige.arena.draft.123.1')).toBeNull())
   await vi.waitFor(() => expect(host.textContent).toContain('第 2 轮发言'))
+  const progressLog = host.querySelector('[data-progress-log]')?.textContent ?? ''
+  const savedAt = progressLog.indexOf('第 1 轮已保存')
+  const coachAt = progressLog.indexOf('教练扫描：开始生成本轮批注与攻防建议')
+  expect(savedAt).toBeGreaterThanOrEqual(0)
+  expect(coachAt).toBeGreaterThanOrEqual(0)
+  // 最新在前：教练扫描应排在本轮保存日志之前（即更晚发生）。
+  expect(coachAt).toBeLessThan(savedAt)
   expect(host.querySelector<HTMLTextAreaElement>('#first-content')?.value).toBe('')
 })

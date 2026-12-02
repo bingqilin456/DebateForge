@@ -394,11 +394,13 @@ onUnmounted(() => {
               <span>当前选中原文</span>
             </div>
             <div class="inspect-block quote-box">
-              <span class="block-kicker">原文定位</span>
+              <div class="quote-heading">
+                <span class="block-kicker">原文定位</span>
+                <button type="button" class="quote-locate-link" @click.stop="locateNote(selectedNote)">定位原文 ↗</button>
+              </div>
               <blockquote>
                 <button type="button" class="quote-link" @click.stop="locateNote(selectedNote)">
-                  <SafeMarkdown :content="`“${selectedNote.quote}”`" inline />
-                  <span class="quote-locate-cue">定位原文 ↗</span>
+                  <SafeMarkdown :content="`“${selectedNote.quote.trim()}”`" inline />
                 </button>
               </blockquote>
             </div>
@@ -553,10 +555,13 @@ onUnmounted(() => {
 .note-label.category-ai_threat { color: var(--df-con); background: var(--df-con-light); }
 .inspect-block { display: grid; gap: 8px; padding: 12px 13px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); }
 .block-kicker { display: inline-flex; align-items: center; gap: 5px; color: var(--df-stone-500); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.quote-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .inspector-detail blockquote { margin: 0; color: var(--df-ink); font-size: 13px; font-style: italic; line-height: 1.75; overflow-wrap: anywhere; }
-.quote-link { position: relative; display: block; width: 100%; padding: 7px 76px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
+.quote-link { display: block; width: 100%; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
 .quote-link:hover, .quote-link:focus-visible { border-color: var(--df-blue-200); outline: 0; color: var(--df-pro); background: var(--df-con-light); }
-.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 2px 6px; border-radius: 999px; color: var(--df-con); background: var(--df-surface); font-size: 11px; font-style: normal; font-weight: 700; white-space: nowrap; }
+.quote-locate-link { flex: none; padding: 2px 8px; border: 1px solid var(--df-blue-200); border-radius: 999px; color: var(--df-con); background: var(--df-surface); font: 700 11px/1.5 var(--df-font-body); white-space: nowrap; cursor: pointer; }
+.quote-locate-link:hover { background: var(--df-con-light); }
+.quote-locate-link:focus-visible { outline: 2px solid var(--df-con); outline-offset: 2px; }
 .inspector-detail[role='button'] { cursor: pointer; }
 .locate-hint { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--df-stone-400); font-size: 11px; line-height: 1.6; }
 .inspector-detail p, .inspector-detail :deep(.safe-markdown) { margin: 0; color: var(--df-stone-600); font-size: 13px; line-height: 1.75; }

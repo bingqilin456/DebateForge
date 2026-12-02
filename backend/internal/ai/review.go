@@ -218,16 +218,15 @@ func reviewMessageList(req ReviewRequest) ([]ReviewMessage, error) {
 	}
 	training := req.Mode.IsTraining()
 	if !training {
-		rounds, err := RoundsFor(req.Mode)
-		if err != nil {
+		if _, err := RoundsFor(req.Mode); err != nil {
 			return nil, err
 		}
 		messageCount, err := SummaryMessageCount(req.Mode)
 		if err != nil {
 			return nil, err
 		}
-		if len(req.Messages) != messageCount {
-			return nil, invalidInput(fmt.Sprintf("复盘必须包含完整的 %d 轮共 %d 条正式消息", rounds, messageCount))
+		if len(req.Messages) != messageCount && len(req.Messages) != messageCount-1 {
+			return nil, invalidInput(fmt.Sprintf("复盘必须包含 %d 或 %d 条正式消息", messageCount-1, messageCount))
 		}
 	} else if len(req.Messages) == 0 || len(req.Messages) > TrainingMaxFreeDebateRounds*2+6 {
 		return nil, invalidInput("训练赛复盘发言数量超出范围")

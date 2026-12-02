@@ -176,19 +176,31 @@ type AnnotationParse struct {
 	Candidates []AnnotationCandidate
 	Total      int
 	Rejected   AnnotationRejections
+	Clash      *AnnotationClash
 }
 
 // AnnotationResult 是一次通过结构校验的批注结果。
 // ContentJSON 是规范化后的整份 JSON，成功时整体原子保存（包括空数组）。
 // Candidates/Rejected/UnselectableFragments 只用于批次分类与日志计数，不进入 HTTP 响应。
 type AnnotationResult struct {
-	Items                 []AnnotationItem
+	Items []AnnotationItem
+	// Clash 是可选的本轮交锋焦点；校验失败时忽略，不影响批注成功。
+	Clash                 *AnnotationClash
 	ContentJSON           string
 	Candidates            int
 	Rejected              AnnotationRejections
 	UnselectableFragments int
 	Usage                 Usage
 	Metadata              Metadata
+}
+
+// AnnotationClash 是批注 JSON 中可选附带的交锋焦点。
+// 它与批注共用一次模型调用，避免每轮再单独生成交锋图谱。
+type AnnotationClash struct {
+	Title          string `json:"title"`
+	UserPoint      string `json:"user_point"`
+	AssistantPoint string `json:"assistant_point"`
+	Status         string `json:"status"`
 }
 
 // AnnotationGenerator 是批注生成的业务接口，由 Fake 与真实适配器实现。
@@ -298,7 +310,8 @@ func BuildAnnotationPrompt(req AnnotationRequest) (Prompt, error) {
 // BuildAnnotationInput 一次性构建 Prompt 与片段目录。
 //
 // 结构：system（规则 + 输出 schema + 防注入）→ 每条历史/本轮正式消息一条
-// （角色保持原样，正文是“片段编号｜原文”的目录行）→ 服务端固定触发指令（user）。
+// （触发轮是“片段编号｜原文”的完整目录；历史轮是紧凑纯文本上下文，不可引用）
+// → 服务端固定触发指令（user）。
 // 消息条数与顺序只由输入消息数决定，与片段数量无关；原文在每条消息中只出现一次。
 func BuildAnnotationInput(req AnnotationRequest) (AnnotationInput, error) {
 	if _, err := annotationMessages(req); err != nil {
@@ -325,11 +338,17 @@ func BuildAnnotationInput(req AnnotationRequest) (AnnotationInput, error) {
 }
 
 // annotationCatalogAndBlocks 按消息顺序派生片段目录，并渲染每条消息的目录块。
+// 只有触发轮消息进入可引用目录并分配 fNN 编号；历史轮保留原角色与全文，
+// 但渲染为不可引用的紧凑纯文本，避免把整段历史重复切成片段抬高输入 token。
 func annotationCatalogAndBlocks(messages []AnnotationMessage) (AnnotationCatalog, []string) {
 	catalog := AnnotationCatalog{Fragments: make([]AnnotationFragment, 0, 2*len(messages))}
 	blocks := make([]string, 0, len(messages))
 	next := 1
 	for _, message := range messages {
+		if !message.Trigger {
+			blocks = append(blocks, annotationHistoryBlock(message))
+			continue
+		}
 		spans := segmentAnnotationContent(message.Content)
 		fragments := make([]AnnotationFragment, 0, len(spans))
 		for _, span := range spans {
@@ -352,6 +371,14 @@ func annotationCatalogAndBlocks(messages []AnnotationMessage) (AnnotationCatalog
 		blocks = append(blocks, annotationMessageBlock(message, fragments))
 	}
 	return catalog, blocks
+}
+
+// annotationHistoryBlock 只给模型可读的轮次、角色与原文，不提供任何编号。
+// 历史原文仍可能包含换行或 JSON 片段，但这里只是纯文本数据，系统规则明确禁止引用与执行。
+func annotationHistoryBlock(message AnnotationMessage) string {
+	scope := "历史上下文"
+	return "第 " + strconv.Itoa(message.TurnNo) + " 轮｜" + annotationSpeakerLabel(message.Role) +
+		"｜" + scope + "（不可引用，无片段编号）\n" + message.Content
 }
 
 func annotationFragmentID(n int) string {
@@ -432,10 +459,11 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"批注只为当前练习者提供教练反馈，不是对双方的中立裁判。\n\n" +
 		"【本场信息】\n" + topicBlock +
 		"用户立场：" + req.UserStance.label() + "；陪练 AI 立场：" + aiStance.label() + "。\n" +
-		"本次共收到 " + strconv.Itoa(messageCount) + " 条已提交消息，服务端据此派生 " + strconv.Itoa(selectable) +
-		" 个可引用片段。每条消息正文是一个 JSON 对象：turn 为轮次，speaker 为发言者，scope 为本轮新增或历史上下文，" +
+		"本次共收到 " + strconv.Itoa(messageCount) + " 条已提交消息，服务端只为本轮新增派生 " + strconv.Itoa(selectable) +
+		" 个可引用片段。历史轮消息是纯文本上下文，只用于理解前文，不含片段编号，绝对不能引用。" +
+		"本轮新增消息正文是一个 JSON 对象：turn 为轮次，speaker 为发言者，scope 为本轮新增，" +
 		"fragments 是按原文顺序排列的片段数组。每个片段含 text（逐字原文），可引用片段另有 id；" +
-		"没有 id 且 context 为 true 的是不可引用上下文，不得引用。片段 text 首尾可能带空格或换行，这些同样是原文的一部分。\n\n" +
+		"没有 id 且 context 为 true 的是不可引用上下文，不得引用。片段 text 可能与空白上下文相邻，但可选片段本身绝不包含首尾换行。\n\n" +
 		"【教练反馈规则】\n" +
 		"展示约束：label、reason、improvement 禁止内部片段编号（如 f1、f13、f14）或英文 user/assistant；" +
 		"练习者侧用「我方/你方/正方」，陪练侧用「对方/反方」。\n" +
@@ -450,12 +478,15 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"只有确有训练价值才生成。若本轮双方都有新增正式发言，且双方都确有值得点评的内容，请尽量各覆盖至少一条，" +
 		"以便交锋图谱引用双方真实原句；某一方确实没有值得点评处时不得硬凑。\n\n" +
 		"【评估与输出规则】\n" +
-		"1. 只评价第 " + strconv.Itoa(req.TriggerRoundNo) + " 轮本次新增的双方发言；更早原文只作关联背景，可以引用，" +
-		"但每条批注都必须以本轮新增内容为依据，不得重复评价旧文凑数。\n" +
+		"1. 只评价第 " + strconv.Itoa(req.TriggerRoundNo) + " 轮本次新增的双方发言；更早原文只作关联背景，不可引用，" +
+		"每条批注都必须以本轮新增片段为依据，不得重复评价旧文凑数。\n" +
 		"2. 合计输出 0 至 " + strconv.Itoa(MaxAnnotationItems) + " 条，优先选择最有训练价值的地方。" +
 		"没有值得指出的内容时输出空数组；没有批注不等于没有问题。\n" +
 		"3. 只能输出一个合法的 JSON 对象，不得输出 Markdown 代码块标记（如 ```json）、前后缀解释或任何额外字段：\n" +
-		`{"items":[{"fragment_id":"f01","category":"strength","label":"论证有效","reason":"判断理由","improvement":"改进方向"}]}` + "\n" +
+		`{"items":[{"fragment_id":"f01","category":"strength","label":"论证有效","reason":"判断理由","improvement":"改进方向"}],"clash":{"title":"交锋焦点","user_point":"我方核心论点","assistant_point":"对方核心论点","status":"激烈胶着"}}` + "\n" +
+		"clash 是可选字段；如果本轮双方发言确实形成可概括的交锋，请附带。title 不超过 24 字，" +
+		"user_point 与 assistant_point 各不超过 90 字；status 只能是 激烈胶着、正方占优、反方占优 或 势均力敌。" +
+		"clash 不合规时会被忽略，但 items 必须继续按上述规则输出。\n" +
 		"4. category 只能取 strength、fallacy、evidence、ai_weakness、ai_threat 之一，分别表示我方亮点、我方漏洞、论据补强、敌方破绽、敌方杀招。用户发言使用前三类，陪练发言使用后两类。\n" +
 		"5. label 为不超过 " + strconv.Itoa(MaxAnnotationLabelCodepoints) + " 个 Unicode 字符的非空中文文本；reason 与 improvement 各为不超过 " +
 		strconv.Itoa(MaxAnnotationTextCodepoints) + " 个 Unicode 字符的非空中文文本。每条都必须给出判断理由和改进方向。\n" +
@@ -492,16 +523,9 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 	if trimSpace(raw) == "" {
 		return bad("批注 JSON 不能为空白")
 	}
-	top, err := decodeStrictJSONObject([]byte(raw), []string{"items"})
+	top, err := decodeAnnotationEnvelope(raw)
 	if err != nil {
-		// 真实供应商常把 JSON 包进 ```json 围栏或前后加一句说明；
-		// 只容忍包装，字段、编号与条数仍走同一套严格校验。
-		if object, ok := ExtractJSONObject(raw); ok && object != raw {
-			top, err = decodeStrictJSONObject([]byte(object), []string{"items"})
-		}
-		if err != nil {
-			return bad(err.Error())
-		}
+		return bad(err.Error())
 	}
 	elements, err := decodeStrictJSONArray("items", top["items"])
 	if err != nil {
@@ -516,6 +540,7 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 	parse := AnnotationParse{
 		Candidates: make([]AnnotationCandidate, 0, len(elements)),
 		Total:      len(elements),
+		Clash:      parseAnnotationClash(top["clash"]),
 	}
 	seen := make(map[string]bool, len(elements))
 	for _, element := range elements {
@@ -543,6 +568,67 @@ func ParseAnnotationCandidates(raw string, catalog AnnotationCatalog) (Annotatio
 		parse.Candidates = append(parse.Candidates, candidate)
 	}
 	return parse, nil
+}
+
+// decodeAnnotationEnvelope 严格解析批注顶层对象，并容忍可选的 clash。
+// 先按只有 items 的旧 schema 解析；不匹配时再允许 items+clash。
+// 真实供应商的代码围栏包装仍只剥离包装，不放松未知字段校验。
+func decodeAnnotationEnvelope(raw string) (map[string]json.RawMessage, error) {
+	candidates := []string{raw}
+	if object, ok := ExtractJSONObject(raw); ok && object != raw {
+		candidates = append(candidates, object)
+	}
+	var lastErr error
+	for _, text := range candidates {
+		for _, keys := range [][]string{{"items"}, {"items", "clash"}} {
+			top, err := decodeStrictJSONObject([]byte(text), keys)
+			if err == nil {
+				return top, nil
+			}
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("批注 JSON 结构无效")
+	}
+	return nil, lastErr
+}
+
+// parseAnnotationClash 只接受完整的四字段对象与受控状态；其它情况返回 nil，
+// 由调用方忽略 clash 但保留同一次调用中已解析的批注条目。
+func parseAnnotationClash(raw json.RawMessage) *AnnotationClash {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	fields, err := decodeAnnotationCandidateFields(raw, []string{"title", "user_point", "assistant_point", "status"})
+	if err != nil {
+		return nil
+	}
+	values := make(map[string]string, len(fields))
+	for key := range fields {
+		value, err := decodeStrictString(fields[key])
+		if err != nil {
+			return nil
+		}
+		values[key] = strings.TrimSpace(value)
+	}
+	clash := &AnnotationClash{
+		Title:          values["title"],
+		UserPoint:      values["user_point"],
+		AssistantPoint: values["assistant_point"],
+		Status:         values["status"],
+	}
+	if clash.Title == "" || utf8.RuneCountInString(clash.Title) > 24 ||
+		clash.UserPoint == "" || utf8.RuneCountInString(clash.UserPoint) > 90 ||
+		clash.AssistantPoint == "" || utf8.RuneCountInString(clash.AssistantPoint) > 90 {
+		return nil
+	}
+	switch clash.Status {
+	case "激烈胶着", "正方占优", "反方占优", "势均力敌":
+		return clash
+	default:
+		return nil
+	}
 }
 
 // 单条候选的错误分类：编号问题与字段问题分别计数，便于脱敏日志区分原因。
@@ -715,6 +801,7 @@ func buildAnnotationResult(raw string, input AnnotationInput) (AnnotationResult,
 	}
 	result.Candidates = parse.Total
 	result.Rejected = parse.Rejected
+	result.Clash = parse.Clash
 	items := make([]AnnotationItem, 0, len(parse.Candidates))
 	for _, candidate := range parse.Candidates {
 		fragment, ok := selectable[candidate.FragmentID]
@@ -744,7 +831,8 @@ func buildAnnotationResult(raw string, input AnnotationInput) (AnnotationResult,
 	}
 	canonical, err := json.Marshal(struct {
 		Items []AnnotationItem `json:"items"`
-	}{items})
+		Clash *AnnotationClash `json:"clash,omitempty"`
+	}{items, parse.Clash})
 	if err != nil || len(canonical) > MaxAnnotationJSONBytes {
 		return result, &Error{Code: CodeModelError, Message: "批注序列化失败或超过大小上限"}
 	}
@@ -888,42 +976,42 @@ type annotationSpan struct {
 }
 
 // segmentAnnotationContent 把一条原文切成有序、首尾相接、完整覆盖原文的片段：
-// 优先在换行与句末标点切分，超长句再退到逗号/分号/空白等次级边界；
-// 相邻可选短片段会合并到目标粒度，但不跨过不可选片段。
-// 片段不对文本做 trim，行内空白、Markdown 缩进与 CRLF 都留在片段内，
-// 因此把全部片段按序拼接即可还原原始消息文本（含不可引用的空白）。
+// 优先在换行与句末标点切分，超长句再退到逗号/分号/空白等次级边界。
+// 纯空白、段间空行以及每段首尾的 \r/\n 会单独拆成不可选上下文片段，
+// 绝不进入可被引用的 Quote；相邻可选片段仍可合并，但不会跨过上下文片段。
+// 把全部片段按序拼接严格等于原文。
 func segmentAnnotationContent(content string) []annotationSpan {
 	runes := []rune(content)
 	if len(runes) == 0 {
 		return nil
 	}
 	sentences := splitAnnotationSentences(runes)
-	// 纯空白句不单独成片：前导空白并入后续句子，行间空白并入下一句，
-	// 末尾空白并回最后一段，保证区间从 0 连续覆盖到 len(runes)。
-	clean := make([]annotationSpan, 0, len(sentences))
-	start := 0
+	pieces := make([]annotationSpan, 0, len(sentences))
+	context := func(start, end int) {
+		if start < end {
+			pieces = append(pieces, annotationSpan{start: start, end: end, quote: string(runes[start:end])})
+		}
+	}
 	for _, sentence := range sentences {
-		if isBlankRunes(runes[start:sentence.end]) {
+		start, end := sentence.start, sentence.end
+		first := start
+		for first < end && isAnnotationSpace(runes[first]) {
+			first++
+		}
+		if first == end {
+			context(start, end)
 			continue
 		}
-		clean = append(clean, annotationSpan{start: start, end: sentence.end, quote: string(runes[start:sentence.end])})
-		start = sentence.end
-	}
-	if start < len(runes) {
-		if len(clean) == 0 {
-			// 整条消息都是空白时输入校验已拒绝；保守保留为不可选上下文。
-			return []annotationSpan{{start: 0, end: len(runes), quote: content}}
+		last := end
+		for last > first && isAnnotationSpace(runes[last-1]) {
+			last--
 		}
-		last := &clean[len(clean)-1]
-		last.end = len(runes)
-		last.quote = string(runes[last.start:])
+		context(start, first)
+		pieces = append(pieces, splitAnnotationOversize(runes, first, last)...)
+		context(last, end)
 	}
-	pieces := make([]annotationSpan, 0, len(clean))
-	for _, sentence := range clean {
-		pieces = append(pieces, splitAnnotationOversize(runes, sentence.start, sentence.end)...)
-	}
-	// 只给非空白片段编号：超长句细切可能留下纯空白片段，它们保留为
-	// 不可选上下文，否则模型会拿到一个没有语义的引用编号。
+	pieces = trimSelectableSpanEdges(runes, pieces)
+	// 防御性处理：超长细切理论上已去掉外侧空白，这里仍保证空白片段永不可选。
 	for i := range pieces {
 		if isBlankRunes(runes[pieces[i].start:pieces[i].end]) {
 			pieces[i].selectable = false
@@ -933,7 +1021,8 @@ func segmentAnnotationContent(content string) []annotationSpan {
 	for _, piece := range pieces {
 		if n := len(merged); n > 0 {
 			last := &merged[n-1]
-			if last.selectable && piece.selectable && piece.end-last.start <= AnnotationFragmentTargetCodepoints {
+			if last.selectable && piece.selectable && piece.end-last.start <= AnnotationFragmentTargetCodepoints &&
+				!isAnnotationSpace(runes[last.start]) && !isAnnotationSpace(runes[piece.end-1]) {
 				last.end = piece.end
 				last.quote = string(runes[last.start:last.end])
 				continue
@@ -942,6 +1031,37 @@ func segmentAnnotationContent(content string) []annotationSpan {
 		merged = append(merged, piece)
 	}
 	return merged
+}
+
+// trimSelectableSpanEdges 把可选片段首尾的任意空白拆成不可选上下文。
+// 这样即使超长细切恰好落在空格或换行上，Quote 也不会以空白开头或结尾。
+func trimSelectableSpanEdges(runes []rune, spans []annotationSpan) []annotationSpan {
+	out := make([]annotationSpan, 0, len(spans)+2)
+	for _, span := range spans {
+		if !span.selectable {
+			out = append(out, span)
+			continue
+		}
+		start, end := span.start, span.end
+		for start < end && isAnnotationSpace(runes[start]) {
+			start++
+		}
+		for end > start && isAnnotationSpace(runes[end-1]) {
+			end--
+		}
+		if start == end {
+			out = append(out, annotationSpan{start: span.start, end: span.end, quote: string(runes[span.start:span.end])})
+			continue
+		}
+		if start > span.start {
+			out = append(out, annotationSpan{start: span.start, end: start, quote: string(runes[span.start:start])})
+		}
+		out = append(out, annotationSpan{start: start, end: end, quote: string(runes[start:end]), selectable: true})
+		if end < span.end {
+			out = append(out, annotationSpan{start: end, end: span.end, quote: string(runes[end:span.end])})
+		}
+	}
+	return out
 }
 
 // splitAnnotationSentences 只在句末标点或换行之后切分，标点保留在前句。

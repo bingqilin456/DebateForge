@@ -1,6 +1,9 @@
 package ai
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestRoundsForEachMode 锁定赛制到轮数的唯一映射，
 // 防止有人重新引入固定轮数常量或改错某一模式的上限。
@@ -224,8 +227,12 @@ func TestBuildPromptIncludesStageAndStyle(t *testing.T) {
 	}
 	system := prompt.Messages[0].Content
 	for _, want := range []string{"共 4 轮", "本轮环节：自由辩", "强攻型"} {
-		if !contains(system, want) {
-			t.Fatalf("Prompt 缺少 %q\n实际:\n%s", want, system)
+		target := system
+		if strings.Contains(want, "本轮环节") {
+			target = prompt.Messages[len(prompt.Messages)-1].Content
+		}
+		if !contains(target, want) {
+			t.Fatalf("Prompt 缺少 %q\n实际:\n%s", want, target)
 		}
 	}
 
@@ -239,8 +246,12 @@ func TestBuildPromptIncludesStageAndStyle(t *testing.T) {
 	}
 	system = prompt.Messages[0].Content
 	for _, want := range []string{"共 3 轮", "本轮环节：结辩"} {
-		if !contains(system, want) {
-			t.Fatalf("Prompt 缺少 %q\n实际:\n%s", want, system)
+		target := system
+		if strings.Contains(want, "本轮环节") {
+			target = prompt.Messages[len(prompt.Messages)-1].Content
+		}
+		if !contains(target, want) {
+			t.Fatalf("Prompt 缺少 %q\n实际:\n%s", want, target)
 		}
 	}
 }

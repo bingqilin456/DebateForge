@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -391,6 +392,22 @@ func (s *Service) generateAnnotation(ctx context.Context, uid uint64, claim Anno
 		s.saveAnnotationFailure(ctx, uid, d, claim.Annotation, "dependency_unavailable", result.Usage, result.Metadata)
 		s.logAnnotation(ctx, annotationReasonStoreFailed, "dependency_unavailable", turn.ID, time.Since(started), fields)
 		return AnnotationBatchDTO{}, 0, dependency(saveErr, false)
+	}
+	if result.Clash != nil {
+		if repo, ok := s.store.(*Repository); ok {
+			clash := arenaClash{
+				RoundNo: turn.RoundNo, Title: result.Clash.Title,
+				UserPoint: result.Clash.UserPoint, AssistantPoint: result.Clash.AssistantPoint,
+				Status: result.Clash.Status,
+			}
+			if result.Metadata.Model != "" {
+				modelName := result.Metadata.Model
+				clash.ModelName = &modelName
+			}
+			if err := repo.saveArenaClash(ctx, d.ID, clash); err != nil {
+				slog.Warn("save annotation clash failed", "debate_id", d.ID, "round_no", turn.RoundNo)
+			}
+		}
 	}
 	s.logAnnotation(ctx, reason, "ok", turn.ID, time.Since(started), fields)
 	return projectAnnotation(AnnotationBatch{Turn: turn, Annotation: &saved}), successStatus, nil

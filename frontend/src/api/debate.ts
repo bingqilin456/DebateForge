@@ -141,14 +141,19 @@ function isMessage(value: unknown): value is Message {
   return isRecord(value) && isEntityId(value.id) && (value.role === 'user' || value.role === 'assistant') && text(value.content, value.role === 'user' ? USER_CONTENT_MAX_CHARS : AI_CONTENT_MAX_CHARS) && date(value.created_at)
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-function isTurn(value: unknown, totalRounds: number): value is Turn {
+function isTurn(value: unknown, totalRounds: number, allowUserOnlyFinal = true): value is Turn {
   if (!isRecord(value) || !isEntityId(value.id) || !Number.isInteger(value.round_no) || Number(value.round_no) < 1 || Number(value.round_no) > totalRounds
     || typeof value.client_request_id !== 'string' || !uuid.test(value.client_request_id)
     || !Number.isSafeInteger(value.attempt_version) || Number(value.attempt_version) < 1
     || !Array.isArray(value.messages) || !value.messages.every(isMessage)) return false
   const messages: Message[] = value.messages
   if (messages[0]?.role !== 'user') return false
-  if (value.status === 'completed') return value.error_code === null && messages.length === 2 && messages[1]?.role === 'assistant'
+  if (value.status === 'completed') {
+    if (value.error_code !== null) return false
+    if (messages.length === 2 && messages[1]?.role === 'assistant') return true
+    // 用户持反方且正方先发言时，最后一轮用户结辩提交即完赛，不含第 5 次 AI 回复。
+    return allowUserOnlyFinal && Number(value.round_no) === totalRounds && messages.length === 1
+  }
   if (value.status === 'generating') return value.error_code === null && messages.length === 1
   return value.status === 'failed' && messages.length === 1 && typeof value.error_code === 'string'
     && errorCodes.includes(value.error_code)
@@ -184,7 +189,8 @@ function isDetail(value: unknown): value is DebateDetail {
   // 轮次数量与总结轮号上限都取自该会话自身的 total_rounds，而不是全局常量。
   if (!(isRecord(value) && isDebate(value.debate) && Array.isArray(value.turns))) return false
   const total = Number(value.debate.total_rounds)
-  return value.turns.length <= total && value.turns.every(turn => isTurn(turn, total))
+  const allowUserOnlyFinal = value.debate.user_stance === 'con' && value.debate.pro_speaks_first === true
+  return value.turns.length <= total && value.turns.every(turn => isTurn(turn, total, allowUserOnlyFinal))
     && value.turns.every((turn, index) => turn.round_no === index + 1)
     && value.turns.filter(turn => turn.status === 'completed').length === value.debate.completed_rounds
     && isSummaryStatus(value.summary_status, total)

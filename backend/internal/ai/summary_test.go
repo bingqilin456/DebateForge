@@ -194,9 +194,9 @@ func TestValidateSummaryRequestRejectsInvalidHistory(t *testing.T) {
 			r.Turns[1].RoundNo = 3
 			r.Turns[2].RoundNo = 2
 		},
-		"消息不足6条": func(r *SummaryRequest) {
+		"消息不足4条": func(r *SummaryRequest) {
 			r.Turns = nil
-			r.Messages = fixedAnonymousMessages()[:5]
+			r.Messages = fixedAnonymousMessages()[:4]
 		},
 		"消息超过6条": func(r *SummaryRequest) {
 			r.Turns = nil

@@ -107,24 +107,33 @@ func TestBuildAnnotationInputStructure(t *testing.T) {
 	if !strings.Contains(prompt.Messages[3].Content, "本轮新增") || !strings.Contains(prompt.Messages[1].Content, "历史上下文") {
 		t.Fatal("消息头应区分本轮新增与历史上下文")
 	}
+	if strings.Contains(prompt.Messages[1].Content, "f0") || strings.Contains(prompt.Messages[1].Content, `"fragments"`) {
+		t.Fatal("历史轮应使用无编号的紧凑纯文本，而不是完整片段目录")
+	}
 	last := prompt.Messages[len(prompt.Messages)-1]
 	if last.Role != RoleUser || !strings.Contains(last.Content, "第 2 轮") {
 		t.Fatalf("最后一条应为触发轮指令: %+v", last)
 	}
-	// 片段目录按消息与原文顺序编号，坐标与原文精确对应。
+	// 只有触发轮消息进入可引用片段目录，历史轮不分配编号。
 	fragments := selectableFragments(input.Catalog)
-	if len(fragments) != 4 {
-		t.Fatalf("四条短消息应各得一个可选片段，实际 %d", len(fragments))
+	if len(fragments) != 2 {
+		t.Fatalf("两条触发轮消息应各得一个可选片段，实际 %d", len(fragments))
 	}
 	for i, fragment := range fragments {
+		message := req.Messages[i+2]
 		if fragment.ID != "f0"+strconv.Itoa(i+1) {
 			t.Fatalf("第 %d 个片段编号应为 f0%d，实际 %q", i, i+1, fragment.ID)
 		}
-		if fragment.MessageID != req.Messages[i].MessageID || fragment.TurnNo != req.Messages[i].TurnNo || fragment.Role != req.Messages[i].Role {
+		if fragment.MessageID != message.MessageID || fragment.TurnNo != message.TurnNo || fragment.Role != message.Role {
 			t.Fatalf("片段元数据应来自来源消息: %+v", fragment)
 		}
-		if got := string([]rune(req.Messages[i].Content)[fragment.StartCP:fragment.EndCP]); got != fragment.Quote {
+		if got := string([]rune(message.Content)[fragment.StartCP:fragment.EndCP]); got != fragment.Quote {
 			t.Fatalf("片段引用必须是精确切片: %q vs %q", got, fragment.Quote)
+		}
+	}
+	for _, fragment := range input.Catalog.Fragments {
+		if fragment.TurnNo != req.TriggerRoundNo {
+			t.Fatalf("历史轮不得进入可引用目录: %+v", fragment)
 		}
 	}
 }
@@ -232,8 +241,8 @@ func TestAnnotationCatalogGivesEveryPositionItsOwnID(t *testing.T) {
 	req.Messages[3].Content = "标准应可检验。"
 	input := annotationInputFor(t, req)
 	fragments := selectableFragments(input.Catalog)
-	if len(fragments) != 5 {
-		t.Fatalf("应得到 5 个片段，实际 %d: %+v", len(fragments), fragments)
+	if len(fragments) != 3 {
+		t.Fatalf("应得到 3 个片段，实际 %d: %+v", len(fragments), fragments)
 	}
 	ids := map[string]bool{}
 	repeated := make([]AnnotationFragment, 0, 2)
@@ -306,7 +315,7 @@ func TestAnnotationCatalogDoesNotSplitGraphemes(t *testing.T) {
 			t.Fatalf("片段不得以组合符开头: %+v", fragment)
 		}
 	}
-	if len(selectableFragments(input.Catalog)) < 3 {
+	if len(selectableFragments(input.Catalog)) < 2 {
 		t.Fatal("应保留可引用片段")
 	}
 }
@@ -317,8 +326,8 @@ func TestAnnotationCatalogMarksUnsafeLongTextAsContext(t *testing.T) {
 	req.Messages[2].Content = strings.Repeat("长", MaxAnnotationQuoteCodepoints+100)
 	input := annotationInputFor(t, req)
 	fragments := input.Catalog.Fragments
-	if len(fragments) != 4 {
-		t.Fatalf("应有四条消息的片段，实际 %d", len(fragments))
+	if len(fragments) != 2 {
+		t.Fatalf("应有两条触发轮消息的片段，实际 %d", len(fragments))
 	}
 	var longFragment AnnotationFragment
 	for _, fragment := range fragments {
@@ -424,6 +433,67 @@ func TestAnnotationCatalogNeverNumbersBlankFragments(t *testing.T) {
 	}
 	if built.String() != content {
 		t.Fatalf("片段拼接应还原原文: %q", built.String())
+	}
+}
+
+func TestAnnotationCatalogKeepsParagraphWhitespaceAsContext(t *testing.T) {
+	content := "第一段结论。\n\n第二段理由。\r\n\r\n第三段收束。"
+	spans := segmentAnnotationContent(content)
+	if len(spans) == 0 {
+		t.Fatal("多段文本必须切出片段")
+	}
+	var built strings.Builder
+	for _, span := range spans {
+		if got := string([]rune(content)[span.start:span.end]); got != span.quote {
+			t.Fatalf("片段坐标与原文不一致: %q vs %q", got, span.quote)
+		}
+		built.WriteString(span.quote)
+		if span.selectable {
+			if strings.HasPrefix(span.quote, "\n") || strings.HasPrefix(span.quote, "\r") ||
+				strings.HasSuffix(span.quote, "\n") || strings.HasSuffix(span.quote, "\r") {
+				t.Fatalf("可选片段不得带入首尾换行: %q", span.quote)
+			}
+		}
+	}
+	if built.String() != content {
+		t.Fatalf("片段拼接必须严格还原原文: %q", built.String())
+	}
+	if !strings.Contains(strings.Join(func() []string {
+		out := make([]string, 0, len(spans))
+		for _, span := range spans {
+			if !span.selectable {
+				out = append(out, span.quote)
+			}
+		}
+		return out
+	}(), ""), "\n\n") {
+		t.Fatal("段间空行应保留在不可选上下文中")
+	}
+}
+
+func TestAnnotationClashIsOptionalAndDoesNotBreakItems(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	fragment := firstTriggerFragment(t, input.Catalog)
+	raw, err := json.Marshal(map[string]any{
+		"items": []map[string]string{{
+			"fragment_id": fragment.ID, "category": AnnotationStrength,
+			"label": "论证有效", "reason": "理由", "improvement": "改进",
+		}},
+		"clash": map[string]string{
+			"title": "标准之争", "user_point": "我方给出标准", "assistant_point": "对方质疑标准", "status": "激烈胶着",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := buildAnnotationResult(string(raw), input)
+	if err != nil || len(result.Items) != 1 || result.Clash == nil || result.Clash.Title != "标准之争" {
+		t.Fatalf("有效 clash 应与批注一并保留: %+v %v", result, err)
+	}
+
+	_, err = buildAnnotationResult(`{"items":[],"clash":{"title":"","user_point":"x","assistant_point":"y","status":"未知"}}`, input)
+	if err != nil {
+		t.Fatalf("非法 clash 应被忽略而不是让批注失败: %v", err)
 	}
 }
 

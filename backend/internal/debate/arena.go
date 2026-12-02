@@ -95,11 +95,11 @@ func projectArena(detail Detail) arenaState {
 		})
 	}
 	for _, turn := range detail.Turns {
-		if turn.Status != "completed" || turn.RoundNo > detail.Debate.CompletedRounds || len(turn.Messages) != 2 {
+		if turn.Status != "completed" || turn.RoundNo > detail.Debate.CompletedRounds {
 			continue
 		}
-		user, assistant := turn.Messages[0], turn.Messages[1]
-		if user.Role != "user" || assistant.Role != "assistant" {
+		user, assistant, ok := arenaRoundMessages(detail, turn)
+		if !ok {
 			continue
 		}
 		own := 50 + min(16, max(-16, 4*(arenaSignals(user.Content)-arenaSignals(assistant.Content))))
@@ -115,6 +115,29 @@ func projectArena(detail Detail) arenaState {
 		})
 	}
 	return out
+}
+
+// arenaRoundMessages 取一轮用于展示的用户发言与对照 AI 发言。
+// 用户反方结辩的最后一轮只有用户消息，此时关联上一轮 AI 结辩作为对照上下文，
+// 既保留第 N 轮记录，又不虚构本轮 AI 发言。
+func arenaRoundMessages(detail Detail, turn Turn) (Message, Message, bool) {
+	if turn.Status != "completed" || len(turn.Messages) == 0 || turn.Messages[0].Role != "user" {
+		return Message{}, Message{}, false
+	}
+	user := turn.Messages[0]
+	if len(turn.Messages) >= 2 && turn.Messages[1].Role == "assistant" {
+		return user, turn.Messages[1], true
+	}
+	if len(turn.Messages) == 1 && detail.Debate.FinalRoundUserOnly(turn.RoundNo) {
+		for i := len(detail.Turns) - 1; i >= 0; i-- {
+			previous := detail.Turns[i]
+			if previous.RoundNo == turn.RoundNo-1 && previous.Status == "completed" &&
+				len(previous.Messages) == 2 && previous.Messages[1].Role == "assistant" {
+				return user, previous.Messages[1], true
+			}
+		}
+	}
+	return Message{}, Message{}, false
 }
 
 // 明示为本地提示，以结构标记的出现为依据，避免把篇幅包装成正式评分。
@@ -336,11 +359,11 @@ func applyArenaClash(round *arenaRound, clash arenaClash) {
 
 func arenaTurnSpeech(detail Detail, roundNo int) (string, string) {
 	for _, turn := range detail.Turns {
-		if turn.RoundNo != roundNo || turn.Status != "completed" || len(turn.Messages) != 2 {
+		if turn.RoundNo != roundNo {
 			continue
 		}
-		if turn.Messages[0].Role == "user" && turn.Messages[1].Role == "assistant" {
-			return truncateArenaRunes(turn.Messages[0].Content, 1200), truncateArenaRunes(turn.Messages[1].Content, 1200)
+		if user, assistant, ok := arenaRoundMessages(detail, turn); ok {
+			return truncateArenaRunes(user.Content, 1200), truncateArenaRunes(assistant.Content, 1200)
 		}
 	}
 	return "", ""
@@ -611,11 +634,11 @@ func arenaCompletedTranscript(detail Detail) []arenaTeammateRound {
 	out := make([]arenaTeammateRound, 0, detail.Debate.CompletedRounds)
 	for _, turn := range detail.Turns {
 		if turn.Status != "completed" || turn.RoundNo < 1 ||
-			turn.RoundNo > detail.Debate.CompletedRounds || len(turn.Messages) != 2 {
+			turn.RoundNo > detail.Debate.CompletedRounds {
 			continue
 		}
-		user, assistant := turn.Messages[0], turn.Messages[1]
-		if user.Role != "user" || assistant.Role != "assistant" {
+		user, assistant, ok := arenaRoundMessages(detail, turn)
+		if !ok {
 			continue
 		}
 		round := arenaTeammateRound{RoundNo: turn.RoundNo}
@@ -678,6 +701,12 @@ func (h *Handler) assistArena(c *gin.Context) {
 		return
 	}
 	hint := view.Hints[round-1].Text
+	opening := detail.Debate.CompletedOpening()
+	if in.Action == "hints" && round == 1 && opening != "" {
+		// 反方第一轮面对的是正方一辩的开篇立论，而不是空白起点。
+		hint = "先针对正方一辩开篇立论中的核心主张与前提，找出最值得攻击的一处；" + hint
+		task = "数据中的 opening 是正方一辩已完成的立论原文。" + task
+	}
 	stance := "正方"
 	if detail.Debate.UserStance == "con" {
 		stance = "反方"
@@ -722,7 +751,7 @@ func (h *Handler) assistArena(c *gin.Context) {
 			if in.Action == "teammate" {
 				data, _ = json.Marshal(teammate)
 			} else {
-				data, _ = json.Marshal(map[string]any{"topic": detail.Debate.TopicTitleSnapshot, "stance": stance, "round": round, "goal": hint, "opponent": opponent, "opening": detail.Debate.CompletedOpening()})
+				data, _ = json.Marshal(map[string]any{"topic": detail.Debate.TopicTitleSnapshot, "stance": stance, "round": round, "goal": hint, "opponent": opponent, "opening": opening})
 			}
 			var text string
 			if in.Action == "teammate" {

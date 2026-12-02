@@ -207,3 +207,18 @@ func TestParseUsageIgnoresNegativeCounts(t *testing.T) {
 		t.Fatalf("合法字段应保持已知，实际 %+v", observation.usage.CompletionTokens)
 	}
 }
+
+func TestParseUsageReadsDeepSeekAndOpenAICacheHits(t *testing.T) {
+	deepseek := parseUsage([]byte(`{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_hit_tokens":80}`))
+	if !deepseek.PromptCacheHitTokens.Known || deepseek.PromptCacheHitTokens.Value != 80 {
+		t.Fatalf("DeepSeek 顶层缓存命中未解析: %+v", deepseek.PromptCacheHitTokens)
+	}
+	openai := parseUsage([]byte(`{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":60}}`))
+	if !openai.PromptCacheHitTokens.Known || openai.PromptCacheHitTokens.Value != 60 {
+		t.Fatalf("OpenAI 嵌套缓存命中未解析: %+v", openai.PromptCacheHitTokens)
+	}
+	negative := parseUsage([]byte(`{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":-1}}`))
+	if negative.PromptCacheHitTokens.Known {
+		t.Fatalf("负缓存命中数必须视为未知: %+v", negative.PromptCacheHitTokens)
+	}
+}

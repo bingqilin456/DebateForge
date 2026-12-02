@@ -16,16 +16,19 @@ import (
 )
 
 func TestNeonUsagePricingAndSceneCatalog(t *testing.T) {
-	if got := neonUsageCostCNY("deepseek", "deepseek-chat", 1_000_000, 1_000_000); got != 10 {
-		t.Fatalf("deepseek chat 百万输入/输出应为 ¥10，实际 %v", got)
+	if got := neonUsageCostCNY("deepseek", "deepseek-chat", 1_000_000, 0, 1_000_000); got != 5 {
+		t.Fatalf("deepseek chat 百万未命中输入/输出应为 ¥5，实际 %v", got)
 	}
-	if got := neonUsageCostCNY("deepseek", "deepseek-reasoner", 1_000_000, 1_000_000); got != 20 {
+	if got := neonUsageCostCNY("deepseek", "deepseek-chat", 1_000_000, 800_000, 1_000_000); got != 3.56 {
+		t.Fatalf("deepseek chat 80%% 缓存命中时百万输入/输出应为 ¥3.56，实际 %v", got)
+	}
+	if got := neonUsageCostCNY("deepseek", "deepseek-reasoner", 1_000_000, 0, 1_000_000); got != 20 {
 		t.Fatalf("deepseek reasoner 百万输入/输出应为 ¥20，实际 %v", got)
 	}
-	if got := neonUsageCostCNY("openai", "gpt", 1_000_000, 1_000_000); got != 90 {
+	if got := neonUsageCostCNY("openai", "gpt", 1_000_000, 0, 1_000_000); got != 90 {
 		t.Fatalf("openai 保守参考价应为 ¥90，实际 %v", got)
 	}
-	if got := neonUsageCostCNY("custom", "unknown", 1_000_000, 1_000_000); got != 40 {
+	if got := neonUsageCostCNY("custom", "unknown", 1_000_000, 0, 1_000_000); got != 40 {
 		t.Fatalf("未知服务商保守参考价应为 ¥40，实际 %v", got)
 	}
 
@@ -33,7 +36,7 @@ func TestNeonUsagePricingAndSceneCatalog(t *testing.T) {
 	entry := newNeonUsageLog(7, neonSceneDebate, "deepseek", "deepseek-chat", ai.Usage{
 		PromptTokens: ai.KnownCount(1_000), CompletionTokens: ai.KnownCount(500),
 	}, now)
-	if entry.InputTokens != 1_000 || entry.OutputTokens != 500 || entry.EstimatedCostCNY != 0.006 {
+	if entry.InputTokens != 1_000 || entry.OutputTokens != 500 || entry.EstimatedCostCNY != 0.0035 {
 		t.Fatalf("用量账本计算错误: %+v", entry)
 	}
 	if !entry.CreatedAt.Equal(now) || entry.CreatedAt.Location() != time.UTC {

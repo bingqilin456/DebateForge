@@ -284,7 +284,7 @@ func (s *Service) runReviewGeneration(ctx context.Context, uid uint64, claim Rev
 	// 只接受完赛会话的完整正式消息；历史不完整时按依赖失败处理，不生成半份复盘。
 	if !d.IsTraining() {
 		rounds, err := ai.RoundsFor(ai.Mode(d.Mode))
-		if err != nil || len(claim.Messages) != rounds*2 {
+		if err != nil || (len(claim.Messages) != rounds*2 && len(claim.Messages) != rounds*2-1) {
 			return ReviewStatus{}, 0, dependency(err, false)
 		}
 	}

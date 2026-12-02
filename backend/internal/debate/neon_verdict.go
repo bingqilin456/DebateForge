@@ -188,6 +188,14 @@ func neonRatedMatch(detail Detail) bool {
 		return false
 	}
 	for _, turn := range detail.Turns {
+		// 反方结辩轮只有用户消息，不产生模型名；它不是演示兜底，
+		// 只要其余轮次都来自真实模型，本场仍可计入 ELO。
+		if detail.Debate.FinalRoundUserOnly(turn.RoundNo) && len(turn.Messages) == 1 {
+			if turn.Status != "completed" {
+				return false
+			}
+			continue
+		}
 		if turn.Status != "completed" || turn.ModelName == nil || *turn.ModelName == "" || *turn.ModelName == "fake" {
 			return false
 		}

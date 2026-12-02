@@ -8,8 +8,9 @@ const props = defineProps<{
   alignment?: number | null
   logs?: string[]
   engineLabel?: string
+  /** 本次会话是否有实时流式采样；历史完赛局重进时为 false。 */
+  live?: boolean
 }>()
-const timeline = computed(() => [...(props.logs ?? [])].reverse())
 
 type ProgressTone = 'start' | 'turn' | 'stream' | 'save' | 'annotation' | 'coach' | 'info'
 
@@ -59,14 +60,11 @@ const entries = computed<ProgressEntry[]>(() => (props.logs ?? []).map((raw, ind
     <summary><span><ArenaIcon name="terminal" :size="14" />开发者模式（Eino / SSE 遥测）</span><ArenaIcon name="chevron-down" /></summary>
     <div class="telemetry-data">
       <dl>
-        <div><dt>生成速率</dt><dd>{{ outputRate == null ? '暂无计量' : outputRate.toFixed(1) + ' tok/s' }}</dd></div>
-        <div><dt>首段延迟 (TTFT)</dt><dd>{{ ttft == null ? '暂无片段' : Math.round(ttft) + ' ms' }}</dd></div>
+        <div><dt>生成速率</dt><dd>{{ outputRate == null ? (live ? '采集中…' : '仅实时流式采集') : outputRate.toFixed(1) + ' tok/s' }}</dd></div>
+        <div><dt>首段延迟 (TTFT)</dt><dd>{{ ttft == null ? (live ? '等待首段…' : '仅实时流式采集') : Math.round(ttft) + ' ms' }}</dd></div>
         <div><dt>当前编排链路</dt><dd>Go → 对辩模型 → SSE → 事务保存</dd></div>
         <div><dt>原文对齐命中率</dt><dd>{{ alignment == null ? '暂无批注' : alignment + '%' }}</dd></div>
       </dl>
-      <p>本场完整轨迹（最新在前）</p>
-      <ul v-if="timeline.length"><li v-for="(log, index) in timeline" :key="index">{{ log }}</li></ul>
-      <p v-else>尚未产生可展示的会话轨迹。</p>
     </div>
   </details>
 </template>
@@ -103,9 +101,6 @@ const entries = computed<ProgressEntry[]>(() => (props.logs ?? []).map((raw, ind
 .telemetry-data { margin: 0 12px 12px; padding: 12px; border-radius: 12px; color: var(--df-stone-100); background: var(--df-stone-900); font: 11px/1.5 var(--df-font-mono); }
 .telemetry-data dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .telemetry-data dl > div { padding: 8px; border-radius: 8px; background: var(--df-stone-800); }
-.telemetry-data dt, .telemetry-data p { color: var(--df-stone-400); font-size: 11px; }
+.telemetry-data dt { color: var(--df-stone-400); font-size: 11px; }
 .telemetry-data dd { margin: 0; }
-.telemetry-data p { margin: 8px 0 0; }
-.telemetry-data ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
-.telemetry-data li { padding: 3px 6px; border-radius: 5px; color: var(--df-stone-300); background: rgb(255 255 255 / .04); overflow-wrap: anywhere; }
 </style>

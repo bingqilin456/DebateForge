@@ -98,6 +98,11 @@ function styleOf(item: AnnotationItem): AnnotationStyle {
   return ANNOTATION_STYLES[item.category]
 }
 
+/** 仅影响展示文案，不改动锚点坐标与回读校验。 */
+function displayQuote(quote: string) {
+  return quote.trim()
+}
+
 function messageItems(messageId: string): AnnotationItem[] {
   return itemsByMessage.value.get(messageId) ?? []
 }
@@ -331,13 +336,17 @@ defineExpose({ load, messageItems, focusFromMarker })
                 @blur="onDetailBlur(annotationEntryKey(item))"
               >
                 <section class="annotation-section quote-section">
-                  <h5>原文定位</h5>
+                  <div class="quote-heading">
+                    <h5>原文定位</h5>
+                    <button v-if="item.anchor.resolved" type="button" class="quote-locate-link" title="定位原文" @click="emit('locate', annotationEntryKey(item))">
+                      定位原文 ↗
+                    </button>
+                  </div>
                   <blockquote>
                     <button v-if="item.anchor.resolved" type="button" class="quote-locate-button" title="定位原文" @click="emit('locate', annotationEntryKey(item))">
-                      <SafeMarkdown :content="`“${item.anchor.quote}”`" inline />
-                      <span class="quote-locate-cue">定位原文 ↗</span>
+                      <SafeMarkdown :content="`“${displayQuote(item.anchor.quote)}”`" inline />
                     </button>
-                    <template v-else>“{{ item.anchor.quote }}”</template>
+                    <template v-else>“{{ displayQuote(item.anchor.quote) }}”</template>
                   </blockquote>
                 </section>
                 <section class="annotation-section diagnosis-section">
@@ -371,13 +380,17 @@ defineExpose({ load, messageItems, focusFromMarker })
           <span>第 {{ currentItem.turn_no }} 轮 · {{ currentItem.role === 'user' ? '我方' : 'AI 对手' }}</span>
         </div>
         <section class="annotation-section quote-section">
-          <h5>原文定位</h5>
+          <div class="quote-heading">
+            <h5>原文定位</h5>
+            <button v-if="currentItem.anchor.resolved" type="button" class="quote-locate-link" title="定位原文" @click="emit('locate', annotationEntryKey(currentItem))">
+              定位原文 ↗
+            </button>
+          </div>
           <blockquote>
             <button v-if="currentItem.anchor.resolved" type="button" class="quote-locate-button" title="定位原文" @click="emit('locate', annotationEntryKey(currentItem))">
-              <SafeMarkdown :content="`“${currentItem.anchor.quote}”`" inline />
-              <span class="quote-locate-cue">定位原文 ↗</span>
+              <SafeMarkdown :content="`“${displayQuote(currentItem.anchor.quote)}”`" inline />
             </button>
-            <template v-else>“{{ currentItem.anchor.quote }}”</template>
+            <template v-else>“{{ displayQuote(currentItem.anchor.quote) }}”</template>
           </blockquote>
         </section>
         <section class="annotation-section diagnosis-section">
@@ -436,14 +449,18 @@ defineExpose({ load, messageItems, focusFromMarker })
 .annotation-section p, .annotation-copy { margin: 0; color: var(--df-stone-700); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .annotation-copy :deep(.safe-markdown) { color: inherit; font: inherit; }
 .quote-section { border-left: 3px solid var(--tone-dot, var(--df-gold)); background: var(--df-inset-bg); }
+.quote-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.quote-heading h5 { margin: 0; }
 .quote-section blockquote { margin: 0; color: var(--df-ink); font-size: 12px; line-height: 1.7; font-style: italic; overflow-wrap: anywhere; }
 .diagnosis-section { background: var(--df-surface); }
 .action-section { border-color: var(--tone-border, var(--df-stone-200)); background: color-mix(in srgb, var(--tone-bg, var(--df-inset-bg)) var(--tone-action-alpha, 70%), transparent); }
 .action-section h5 { color: var(--tone-action, var(--df-ink)); }
-.quote-locate-button { position: relative; display: block; width: 100%; min-height: 36px; padding: 8px 84px 8px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
+.quote-locate-button { display: block; width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; text-align: left; transition: border-color .15s, background-color .15s; }
 .quote-locate-button:hover, .quote-locate-button:focus-visible { border-color: var(--tone-border, var(--df-stone-200)); outline: 0; background: color-mix(in srgb, var(--tone-bg, var(--df-paper)) 46%, transparent); }
 .quote-locate-button:focus-visible { outline: 2px solid var(--tone-dot, var(--df-pro)); outline-offset: 2px; }
-.quote-locate-cue { position: absolute; top: 8px; right: 8px; padding: 1px 6px; border-radius: 999px; color: var(--tone-action, var(--df-stone-500)); background: color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 80%, transparent); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.quote-locate-link { flex: none; padding: 2px 8px; border: 1px solid var(--tone-border, var(--df-stone-200)); border-radius: 999px; color: var(--tone-action, var(--df-stone-500)); background: color-mix(in srgb, var(--tone-bg, var(--df-stone-100)) 80%, transparent); font: 700 11px/1.5 var(--df-font-body); white-space: nowrap; transition: border-color .15s, background-color .15s; }
+.quote-locate-link:hover { border-color: var(--tone-dot, var(--df-stone-400)); color: var(--tone-action, var(--df-ink)); background: var(--df-surface); }
+.quote-locate-link:focus-visible { outline: 2px solid var(--tone-dot, var(--df-pro)); outline-offset: 2px; }
 .annotation-detail .pending { color: var(--df-amber-800); }
 .coach-index { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--df-stone-100); }
 .coach-index ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }

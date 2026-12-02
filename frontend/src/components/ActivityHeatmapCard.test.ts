@@ -68,6 +68,12 @@ it('展示五格成就、53×7 热力点阵和本人 Token Tooltip', async () =>
   ])
   expect(host.querySelectorAll('.heat-cell').length).toBe(371)
   expect(host.querySelectorAll('[data-mode]').length).toBe(3)
+  expect(host.querySelectorAll('.month-axis span').length).toBeGreaterThan(0)
+  const legend = host.querySelector('.heat-legend')!
+  expect(legend.children).toHaveLength(7)
+  expect(legend.querySelectorAll('.legend-swatch')).toHaveLength(5)
+  expect(legend.lastElementChild?.textContent).toBe('多')
+  expect(host.querySelector('.heat-scroll .heat-grid')).not.toBeNull()
 
   const cell = host.querySelector<HTMLButtonElement>(`[data-heat-key="${today}"]`)!
   expect(cell.dataset.level).toBe('3')

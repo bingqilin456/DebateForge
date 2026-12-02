@@ -120,6 +120,9 @@ func TestAdmissionSlotsQuotaAndRollback(t *testing.T) {
 // 一次 Neon 全功能会话的实际调用量必须落在每日额度内，
 // 否则会话后段的道场、修订等合法生成会被 429 误伤。
 func TestNeonSessionFitsDailyGenerationBudget(t *testing.T) {
+	if DailyGenerationAttempts != 100 {
+		t.Fatalf("daily generation budget = %d, want 100", DailyGenerationAttempts)
+	}
 	now := time.Date(2026, 11, 8, 1, 0, 0, 0, time.UTC)
 	gate := NewGate(func() time.Time { return now })
 	// 4 轮生成 + 4 轮交锋图谱 + 3 个竞技场助攻 + 总结 + 3 席裁决 + 2 次重评 + 4 次道场。

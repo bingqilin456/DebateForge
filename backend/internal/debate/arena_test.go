@@ -159,7 +159,7 @@ func TestArenaTeammateScalesTaskByDifficultyAndCupStage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			task := arenaTeammateTask(tc.difficulty, tc.cupStage, "攻辩")
+			task := arenaTeammateTask(tc.difficulty, tc.cupStage, "攻辩", "正方")
 			for _, want := range []string{
 				"当前轮赛段角色为攻辩",
 				"完整 transcript",
@@ -262,6 +262,38 @@ func TestArenaTeammatePayloadUsesFullCommittedTranscript(t *testing.T) {
 	}
 	if strings.Contains(string(data), "失败轮不应进入上下文") || strings.Contains(string(data), `"opponent"`) {
 		t.Fatalf("payload retained failed round or stale opponent summary: %s", data)
+	}
+}
+
+func TestArenaTeammateConProFirstKeepsChronologicalSpeechOrder(t *testing.T) {
+	opening := "正方一辩开篇：延长开放能保障学习机会。"
+	detail := Detail{
+		Debate: Debate{Mode: "standard_4", UserStance: "con", ProSpeaksFirst: true, CompletedRounds: 1, OpeningContent: &opening},
+		Turns: []Turn{{RoundNo: 1, Status: "completed", Messages: []Message{
+			{Role: "user", Content: "反方一辩：公平不等于无限延时。"},
+			{Role: "assistant", Content: "正方二辩：可以分时段延长。"},
+		}}},
+	}
+	payload := arenaTeammatePayloadFor(detail, "反方", "回应对方")
+	if len(payload.Transcript) != 1 || len(payload.Transcript[0].Speeches) != 3 {
+		t.Fatalf("expected opening and two chronological speeches: %+v", payload.Transcript)
+	}
+	speeches := payload.Transcript[0].Speeches
+	wantLabels := []string{"正方一辩开篇", "反方1辩（我方）", "正方2辩（对方）"}
+	wantContent := []string{opening, "反方一辩：公平不等于无限延时。", "正方二辩：可以分时段延长。"}
+	for i := range speeches {
+		if speeches[i].Label != wantLabels[i] || speeches[i].Content != wantContent[i] {
+			t.Fatalf("speech %d order mismatch: %+v", i, speeches)
+		}
+	}
+}
+
+func TestArenaTeammateTaskPinsOurStance(t *testing.T) {
+	task := arenaTeammateTask("beginner", "prelim", "攻辩", "反方")
+	for _, want := range []string{"【反方】", "坚定维护我方观点", "严禁立场反转"} {
+		if !strings.Contains(task, want) {
+			t.Fatalf("teammate task missing stance guard %q: %s", want, task)
+		}
 	}
 }
 

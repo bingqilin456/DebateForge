@@ -15,9 +15,9 @@ const (
 	trainingPerMinuteRequests = 40
 	// DailyGenerationAttempts 是每用户每日成功认领的模型生成上限（UTC 日）。
 	// 一次 Neon 全功能会话（四轮生成、每轮交锋图谱、锦囊/代打/框架、总结、
-	// 三席裁决、修订重评与道场）本身就需要 24–26 次调用；沿用 V1 四轮流程的
-	// 20 次会在会话后段把道场等合法生成误判为额度用尽。
-	DailyGenerationAttempts = 40
+	// 三席裁决、修订重评与道场）本身就需要 24–26 次调用；100 次为连续答辩与
+	// 训练保留足够余量，同时仍由每日硬上限控制成本。
+	DailyGenerationAttempts = 100
 )
 
 type counter struct {

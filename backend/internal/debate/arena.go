@@ -37,9 +37,15 @@ type arenaText struct {
 }
 
 type arenaTeammateRound struct {
-	RoundNo   int    `json:"round_no"`
-	ProSpeech string `json:"pro_speech"`
-	ConSpeech string `json:"con_speech"`
+	RoundNo   int                   `json:"round_no"`
+	ProSpeech string                `json:"pro_speech"`
+	ConSpeech string                `json:"con_speech"`
+	Speeches  []arenaTeammateSpeech `json:"speeches"`
+}
+
+type arenaTeammateSpeech struct {
+	Label   string `json:"label"`
+	Content string `json:"content"`
 }
 
 type arenaTeammatePayload struct {
@@ -581,9 +587,9 @@ func arenaTeammateProfileFor(difficulty, cupStage string) arenaTeammateProfile {
 	}
 }
 
-func arenaTeammateTask(difficulty, cupStage, roundRole string) string {
+func arenaTeammateTask(difficulty, cupStage, roundRole, stance string) string {
 	profile := arenaTeammateProfileFor(difficulty, cupStage)
-	return "你是用户这一方的中文辩论队友。为用户持方写一段当前轮可直接编辑的赛场口语草稿：" +
+	return "你是用户这一方的中文辩论队友。你必须始终代表【" + stance + "】发言，坚定维护我方观点、反驳对方观点，严禁立场反转或替对方攻击我方。为用户持方写一段当前轮可直接编辑的赛场口语草稿：" +
 		"必须通读数据中的完整 transcript，逐轮对照正方/反方原文，不能只回应对方最后一句；" +
 		"当前轮赛段角色为" + roundRole + "，先正面回应当前最关键的争议，再给出本方明确主张、相互支撑的论证与具体例证或可核查的数据方向；" +
 		"结尾用一个问题把交锋推回给对方。当前强度为" + profile.label + "：" + profile.guidance + "。" +
@@ -646,6 +652,20 @@ func arenaCompletedTranscript(detail Detail) []arenaTeammateRound {
 			round.ProSpeech, round.ConSpeech = assistant.Content, user.Content
 		} else {
 			round.ProSpeech, round.ConSpeech = user.Content, assistant.Content
+		}
+		if detail.Debate.UserStance == "con" && detail.Debate.ProSpeaksFirst {
+			if turn.RoundNo == 1 && detail.Debate.OpeningContent != nil && strings.TrimSpace(*detail.Debate.OpeningContent) != "" {
+				round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: "正方一辩开篇", Content: *detail.Debate.OpeningContent})
+			}
+			round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: fmt.Sprintf("反方%d辩（我方）", turn.RoundNo), Content: user.Content})
+			if len(turn.Messages) >= 2 && turn.Messages[1].Role == "assistant" {
+				round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: fmt.Sprintf("正方%d辩（对方）", turn.RoundNo+1), Content: turn.Messages[1].Content})
+			}
+		} else {
+			round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: "我方发言", Content: user.Content})
+			if len(turn.Messages) >= 2 && turn.Messages[1].Role == "assistant" {
+				round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: "对方发言", Content: turn.Messages[1].Content})
+			}
 		}
 		out = append(out, round)
 	}
@@ -717,7 +737,7 @@ func (h *Handler) assistArena(c *gin.Context) {
 	}
 	teammate := arenaTeammatePayloadFor(detail, stance, hint)
 	if in.Action == "teammate" {
-		task = arenaTeammateTask(detail.Debate.Difficulty, detail.Debate.CupStage, teammate.RoundRole)
+		task = arenaTeammateTask(detail.Debate.Difficulty, detail.Debate.CupStage, teammate.RoundRole, stance)
 	}
 	result := arenaText{RoundNo: round, Source: "local"}
 	switch in.Action {

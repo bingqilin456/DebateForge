@@ -312,3 +312,222 @@
 .dialog-button:disabled { cursor: not-allowed; opacity: .5; }
 :global(.neon-framework-modal .arco-modal) { border-radius: 16px; border: 1px solid var(--df-stone-200); box-shadow: var(--df-shadow-xl); }
 :global(.neon-framework-modal .arco-modal-content) { padding: 22px; }
+
+/* 待开赛 / 无效会话首屏布局：重心舒展居中，避免内容挤在顶部、下方大面积留白。 */
+.arena-empty, .arena-invalid {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: clamp(500px, calc(100dvh - 216px), 680px);
+  padding: clamp(24px, 3.6vw, 40px);
+  border: 1px solid var(--df-card-border);
+  border-radius: var(--df-radius-2xl);
+  background:
+    radial-gradient(640px 260px at 50% 0%, color-mix(in srgb, var(--df-pro-light) 55%, transparent), transparent 72%),
+    radial-gradient(480px 220px at 88% 12%, color-mix(in srgb, var(--df-gold-light) 48%, transparent), transparent 74%),
+    var(--df-card-bg);
+  box-shadow: var(--df-card-shadow);
+  overflow: hidden;
+}
+.arena-empty { justify-content: space-between; gap: 28px; }
+.arena-invalid { align-items: center; justify-content: center; gap: 12px; text-align: center; }
+.arena-invalid h2, .arena-empty-hero h2 {
+  margin: 0;
+  color: var(--df-ink);
+  font: 700 clamp(24px, 2.8vw, 32px)/1.3 var(--df-font-serif);
+  letter-spacing: .01em;
+}
+.arena-invalid p, .arena-empty-lead {
+  max-width: 560px;
+  margin: 0;
+  color: var(--df-stone-600);
+  font-size: 14px;
+  line-height: 1.75;
+}
+.arena-empty-seal {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--df-red-200);
+  border-radius: 16px;
+  color: var(--df-pro);
+  background: var(--df-pro-light);
+}
+.arena-empty-hero {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-block: clamp(8px, 2vh, 24px);
+  text-align: center;
+}
+.arena-empty-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.arena-empty-badge, .arena-empty-engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.arena-empty-badge {
+  border: 1px solid color-mix(in srgb, var(--df-red-200) 80%, transparent);
+  color: var(--df-pro);
+  background: var(--df-pro-light);
+}
+.arena-empty-engine {
+  border: 1px solid var(--df-stone-200);
+  color: var(--df-stone-600);
+  background: var(--df-surface);
+}
+.arena-empty-engine i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--df-gold);
+}
+.arena-empty-engine.ready {
+  border-color: var(--df-teal-200);
+  color: var(--df-jade);
+  background: var(--df-jade-light);
+}
+.arena-empty-engine.ready i { background: var(--df-jade); }
+.arena-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.arena-empty-actions .empty-start, .arena-empty-actions .empty-secondary {
+  gap: 7px;
+  min-height: 44px;
+  padding: 10px 22px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.arena-empty-actions .empty-start { box-shadow: var(--df-shadow-sm); }
+.arena-empty-lower {
+  display: grid;
+  gap: 16px;
+  padding-top: 22px;
+  border-top: 1px solid var(--df-stone-200);
+}
+.arena-empty-block { display: grid; gap: 10px; }
+.arena-empty-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.arena-empty-block-head span {
+  color: var(--df-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.arena-empty-block-head small {
+  color: var(--df-stone-500);
+  font-size: 12px;
+}
+.arena-empty-stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.arena-empty-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--df-inset-border, var(--df-stone-200));
+  border-radius: 12px;
+  background: var(--df-inset-bg);
+}
+.arena-empty-step {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--df-pro);
+  background: var(--df-pro-light);
+  font: 700 11px/1.5 var(--df-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.arena-empty-stage strong {
+  display: block;
+  color: var(--df-ink);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.arena-empty-stage p {
+  margin: 3px 0 0;
+  color: var(--df-stone-500);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.arena-empty-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.arena-empty-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--df-stone-200);
+  border-radius: 14px;
+  background: var(--df-surface);
+}
+.arena-empty-pillar-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.arena-empty-pillar[data-tone='jade'] .arena-empty-pillar-icon { color: var(--df-jade); background: var(--df-jade-light); }
+.arena-empty-pillar[data-tone='con'] .arena-empty-pillar-icon { color: var(--df-con); background: var(--df-con-light); }
+.arena-empty-pillar[data-tone='gold'] .arena-empty-pillar-icon { color: var(--df-amber-800); background: var(--df-gold-light); }
+.arena-empty-pillar h3 {
+  margin: 0;
+  color: var(--df-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.arena-empty-pillar p {
+  margin: 4px 0 0;
+  color: var(--df-stone-500);
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 960px) {
+  .arena-empty-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .arena-empty-pillars { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .arena-empty, .arena-invalid { min-height: auto; padding: 22px 16px; gap: 20px; }
+  .arena-empty-stages { grid-template-columns: minmax(0, 1fr); }
+  .arena-empty-actions { width: 100%; }
+  .arena-empty-actions .empty-start, .arena-empty-actions .empty-secondary { flex: 1 1 140px; }
+}

@@ -171,6 +171,33 @@ const streamStatus = computed(() => {
   if (detail.value?.turns.at(-1)?.status === 'failed') return '等待重试'
   return nextRound.value === null ? '等待会话状态' : `第 ${nextRound.value} 轮 · 等待发言`
 })
+const emptyStages = [
+  { step: '01', title: '一辩立论', desc: '确立核心定义、价值判准与主论点' },
+  { step: '02', title: '二辩攻辩', desc: '拆解对方前提，提出反例并巩固逻辑链' },
+  { step: '03', title: '自由交锋', desc: '围绕核心争议短兵相接，举证并反制谬误' },
+  { step: '04', title: '四辩结辩', desc: '盘点全场战场胜负，完成价值升华' },
+] as const
+const emptyPillars = [
+  {
+    tone: 'jade',
+    icon: 'highlighter' as const,
+    title: '五色行内批注',
+    desc: '逐句标注我方亮点、漏洞、论据补强与对手破绽、杀招，支持原文一键回跳。',
+  },
+  {
+    tone: 'con',
+    icon: 'branch' as const,
+    title: '实时交锋图谱',
+    desc: '每轮自动提炼双方核心争点与气势主导权变化，快速把握战场推进节奏。',
+  },
+  {
+    tone: 'gold',
+    icon: 'scale' as const,
+    title: '三席盲审复盘',
+    desc: '完赛生成五维能力雷达、三席中文盲审评语与修订重评，沉淀可复盘记录。',
+  },
+] as const
+const modelReady = computed(() => Boolean(props.modelStatus?.enabled && props.modelStatus?.configured))
 const initialId = /^#debate=([1-9]\d{0,19})$/.exec(props.route)?.[1]
 const invalidRoute = Boolean(props.route && (!initialId || !isEntityId(initialId)))
 const stageItems = computed(() => {
@@ -545,17 +572,62 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section v-if="invalidRoute" class="card">
+  <section v-if="invalidRoute" class="card arena-invalid">
+    <span class="arena-empty-seal" aria-hidden="true"><ArenaIcon name="shield-alert" :size="22" /></span>
     <h2>会话地址无效</h2>
-    <button type="button" class="empty-secondary" @click="newPractice">返回选题</button>
+    <p>未找到对应的辩论会话编号，请返回选题大厅重新发起或从历史记录进入。</p>
+    <div class="arena-empty-actions">
+      <button type="button" class="empty-start" @click="newPractice">返回选题大厅</button>
+      <button type="button" class="empty-secondary" data-open-history @click="emit('open-history')">查看历史会话</button>
+    </div>
   </section>
   <template v-else>
-    <section v-if="!id" class="card">
-      <h2>开始一次辩论练习</h2>
-      <p>请前往辩题列表选择辩题、立场和流派。</p>
-      <div class="heading-actions">
-        <button type="button" class="empty-start" :disabled="locked" @click="newPractice">开始新的练习</button>
-        <button type="button" class="empty-secondary" data-open-history :disabled="locked" @click="emit('open-history')">查看历史会话</button>
+    <section v-if="!id" class="card arena-empty" data-arena-empty aria-label="竞技场待开赛引导">
+      <div class="arena-empty-hero">
+        <div class="arena-empty-meta">
+          <span class="arena-empty-badge"><ArenaIcon name="swords" :size="13" />思弈阁 · 四轮标准竞技场</span>
+          <span class="arena-empty-engine" :class="{ ready: modelReady }">
+            <i aria-hidden="true"></i>{{ engineLabel }}
+          </span>
+        </div>
+        <h2>开始一次辩论练习</h2>
+        <p class="arena-empty-lead">前往辩题与杯赛大厅选择辩题、正反持方与对手流派，开启四轮实战交锋与逐句逻辑复盘。</p>
+        <div class="arena-empty-actions">
+          <button type="button" class="empty-start" :disabled="locked" @click="newPractice">
+            <ArenaIcon name="swords" :size="15" />开始新的练习
+          </button>
+          <button type="button" class="empty-secondary" data-open-history :disabled="locked" @click="emit('open-history')">
+            <ArenaIcon name="history" :size="15" />查看历史会话
+          </button>
+        </div>
+      </div>
+
+      <div class="arena-empty-lower">
+        <div class="arena-empty-block">
+          <div class="arena-empty-block-head">
+            <span>四轮标准赛节奏</span>
+            <small>支持正方先手开篇立论 · 双方各四轮完整交锋</small>
+          </div>
+          <ol class="arena-empty-stages">
+            <li v-for="stage in emptyStages" :key="stage.step" class="arena-empty-stage">
+              <span class="arena-empty-step">{{ stage.step }}</span>
+              <div>
+                <strong>{{ stage.title }}</strong>
+                <p>{{ stage.desc }}</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="arena-empty-pillars" aria-label="竞技场内置辅助能力">
+          <article v-for="item in emptyPillars" :key="item.title" class="arena-empty-pillar" :data-tone="item.tone">
+            <span class="arena-empty-pillar-icon" aria-hidden="true"><ArenaIcon :name="item.icon" :size="16" /></span>
+            <div>
+              <h3>{{ item.title }}</h3>
+              <p>{{ item.desc }}</p>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 

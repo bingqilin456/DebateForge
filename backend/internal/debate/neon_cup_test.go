@@ -50,10 +50,10 @@ func TestNeonCupStagesExposeFourIntensityTiers(t *testing.T) {
 	want := map[string]struct {
 		difficulty, label, words string
 	}{
-		"prelim":  {"beginner", "入门启蒙", "500–800 字"},
-		"quarter": {"varsity", "校队攻防", "800–1100 字"},
-		"semi":    {"national", "国赛强攻", "1000–1300 字"},
-		"final":   {"national", "巅峰决赛", "1200–1500 字"},
+		"prelim":  {"beginner", "入门启蒙", "320–480 字"},
+		"quarter": {"varsity", "校队攻防", "650–950 字"},
+		"semi":    {"national", "国赛强攻", "950–1250 字"},
+		"final":   {"national", "巅峰决赛", "1150–1450 字"},
 	}
 	if len(neonCupStages) != len(want) {
 		t.Fatalf("赛段数量应为 4，实际 %d", len(neonCupStages))
@@ -66,7 +66,7 @@ func TestNeonCupStagesExposeFourIntensityTiers(t *testing.T) {
 	}
 }
 
-func TestNeonCupPromptSeparatesSemiAndFinal(t *testing.T) {
+func TestNeonCupPromptSeparatesFourTiers(t *testing.T) {
 	build := func(stage string) string {
 		prompt, err := ai.BuildPrompt(ai.Request{
 			Mode: ai.ModeStandard4, AIStyle: ai.StyleLogical, Difficulty: "national", CupStage: stage,
@@ -78,14 +78,17 @@ func TestNeonCupPromptSeparatesSemiAndFinal(t *testing.T) {
 		}
 		return prompt.Messages[0].Content
 	}
-	semi, final := build("semi"), build("final")
-	if !strings.Contains(semi, "国赛强攻") || !strings.Contains(semi, "举证责任") || !strings.Contains(semi, "1000–1300 字") {
-		t.Fatalf("半决赛指令缺失: %s", semi)
-	}
-	if !strings.Contains(final, "巅峰决赛") || !strings.Contains(final, "连环归谬") || !strings.Contains(final, "偷换概念") || !strings.Contains(final, "1200–1500 字") {
-		t.Fatalf("决赛指令缺失: %s", final)
-	}
-	if semi == final {
-		t.Fatal("半决赛与决赛 prompt 未分层")
+	for stage, fragments := range map[string][]string{
+		"prelim":  {"320–480 字", "1–2 个常规论点", "前提追问"},
+		"quarter": {"650–950 字", "推理跳跃"},
+		"semi":    {"950–1250 字", "国赛强攻", "举证责任"},
+		"final":   {"1150–1450 字", "巅峰决赛", "连环归谬", "偷换概念"},
+	} {
+		prompt := build(stage)
+		for _, fragment := range fragments {
+			if !strings.Contains(prompt, fragment) {
+				t.Errorf("赛段 %s 缺少指令 %q", stage, fragment)
+			}
+		}
 	}
 }

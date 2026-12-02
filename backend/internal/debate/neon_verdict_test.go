@@ -222,6 +222,10 @@ func TestNeonVerdictPromptUsesBlindChineseSideLabels(t *testing.T) {
 	for _, want := range []string{
 		"盲审",
 		"严禁以字数篇幅长短",
+		"分点更工整",
+		"AI 模板",
+		"凝练犀利、直击前提",
+		"真实攻防有效性与说服力",
 		"必须使用「正方」「反方」指代双方",
 		"严禁出现英文 user、assistant",
 	} {

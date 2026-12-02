@@ -128,6 +128,40 @@ func TestBuildPromptRoundLabelsForEveryRound(t *testing.T) {
 	}
 }
 
+func TestPromptsRespectBeginnerAndVarsityDifficulty(t *testing.T) {
+	for _, tc := range []struct {
+		difficulty string
+		want       []string
+	}{
+		{"beginner", []string{"320–480 字", "1–2 个常规论点", "前提追问"}},
+		{"varsity", []string{"650–950 字"}},
+	} {
+		t.Run(tc.difficulty, func(t *testing.T) {
+			req := validRequest()
+			req.Difficulty = tc.difficulty
+			reply, err := BuildPrompt(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Mode = ModeStandard4
+			req.UserStance = StanceCon
+			req.Opening = true
+			req.UserContent = ""
+			opening, err := BuildOpeningPrompt(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, prompt := range []Prompt{reply, opening} {
+				for _, fragment := range tc.want {
+					if !strings.Contains(prompt.Messages[0].Content, fragment) {
+						t.Errorf("system prompt 缺少 %q", fragment)
+					}
+				}
+			}
+		})
+	}
+}
+
 func itoa(v int) string {
 	if v == 0 {
 		return "0"

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -590,11 +591,12 @@ func arenaTeammateProfileFor(difficulty, cupStage string) arenaTeammateProfile {
 func arenaTeammateTask(difficulty, cupStage, roundRole, stance string) string {
 	profile := arenaTeammateProfileFor(difficulty, cupStage)
 	return "你是用户这一方的中文辩论队友。你必须始终代表【" + stance + "】发言，坚定维护我方观点、反驳对方观点，严禁立场反转或替对方攻击我方。为用户持方写一段当前轮可直接编辑的赛场口语草稿：" +
+		"对于‘A 还是 B’型二选一辩题，正方固定主张前半项（A），反方固定主张后半项（B）；当前你必须代表【" + stance + "】为我方执笔，反驳对方开篇或上轮主张，维护我方主张，严禁站到对方一边；" +
 		"必须通读数据中的完整 transcript，逐轮对照正方/反方原文，不能只回应对方最后一句；" +
 		"当前轮赛段角色为" + roundRole + "，先正面回应当前最关键的争议，再给出本方明确主张、相互支撑的论证与具体例证或可核查的数据方向；" +
 		"结尾用一个问题把交锋推回给对方。当前强度为" + profile.label + "：" + profile.guidance + "。" +
 		"全文控制在 " + strconv.Itoa(profile.minWords) + " 至 " + strconv.Itoa(profile.maxWords) + " 字；" +
-		"保留「[可替换：……]」占位让用户核对事实与数据，不得虚构来源，不得替对方发言；" +
+		"使用自然口语化的常识例证，不插入生硬的空白括号占位，不得虚构来源，不得替对方发言；" +
 		"草稿正文必须以「我方/对方」或「正方/反方」指代双方，不得出现英文 user 或 assistant。"
 }
 
@@ -637,8 +639,15 @@ func arenaRoundRole(mode string, round int) string {
 }
 
 func arenaCompletedTranscript(detail Detail) []arenaTeammateRound {
-	out := make([]arenaTeammateRound, 0, detail.Debate.CompletedRounds)
-	for _, turn := range detail.Turns {
+	turns := append([]Turn(nil), detail.Turns...)
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].RoundNo < turns[j].RoundNo })
+	out := make([]arenaTeammateRound, 0, len(turns)+1)
+	opening := ""
+	if detail.Debate.UserStance == "con" && detail.Debate.ProSpeaksFirst {
+		opening = strings.TrimSpace(detail.Debate.CompletedOpening())
+	}
+	openingAdded := opening == ""
+	for _, turn := range turns {
 		if turn.Status != "completed" || turn.RoundNo < 1 ||
 			turn.RoundNo > detail.Debate.CompletedRounds {
 			continue
@@ -654,8 +663,9 @@ func arenaCompletedTranscript(detail Detail) []arenaTeammateRound {
 			round.ProSpeech, round.ConSpeech = user.Content, assistant.Content
 		}
 		if detail.Debate.UserStance == "con" && detail.Debate.ProSpeaksFirst {
-			if turn.RoundNo == 1 && detail.Debate.OpeningContent != nil && strings.TrimSpace(*detail.Debate.OpeningContent) != "" {
-				round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: "正方一辩开篇", Content: *detail.Debate.OpeningContent})
+			if !openingAdded {
+				round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: "正方一辩（对方）", Content: opening})
+				openingAdded = true
 			}
 			round.Speeches = append(round.Speeches, arenaTeammateSpeech{Label: fmt.Sprintf("反方%d辩（我方）", turn.RoundNo), Content: user.Content})
 			if len(turn.Messages) >= 2 && turn.Messages[1].Role == "assistant" {
@@ -668,6 +678,9 @@ func arenaCompletedTranscript(detail Detail) []arenaTeammateRound {
 			}
 		}
 		out = append(out, round)
+	}
+	if !openingAdded {
+		out = append([]arenaTeammateRound{{RoundNo: 0, Speeches: []arenaTeammateSpeech{{Label: "正方一辩（对方）", Content: opening}}}}, out...)
 	}
 	return out
 }

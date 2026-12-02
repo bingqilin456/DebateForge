@@ -243,3 +243,21 @@ func TestNeonVerdictPromptUsesBlindChineseSideLabels(t *testing.T) {
 		t.Fatalf("con stance mapping failed: %+v err=%v", conOut, err)
 	}
 }
+
+func TestNeonVerdictPromptPlacesCompletedOpeningFirst(t *testing.T) {
+	opening := "正方一辩开篇立论。"
+	detail := Detail{Debate: Debate{
+		UserStance: "con", OpeningStatus: "completed", OpeningContent: &opening,
+	}, Turns: []Turn{{RoundNo: 1, Messages: []Message{
+		{Role: "user", Content: "反方回应。"},
+		{Role: "assistant", Content: "正方二辩回应。"},
+	}}}}
+	data := neonVerdictPromptDataFor(detail, "逻辑")
+	if len(data.Transcript) != 3 {
+		t.Fatalf("transcript=%+v", data.Transcript)
+	}
+	first := data.Transcript[0]
+	if first.RoundNo != 1 || first.Side != "正方" || first.Content != opening {
+		t.Fatalf("opening must be first transcript entry: %+v", first)
+	}
+}

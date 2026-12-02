@@ -50,10 +50,10 @@ func TestNeonCupStagesExposeFourIntensityTiers(t *testing.T) {
 	want := map[string]struct {
 		difficulty, label, words string
 	}{
-		"prelim":  {"beginner", "入门启蒙", "320–480 字"},
-		"quarter": {"varsity", "校队攻防", "650–950 字"},
-		"semi":    {"national", "国赛强攻", "950–1250 字"},
-		"final":   {"national", "巅峰决赛", "1150–1450 字"},
+		"prelim":  {"beginner", "入门启蒙", "240–360 字（严禁超过 400 字）"},
+		"quarter": {"varsity", "校队攻防", "500–750 字"},
+		"semi":    {"national", "国赛强攻", "850–1150 字"},
+		"final":   {"national", "巅峰决赛", "1100–1400 字"},
 	}
 	if len(neonCupStages) != len(want) {
 		t.Fatalf("赛段数量应为 4，实际 %d", len(neonCupStages))
@@ -79,10 +79,10 @@ func TestNeonCupPromptSeparatesFourTiers(t *testing.T) {
 		return prompt.Messages[0].Content
 	}
 	for stage, fragments := range map[string][]string{
-		"prelim":  {"320–480 字", "1–2 个常规论点", "前提追问"},
-		"quarter": {"650–950 字", "推理跳跃"},
-		"semi":    {"950–1250 字", "国赛强攻", "举证责任"},
-		"final":   {"1150–1450 字", "巅峰决赛", "连环归谬", "偷换概念"},
+		"prelim":  {"240–360 字", "校园新手陪练", "严禁超过 400 字"},
+		"quarter": {"500–750 字", "反例"},
+		"semi":    {"850–1150 字", "国赛强攻", "举证责任"},
+		"final":   {"1100–1400 字", "巅峰决赛", "连环归谬", "偷换概念"},
 	} {
 		prompt := build(stage)
 		for _, fragment := range fragments {

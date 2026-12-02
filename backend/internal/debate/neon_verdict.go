@@ -419,7 +419,11 @@ func neonVerdictSides(stance string) (userSide, aiSide string) {
 
 func neonVerdictPromptDataFor(d Detail, judgeFocus string) neonVerdictPromptData {
 	userSide, aiSide := neonVerdictSides(d.Debate.UserStance)
-	transcript := make([]neonVerdictTranscriptEntry, 0, len(d.Turns)*2)
+	opening := d.Debate.CompletedOpening()
+	transcript := make([]neonVerdictTranscriptEntry, 0, len(d.Turns)*2+1)
+	if opening != "" {
+		transcript = append(transcript, neonVerdictTranscriptEntry{RoundNo: 1, Side: "正方", Content: opening})
+	}
 	for _, turn := range d.Turns {
 		for _, message := range turn.Messages {
 			entry := neonVerdictTranscriptEntry{
@@ -455,7 +459,7 @@ func neonVerdictPromptDataFor(d Detail, judgeFocus string) neonVerdictPromptData
 	return neonVerdictPromptData{
 		Topic:      d.Debate.TopicTitleSnapshot,
 		JudgeFocus: judgeFocus,
-		Opening:    d.Debate.CompletedOpening(),
+		Opening:    opening,
 		Transcript: transcript,
 	}
 }

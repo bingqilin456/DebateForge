@@ -166,11 +166,13 @@ func TestArenaTeammateScalesTaskByDifficultyAndCupStage(t *testing.T) {
 				tc.rangeText,
 				tc.requirement,
 				"不得出现英文 user 或 assistant",
-				"保留「[可替换：……]」占位",
 			} {
 				if !strings.Contains(task, want) {
 					t.Fatalf("队友任务缺少 %q:\n%s", want, task)
 				}
+			}
+			if strings.Contains(task, "[可替换：") {
+				t.Fatal("队友任务不应强制空白占位符")
 			}
 		})
 	}
@@ -268,7 +270,7 @@ func TestArenaTeammatePayloadUsesFullCommittedTranscript(t *testing.T) {
 func TestArenaTeammateConProFirstKeepsChronologicalSpeechOrder(t *testing.T) {
 	opening := "正方一辩开篇：延长开放能保障学习机会。"
 	detail := Detail{
-		Debate: Debate{Mode: "standard_4", UserStance: "con", ProSpeaksFirst: true, CompletedRounds: 1, OpeningContent: &opening},
+		Debate: Debate{Mode: "standard_4", UserStance: "con", ProSpeaksFirst: true, CompletedRounds: 1, OpeningStatus: "completed", OpeningContent: &opening},
 		Turns: []Turn{{RoundNo: 1, Status: "completed", Messages: []Message{
 			{Role: "user", Content: "反方一辩：公平不等于无限延时。"},
 			{Role: "assistant", Content: "正方二辩：可以分时段延长。"},
@@ -279,7 +281,7 @@ func TestArenaTeammateConProFirstKeepsChronologicalSpeechOrder(t *testing.T) {
 		t.Fatalf("expected opening and two chronological speeches: %+v", payload.Transcript)
 	}
 	speeches := payload.Transcript[0].Speeches
-	wantLabels := []string{"正方一辩开篇", "反方1辩（我方）", "正方2辩（对方）"}
+	wantLabels := []string{"正方一辩（对方）", "反方1辩（我方）", "正方2辩（对方）"}
 	wantContent := []string{opening, "反方一辩：公平不等于无限延时。", "正方二辩：可以分时段延长。"}
 	for i := range speeches {
 		if speeches[i].Label != wantLabels[i] || speeches[i].Content != wantContent[i] {
@@ -290,10 +292,13 @@ func TestArenaTeammateConProFirstKeepsChronologicalSpeechOrder(t *testing.T) {
 
 func TestArenaTeammateTaskPinsOurStance(t *testing.T) {
 	task := arenaTeammateTask("beginner", "prelim", "攻辩", "反方")
-	for _, want := range []string{"【反方】", "坚定维护我方观点", "严禁立场反转"} {
+	for _, want := range []string{"【反方】", "正方固定主张前半项", "坚定维护我方观点", "严禁立场反转", "自然口语化"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("teammate task missing stance guard %q: %s", want, task)
 		}
+	}
+	if strings.Contains(task, "[可替换：") {
+		t.Fatalf("teammate task should not require placeholder: %s", task)
 	}
 }
 

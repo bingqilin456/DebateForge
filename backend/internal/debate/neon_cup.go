@@ -25,13 +25,13 @@ type neonCupStage struct {
 }
 
 var neonCupStages = [...]neonCupStage{
-	{ID: "prelim", Name: "初赛", Difficulty: "beginner", IntensityLabel: "入门启蒙", WordRange: "320–480 字",
+	{ID: "prelim", Name: "初赛", Difficulty: "beginner", IntensityLabel: "入门启蒙", WordRange: "240–360 字（严禁超过 400 字）",
 		AIStyle: "logical", MinElo: 1000, WinReward: 15, Explanation: "从界定概念和搭建立论开始。"},
-	{ID: "quarter", Name: "复赛", Difficulty: "varsity", IntensityLabel: "校队攻防", WordRange: "650–950 字",
+	{ID: "quarter", Name: "复赛", Difficulty: "varsity", IntensityLabel: "校队攻防", WordRange: "500–750 字",
 		AIStyle: "logical", MinElo: 1400, WinReward: 20, Explanation: "重点练习找出论证前提和回应反例。"},
-	{ID: "semi", Name: "半决赛", Difficulty: "national", IntensityLabel: "国赛强攻", WordRange: "950–1250 字",
+	{ID: "semi", Name: "半决赛", Difficulty: "national", IntensityLabel: "国赛强攻", WordRange: "850–1150 字",
 		AIStyle: "data", MinElo: 1500, WinReward: 25, Explanation: "与重视证据和举证责任的对手交锋。"},
-	{ID: "final", Name: "决赛", Difficulty: "national", IntensityLabel: "巅峰决赛", WordRange: "1150–1450 字",
+	{ID: "final", Name: "决赛", Difficulty: "national", IntensityLabel: "巅峰决赛", WordRange: "1100–1400 字",
 		AIStyle: "aggressive", MinElo: 1600, WinReward: 32, Explanation: "适合练习满压反击、连环归谬与高密度价值收束。"},
 }
 

@@ -111,7 +111,7 @@ func systemPrompt(req Request, aiStance Stance) string {
 		openingNote +
 		"【回复要求】\n" +
 		"1. 只输出本轮的中文辩论回复正文，不要输出角色名、标题或额外说明。\n" +
-		"2. 必须直接回应用户本轮提出的具体论点，指出其依据或推理中的薄弱之处。\n" +
+		"2. 必须直接回应用户本轮提出的具体论点，具体程度以本场难度与赛段要求为准。\n" +
 		"3. 保持" + aiStance.label() + "立场，不得中途改换立场或假装中立裁判。\n" +
 		difficultyNote +
 		"4. 全文不超过 " + strconv.Itoa(MaxUserContentCodepoints) + " 个 Unicode 字符；不要截断结论。\n" +
@@ -143,6 +143,10 @@ func turnDirective(req Request, aiStance Stance) string {
 	builder.WriteString("当前是用户第 " + strconv.Itoa(req.RoundNo) + " 轮，共 " + strconv.Itoa(rounds) + " 轮。\n")
 	builder.WriteString("你本轮身份：" + speaker + "；本轮环节：" + stageName + "。\n")
 	builder.WriteString(stageRequirement(req.Mode, aiRound))
+	builder.WriteString(difficultyRequirement(req.Difficulty))
+	if cupStage := cupStageRequirement(req.CupStage); cupStage != "" {
+		builder.WriteString(cupStage)
+	}
 	builder.WriteString("请直接回应用户本轮发言，不要重复你之前的发言。\n\n")
 	return builder.String()
 }

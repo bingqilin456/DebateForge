@@ -133,8 +133,8 @@ func TestPromptsRespectBeginnerAndVarsityDifficulty(t *testing.T) {
 		difficulty string
 		want       []string
 	}{
-		{"beginner", []string{"320–480 字", "1–2 个常规论点", "前提追问"}},
-		{"varsity", []string{"650–950 字"}},
+		{"beginner", []string{"240–360 字", "严禁超过 400 字", "校园新手陪练", "1 条常规理由", "1 个日常例证", "连环归谬"}},
+		{"varsity", []string{"500–750 字", "1–2 个反例"}},
 	} {
 		t.Run(tc.difficulty, func(t *testing.T) {
 			req := validRequest()
@@ -158,7 +158,25 @@ func TestPromptsRespectBeginnerAndVarsityDifficulty(t *testing.T) {
 					}
 				}
 			}
+			if !strings.Contains(reply.Messages[len(reply.Messages)-1].Content, tc.want[0]) {
+				t.Errorf("本轮 user 指令缺少难度约束 %q", tc.want[0])
+			}
 		})
+	}
+}
+
+func TestBuildPromptCarriesCupStageRequirementIntoEveryTurn(t *testing.T) {
+	req := validRequest()
+	req.Difficulty, req.CupStage = "beginner", "prelim"
+	prompt, err := BuildPrompt(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := prompt.Messages[len(prompt.Messages)-1].Content
+	for _, want := range []string{"240–360 字", "校园新手陪练", "本场为思弈杯初赛", "严禁超过 400 字"} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("本轮 user 指令缺少 %q: %s", want, last)
+		}
 	}
 }
 

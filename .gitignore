@@ -26,6 +26,8 @@ bin/
 dist/
 build/
 out/
+/output/
+/ui-preview/
 coverage/
 .cache/
 .vite/

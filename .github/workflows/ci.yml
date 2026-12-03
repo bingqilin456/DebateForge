@@ -189,8 +189,8 @@ jobs:
                       except ValueError:
                           missing.append(f"{rel}:{lineno} -> {target} (越出仓库根目录)")
                           continue
-                      # 历史验收记录中明确说明保存在 Git 忽略本地目录 (.cache/) 的脱敏收据不纳入版本库。
-                      if rel_target.startswith((".cache/", "backend/.cache/")):
+                      # 历史验收记录中的脱敏收据，以及本地参考资料和视觉验收截图保存在 Git 忽略目录，不纳入版本库。
+                      if rel_target.startswith((".cache/", "backend/.cache/", "references/", "output/")):
                           continue
                       if rel_target not in tracked_files and rel_target not in tracked_dirs:
                           missing.append(f"{rel}:{lineno} -> {target}")

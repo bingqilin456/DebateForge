@@ -87,10 +87,10 @@ func (key dojoKey) feedback(row dojoAttempt, delta int, firstAttempt bool) dojoF
 	return dojoFeedback{key.ID, *row.LastChoice, key.Correct, key.Explanation, row.RewardedAt != nil, delta, firstAttempt}
 }
 
-// dojoRewardEligible 只允许“第一次作答就答对”获得奖励。
-// 只要已经作答过（LastChoice 非空），无论此前对错，后续重答都不再计分。
+// dojoRewardEligible 允许每题在首次答对时获得奖励。
+// 错答后再次答对仍可领取一次，已领取的题目不得重复计分。
 func dojoRewardEligible(row dojoAttempt, key dojoKey, choice int) bool {
-	return row.LastChoice == nil && row.RewardedAt == nil && choice == key.Correct
+	return row.RewardedAt == nil && choice == key.Correct
 }
 
 func dojoRecordFor(key dojoKey, row dojoAttempt) dojoRecord {

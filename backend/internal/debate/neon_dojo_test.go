@@ -80,7 +80,7 @@ func TestNeonDojoHistoryExcludeCyclesOnlyWhenAllSeen(t *testing.T) {
 	}
 }
 
-func TestDojoFirstAttemptOnlyRewardsOnce(t *testing.T) {
+func TestDojoFirstCorrectOnlyRewardsOnce(t *testing.T) {
 	key := builtinDojoQuestions[0]
 	correct, wrong := key.Correct, (key.Correct+1)%4
 	row := dojoAttempt{}
@@ -88,10 +88,9 @@ func TestDojoFirstAttemptOnlyRewardsOnce(t *testing.T) {
 		t.Fatal("首次答对应可奖励")
 	}
 	row.LastChoice = &wrong
-	if dojoRewardEligible(row, key, correct) {
-		t.Fatal("首答错后重答对不得奖励")
+	if !dojoRewardEligible(row, key, correct) {
+		t.Fatal("首答错后首次答对应可奖励")
 	}
-	row.LastChoice = nil
 	row.RewardedAt = new(time.Time)
 	if dojoRewardEligible(row, key, correct) {
 		t.Fatal("已奖励题目不得重复奖励")

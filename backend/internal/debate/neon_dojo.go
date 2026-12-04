@@ -270,10 +270,6 @@ func (s *Service) collectDojoEvidence(ctx context.Context, uid uint64) ([]dojoEv
 			}
 		}
 		for _, batch := range batches {
-			// 历史道场只依据真实模型批注；测试或演示产生的 fake 批注不得污染出题与薄弱技法。
-			if batch.Annotation != nil && batch.Annotation.ModelName != nil && *batch.Annotation.ModelName == "fake" {
-				continue
-			}
 			for _, item := range projectAnnotation(batch).Items {
 				quote := item.Anchor.Quote
 				if isBlankText(quote) || seen[quote] || !strings.Contains(own[item.Anchor.MessageID], quote) {

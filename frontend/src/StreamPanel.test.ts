@@ -68,7 +68,7 @@ it('停止等待后查询失败状态，显示查询版本并仅显式 JSON 重�
   const fixture = await mount(); await submit()
   fixture.frame('start', { turn_id: '9', request_id: 'ui' }); fixture.frame('delta', { text: '未完成片段' })
   await vi.waitFor(() => expect(host.querySelector('[data-stream-text]')?.textContent).toContain('未完成片段'))
-  button('停止等待并查询').click()
+  button('停止').click()
   await vi.waitFor(() => expect(host.querySelector('[data-retry-turn]')?.textContent).toContain('v5'))
   expect(host.querySelector('[data-stream-preview]')).toBeNull()
   expect(host.querySelectorAll('.message')).toHaveLength(1)

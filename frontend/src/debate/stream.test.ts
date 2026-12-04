@@ -109,12 +109,12 @@ describe('B2 流式状态与只读恢复', () => {
     expect(f.state.streamText.value).toBe(''); expect(f.state.detail.value).toBeNull()
     expect(f.api.detail).not.toHaveBeenCalled()
   })
-  it.each([401, 404])('HTTP %s 受控结束恢复，不自动查询或再次提交', async status => {
+  it.each([401, 404])('HTTP %s 明确拒绝后清理本次请求并允许再次提交', async status => {
     const f = fixture(); await f.state.open('123'); vi.mocked(f.api.detail).mockClear()
     const sending = f.state.submit(original)
     f.pending.reject(new ApiError('http', '不可继续读取', { status })); await sending
     expect(f.api.detail).not.toHaveBeenCalled()
-    expect(f.stream).toHaveBeenCalledOnce(); expect(f.state.canSend.value).toBe(false)
+    expect(f.stream).toHaveBeenCalledOnce(); expect(f.state.canSend.value).toBe(true)
   })
   it('已完成旧轮重放快照已推进到下一轮时，GET 补全其它正式轮次', async () => {
     const f = fixture(); await f.state.open('123'); vi.mocked(f.api.detail).mockClear()

@@ -90,8 +90,8 @@ it('正式入口恢复认证、读取真实形状辩题、创建首轮并以纯�
   mount()
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"] input')).not.toBeNull())
   host.querySelector<HTMLInputElement>('input[value="1"]')!.click()
-  host.querySelector<HTMLInputElement>('input[value="con"]')!.click(); await nextTick()
-  click('创建会话'); click('创建会话')
+  click('我持反方'); await nextTick()
+  host.querySelector<HTMLButtonElement>('[data-topic-id="1"] .start-debate')!.click()
   await vi.waitFor(() => expect(host.querySelector('textarea')).not.toBeNull())
   const textarea = host.querySelector('textarea')!
   textarea.value = '\u0085'; textarea.dispatchEvent(new Event('input', { bubbles: true })); await nextTick()
@@ -103,7 +103,7 @@ it('正式入口恢复认证、读取真实形状辩题、创建首轮并以纯�
   expect(host.querySelector('img')).toBeNull()
   expect(location.hash).toBe('#debate=123')
   expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/debates'))).toHaveLength(1)
-  expect(fetchMock.mock.calls.find(([url]) => String(url).endsWith('/debates'))?.[1]?.body).toBe('{"topic_id":"1","user_stance":"con","ai_style":"logical"}')
+  expect(fetchMock.mock.calls.find(([url]) => String(url).endsWith('/debates'))?.[1]?.body).toBe('{"topic_id":"1","user_stance":"con","ai_style":"logical","pro_speaks_first":true}')
   click('退出')
   await vi.waitFor(() => expect(host.textContent).toContain('退出结果'))
   click('恢复登录状态')
@@ -229,7 +229,7 @@ it('三轮连续发言与失败重试后由竞技场进入复盘', async () => {
   mount()
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"] input')).not.toBeNull())
   host.querySelector<HTMLInputElement>('[data-topic-id="1"] input')!.click(); await nextTick()
-  click('创建会话')
+  host.querySelector<HTMLButtonElement>('[data-topic-id="1"] .start-debate')!.click()
   await vi.waitFor(() => expect(host.querySelector('textarea')).not.toBeNull())
   // 批注面板随工作台挂载并读取本场批注；读取失败不得影响辩论流程。
   await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/debates/123/annotations'))).toBe(true))
@@ -383,7 +383,7 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
   expect(host.textContent).toContain('辩题大厅')
 
   // 从 TopicsView 内部按钮切换到 HistoryView
-  host.querySelector<HTMLButtonElement>('[data-nav-history]')!.click()
+  host.querySelector<HTMLButtonElement>('[data-view-tab="history"]')!.click()
   await nextTick()
   expect(location.hash).toBe('#history')
   expect(host.querySelector('[data-view="history"]')).not.toBeNull()
@@ -391,10 +391,10 @@ it('顶层导航支持辩论主视图、TopicsView 与 HistoryView 切换并保�
   expect(host.textContent).toContain('历史辩论记录')
 
   // 无当前会话时返回选题流程，明确选题后创建会话 123
-  host.querySelector<HTMLButtonElement>('[data-nav-debate]')!.click()
+  host.querySelector<HTMLButtonElement>('[data-view-tab="topics"]')!.click()
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"] input')).not.toBeNull())
   host.querySelector<HTMLInputElement>('[data-topic-id="1"] input')!.click(); await nextTick()
-  click('创建会话')
+  host.querySelector<HTMLButtonElement>('[data-topic-id="1"] .start-debate')!.click()
   await vi.waitFor(() => expect(host.textContent).toContain('会话 123'))
   expect(location.hash).toBe('#debate=123')
 
@@ -439,6 +439,6 @@ it('创建期间锁定顶层导航；结果不明切页回来仍只能查历史'
   await vi.waitFor(() => expect(host.textContent).toContain('创建结果尚未确认'))
   host.querySelector<HTMLButtonElement>('[data-view-tab="history"]')!.click(); await nextTick()
   host.querySelector<HTMLButtonElement>('[data-view-tab="topics"]')!.click(); await nextTick()
-  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true)
+  expect(host.querySelector<HTMLButtonElement>('[data-topic-id="1"] .start-debate')!.disabled).toBe(true)
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
 })

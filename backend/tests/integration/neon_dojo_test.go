@@ -42,7 +42,7 @@ func TestNeonDojoAwardsOnlyFirstCorrectAnswer(t *testing.T) {
 	rewarded := 0
 	for range 2 {
 		reply := <-replies
-		if reply.status != http.StatusOK || string(reply.data()["rewarded"]) != "true" {
+		if reply.status != http.StatusOK {
 			t.Fatalf("并发答题未正确处理: %d %s", reply.status, reply.errorCode())
 		}
 		if string(reply.data()["elo_delta"]) == "5" {

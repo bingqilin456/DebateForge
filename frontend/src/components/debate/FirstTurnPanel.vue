@@ -37,21 +37,34 @@ const {
 const input = ref('')
 const feedRef = ref<HTMLElement | null>(null)
 const followFeed = ref(true)
-const railTab = ref<'coach' | 'clash' | 'stream'>('coach')
+type ArenaToolboxTab = 'coach' | 'clash' | 'stream'
+const railTab = ref<ArenaToolboxTab>('coach')
 const annotationPanelRef = ref<InstanceType<typeof AnnotationPanel> | null>(null)
 const annotationItems = ref<Map<string, AnnotationItem[]>>(new Map())
 const selectedAnnotation = ref<string | null>(null)
 const showAnnotations = ref(true)
+const drawerOpen = ref(false)
+const toolboxToggle = ref<HTMLButtonElement | null>(null)
 const draftNotice = ref('')
 const frameworkDialog = ref(false)
 const timing = ref<{ round: number; start: number; first: number; elapsed: number }>()
 const streamLog = ref<string[]>([])
 const optimistic = ref<{ round: number; content: string; createdAt: string } | null>(null)
+const openingRequesting = ref(false)
+const openingError = ref('')
+let openingRequestedFor = ''
 let loadedSessionId = ''
 let lastAnnotationCount = 0
 const ARENA_DRAFT_PREFIX = 'siyige.arena.draft.'
+const DRAWER_STORAGE_KEY = 'siyige.arena.drawer'
 let suppressDraftSave = false
 let lastDraftKey = ''
+const annotationCount = computed(() => {
+  let total = 0
+  for (const items of annotationItems.value.values()) total += items.length
+  return total
+})
+const annotationCountLabel = computed(() => annotationCount.value > 99 ? '99+' : String(annotationCount.value))
 const outputRate = computed(() => {
   const sample = timing.value
   if (!sample?.first || sample.elapsed <= sample.first) return null
@@ -129,8 +142,26 @@ const activeDraftKey = computed(() => {
   const round = nextRound.value
   return debateId && round !== null ? `${ARENA_DRAFT_PREFIX}${debateId}.${round}` : ''
 })
-const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null)
-const sendable = computed(() => canSend.value && !locked.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
+const openingPending = computed(() => {
+  const debate = detail.value?.debate
+  return Boolean(debate?.user_stance === 'con' && debate.pro_speaks_first
+    && (debate.opening_status === 'pending' || debate.opening_status === 'generating' || openingRequesting.value))
+})
+const openingBlocksSend = computed(() => openingPending.value && nextRound.value === 1 && !openingError.value)
+const openingContent = computed(() => {
+  const debate = detail.value?.debate
+  if (!debate?.pro_speaks_first || debate.opening_status !== 'completed') return ''
+  return debate.opening_content?.trim() ?? ''
+})
+const openingFailed = computed(() => {
+  const debate = detail.value?.debate
+  return Boolean(debate?.user_stance === 'con' && debate.pro_speaks_first
+    && (debate.opening_status === 'failed' || openingError.value))
+})
+const openingLoading = computed(() => openingPending.value && !openingFailed.value)
+const canAdjustDraft = computed(() => !locked.value && !uncertain.value && !draft.value && nextRound.value !== null
+  && !openingBlocksSend.value)
+const sendable = computed(() => canSend.value && !locked.value && !openingBlocksSend.value && hasNonWhitespace(input.value) && count.value <= USER_CONTENT_MAX_CHARS)
 const timerText = computed(() => `${String(Math.floor(secondsLeft.value / 60)).padStart(2, '0')}:${String(secondsLeft.value % 60).padStart(2, '0')}`)
 const streamStatus = computed(() => {
   if (streaming.value) return '正在接收 AI 回复'
@@ -140,6 +171,33 @@ const streamStatus = computed(() => {
   if (detail.value?.turns.at(-1)?.status === 'failed') return '等待重试'
   return nextRound.value === null ? '等待会话状态' : `第 ${nextRound.value} 轮 · 等待发言`
 })
+const emptyStages = [
+  { step: '01', title: '一辩立论', desc: '确立核心定义、价值判准与主论点' },
+  { step: '02', title: '二辩攻辩', desc: '拆解对方前提，提出反例并巩固逻辑链' },
+  { step: '03', title: '自由交锋', desc: '围绕核心争议短兵相接，举证并反制谬误' },
+  { step: '04', title: '四辩结辩', desc: '盘点全场战场胜负，完成价值升华' },
+] as const
+const emptyPillars = [
+  {
+    tone: 'jade',
+    icon: 'highlighter' as const,
+    title: '五色行内批注',
+    desc: '逐句标注我方亮点、漏洞、论据补强与对手破绽、杀招，支持原文一键回跳。',
+  },
+  {
+    tone: 'con',
+    icon: 'branch' as const,
+    title: '实时交锋图谱',
+    desc: '每轮自动提炼双方核心争点与气势主导权变化，快速把握战场推进节奏。',
+  },
+  {
+    tone: 'gold',
+    icon: 'scale' as const,
+    title: '三席盲审复盘',
+    desc: '完赛生成五维能力雷达、三席中文盲审评语与修订重评，沉淀可复盘记录。',
+  },
+] as const
+const modelReady = computed(() => Boolean(props.modelStatus?.enabled && props.modelStatus?.configured))
 const initialId = /^#debate=([1-9]\d{0,19})$/.exec(props.route)?.[1]
 const invalidRoute = Boolean(props.route && (!initialId || !isEntityId(initialId)))
 const stageItems = computed(() => {
@@ -191,8 +249,6 @@ watch(activeDraftKey, key => {
   }
   const saved = readDraft(key)
   input.value = saved
-  if (!saved) return
-  draftNotice.value = '已恢复上次未发送的草稿。'
 }, { immediate: true, flush: 'post' })
 watch(nextRound, () => {
   resetTimer()
@@ -211,13 +267,49 @@ watch(streamText, value => {
 }, { flush: 'sync' })
 
 watch(detail, value => {
-  if (!value || value.debate.id === loadedSessionId) return
-  loadedSessionId = value.debate.id
-  for (const turn of value.turns) {
-    clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
+  if (!value) return
+  const debate = value.debate
+  if (debate.id !== loadedSessionId) openingError.value = ''
+  if (debate.id !== loadedSessionId) {
+    loadedSessionId = value.debate.id
+    for (const turn of value.turns) {
+      clearDraft(`${ARENA_DRAFT_PREFIX}${value.debate.id}.${turn.round_no}`)
+    }
+    addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
   }
-  addLog(`会话已就绪：《${value.debate.topic.title}》 · 共 ${value.debate.total_rounds} 轮`)
+  // 先让“会话已就绪”落日志，再记录正方自动开篇。
+  if (debate.user_stance === 'con' && debate.pro_speaks_first && debate.opening_status === 'pending'
+    && openingRequestedFor !== debate.id) {
+    void requestOpening()
+  }
 }, { immediate: true })
+
+async function requestOpening() {
+  const debate = detail.value?.debate
+  if (!active || openingRequesting.value || !debate) return
+  if (openingRequestedFor === debate.id && debate.opening_status !== 'failed') return
+  openingRequestedFor = debate.id
+  openingRequesting.value = true
+  openingError.value = ''
+  addLog('正方一辩（AI）开始开篇立论')
+  try {
+    await api.requestOpening(debate.id)
+    if (!active) return
+    await panel.refresh()
+  } catch (error) {
+    if (!active) return
+    openingError.value = error instanceof ApiError ? error.message : '正方开篇立论生成失败，请稍后重试。'
+  } finally {
+    if (active) openingRequesting.value = false
+  }
+}
+
+function retryOpening() {
+  if (openingRequesting.value) return
+  openingRequestedFor = ''
+  openingError.value = ''
+  void requestOpening()
+}
 
 watch(annotationItems, items => {
   let total = 0
@@ -275,7 +367,6 @@ async function submit() {
   followFeed.value = true
   timing.value = { round, start: performance.now(), first: 0, elapsed: 0 }
   addLog(`第 ${round} 轮提交发言（${[...content].length} 字）`)
-  addLog('教练扫描：开始生成本轮批注与攻防建议')
   await nextTick()
   await scrollFeedToBottom()
   try {
@@ -296,6 +387,7 @@ async function submit() {
     optimistic.value = null
     const completed = turn.status === 'completed'
     addLog(completed ? `第 ${round} 轮已保存，AI 流式响应结束` : `第 ${round} 轮状态待确认，可查询会话`)
+    addLog('教练扫描：开始生成本轮批注与攻防建议')
   }
 }
 
@@ -333,9 +425,43 @@ function updateAnnotationItems(items: Map<string, AnnotationItem[]>) {
   annotationItems.value = items
 }
 
+function readDrawerPreference() {
+  try {
+    return window.localStorage.getItem(DRAWER_STORAGE_KEY) === 'open'
+  } catch {
+    return false
+  }
+}
+
+function setDrawerOpen(open: boolean) {
+  drawerOpen.value = open
+  try {
+    window.localStorage.setItem(DRAWER_STORAGE_KEY, open ? 'open' : 'closed')
+  } catch {
+    return
+  }
+}
+
+function openDrawer(tab: ArenaToolboxTab = railTab.value) {
+  railTab.value = tab
+  setDrawerOpen(true)
+}
+
+async function closeDrawer() {
+  setDrawerOpen(false)
+  await nextTick()
+  toolboxToggle.value?.focus()
+}
+
+function toggleDrawer() {
+  if (drawerOpen.value) void closeDrawer()
+  else openDrawer()
+}
+
 async function focusAnnotation(keys: string[]) {
   selectedAnnotation.value = keys.includes(selectedAnnotation.value ?? '') ? selectedAnnotation.value : keys[0] ?? null
   railTab.value = 'coach'
+  if (!drawerOpen.value) setDrawerOpen(true)
   await nextTick()
   await annotationPanelRef.value?.focusFromMarker()
 }
@@ -382,12 +508,22 @@ function toggleTimer() {
   }, 1000)
 }
 
+function replyRound(role: MessageRole, round: number) {
+  const debate = detail.value?.debate
+  if (role !== 'assistant' || debate?.user_stance !== 'con' || !debate.pro_speaks_first) return round
+  return Math.min(debate.total_rounds, round + 1)
+}
+
 function messageLabel(role: MessageRole, round: number) {
   const stance = role === 'user' ? detail.value?.debate.user_stance : detail.value?.debate.ai_stance
   const side = stance === 'pro' ? '正方' : '反方'
   const name = role === 'user' ? '我方' : detail.value ? AI_STYLE_LABELS[detail.value.debate.ai_style] : 'AI 对手'
-  const speaker = ['一辩', '二辩', '三辩', '四辩'][round - 1] ?? ''
+  const speaker = ['一辩', '二辩', '三辩', '四辩'][replyRound(role, round) - 1] ?? ''
   return `${side}${speaker}（${name}）`
+}
+
+function messageStage(role: MessageRole, round: number) {
+  return stageItems.value[replyRound(role, round) - 1]?.short ?? ''
 }
 
 function localTime(value: string) {
@@ -424,6 +560,7 @@ async function keepFeedPosition() {
 watch([() => detail.value?.turns.length, streamText], () => { void keepFeedPosition() })
 
 onMounted(() => {
+  drawerOpen.value = readDrawerPreference()
   if (initialId && !invalidRoute) void panel.open(initialId)
 })
 onUnmounted(() => {
@@ -435,17 +572,62 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section v-if="invalidRoute" class="card">
+  <section v-if="invalidRoute" class="card arena-invalid">
+    <span class="arena-empty-seal" aria-hidden="true"><ArenaIcon name="shield-alert" :size="22" /></span>
     <h2>会话地址无效</h2>
-    <button type="button" class="empty-secondary" @click="newPractice">返回选题</button>
+    <p>未找到对应的辩论会话编号，请返回选题大厅重新发起或从历史记录进入。</p>
+    <div class="arena-empty-actions">
+      <button type="button" class="empty-start" @click="newPractice">返回选题大厅</button>
+      <button type="button" class="empty-secondary" data-open-history @click="emit('open-history')">查看历史会话</button>
+    </div>
   </section>
   <template v-else>
-    <section v-if="!id" class="card">
-      <h2>开始一次辩论练习</h2>
-      <p>请前往辩题列表选择辩题、立场和流派。</p>
-      <div class="heading-actions">
-        <button type="button" class="empty-start" :disabled="locked" @click="newPractice">开始新的练习</button>
-        <button type="button" class="empty-secondary" data-open-history :disabled="locked" @click="emit('open-history')">查看历史会话</button>
+    <section v-if="!id" class="card arena-empty" data-arena-empty aria-label="竞技场待开赛引导">
+      <div class="arena-empty-hero">
+        <div class="arena-empty-meta">
+          <span class="arena-empty-badge"><ArenaIcon name="swords" :size="13" />思弈阁 · 四轮标准竞技场</span>
+          <span class="arena-empty-engine" :class="{ ready: modelReady }">
+            <i aria-hidden="true"></i>{{ engineLabel }}
+          </span>
+        </div>
+        <h2>开始一次辩论练习</h2>
+        <p class="arena-empty-lead">前往辩题与杯赛大厅选择辩题、正反持方与对手流派，开启四轮实战交锋与逐句逻辑复盘。</p>
+        <div class="arena-empty-actions">
+          <button type="button" class="empty-start" :disabled="locked" @click="newPractice">
+            <ArenaIcon name="swords" :size="15" />开始新的练习
+          </button>
+          <button type="button" class="empty-secondary" data-open-history :disabled="locked" @click="emit('open-history')">
+            <ArenaIcon name="history" :size="15" />查看历史会话
+          </button>
+        </div>
+      </div>
+
+      <div class="arena-empty-lower">
+        <div class="arena-empty-block">
+          <div class="arena-empty-block-head">
+            <span>四轮标准赛节奏</span>
+            <small>支持正方先手开篇立论 · 双方各四轮完整交锋</small>
+          </div>
+          <ol class="arena-empty-stages">
+            <li v-for="stage in emptyStages" :key="stage.step" class="arena-empty-stage">
+              <span class="arena-empty-step">{{ stage.step }}</span>
+              <div>
+                <strong>{{ stage.title }}</strong>
+                <p>{{ stage.desc }}</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="arena-empty-pillars" aria-label="竞技场内置辅助能力">
+          <article v-for="item in emptyPillars" :key="item.title" class="arena-empty-pillar" :data-tone="item.tone">
+            <span class="arena-empty-pillar-icon" aria-hidden="true"><ArenaIcon :name="item.icon" :size="16" /></span>
+            <div>
+              <h3>{{ item.title }}</h3>
+              <p>{{ item.desc }}</p>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -508,19 +690,35 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <div class="arena-grid" data-arena-grid>
+      <div class="arena-grid" :class="{ 'is-drawer-open': drawerOpen }" data-arena-grid :data-drawer-open="drawerOpen ? 'true' : 'false'">
         <main class="arena-main" aria-label="首轮辩论面板">
           <div class="arena-statusbar">
             <div>
               <span class="status-dot" :class="{ live: streaming, done: detail?.debate.status === 'completed' }"></span>
               <span :title="detail ? `已完成 ${detail.debate.completed_rounds} / ${detail.debate.total_rounds} 轮` : undefined">{{ streaming ? '正在接收回复' : detail?.debate.status === 'completed' ? '本场已完成' : currentStage ? `当前环节：第 ${currentStage.round} 轮 · ${currentStage.label} — ${currentStage.objective}` : '正在读取阶段' }}</span>
             </div>
-            <div class="annotation-legend" aria-label="批注图例">
-              <span><i class="annotation-swatch strength"></i>我方亮点</span>
-              <span><i class="annotation-swatch fallacy"></i>我方漏洞</span>
-              <span><i class="annotation-swatch evidence"></i>论据补强</span>
-              <span><i class="annotation-swatch weakness"></i>敌方破绽</span>
-              <span><i class="annotation-swatch threat"></i>敌方杀招</span>
+            <div class="arena-statusbar-tools">
+              <div class="annotation-legend" aria-label="批注图例">
+                <span><i class="annotation-swatch strength"></i>我方亮点</span>
+                <span><i class="annotation-swatch fallacy"></i>我方漏洞</span>
+                <span><i class="annotation-swatch evidence"></i>论据补强</span>
+                <span><i class="annotation-swatch weakness"></i>敌方破绽</span>
+                <span><i class="annotation-swatch threat"></i>敌方杀招</span>
+              </div>
+              <button
+                ref="toolboxToggle"
+                type="button"
+                class="arena-toolbox-toggle"
+                :class="{ 'is-open': drawerOpen }"
+                :aria-expanded="drawerOpen"
+                aria-controls="arena-toolbox"
+                data-arena-toolbox-toggle
+                @click="toggleDrawer"
+              >
+                <ArenaIcon name="sparkles" :size="14" />
+                <span>{{ drawerOpen ? '收起 AI 工具箱' : 'AI 工具箱' }}</span>
+                <span v-if="annotationCount" class="arena-toolbox-count">{{ annotationCountLabel }}</span>
+              </button>
             </div>
           </div>
           <p v-if="notice" v-show="!routineNotice" class="notice-inline" role="status" aria-live="polite">{{ notice }}</p>
@@ -534,6 +732,34 @@ onUnmounted(() => {
               @wheel.passive="handleFeedWheel"
               @touchmove.passive="handleFeedTouch"
             >
+              <article v-if="openingFailed" class="opening-failed" data-opening-failed role="alert">
+                <div class="opening-failed-head">
+                  <span class="message-label">正方一辩（AI）</span>
+                  <strong>开篇立论暂未完成</strong>
+                </div>
+                <p>{{ openingError || '正方开篇立论生成失败，你的反击发言将从第 1 轮开始保存。' }}</p>
+                <Button type="primary" :disabled="openingRequesting" :loading="openingRequesting" data-retry-opening @click="retryOpening">
+                  重试正方开篇立论
+                </Button>
+              </article>
+              <article v-else-if="openingLoading" class="message assistant opening-bubble" data-opening-loading aria-live="polite">
+                <div class="message-heading">
+                  <div>
+                    <span class="message-label">正方一辩（AI）</span>
+                    <span class="message-stage">开篇立论 · 正在立论…</span>
+                  </div>
+                </div>
+                <p class="opening-loading-text"><span class="opening-typing" aria-hidden="true"></span>正方一辩正在整理定义、判准与主论点，完成后即可直接反击。</p>
+              </article>
+              <article v-else-if="openingContent" class="message assistant opening-bubble" data-opening-content>
+                <div class="message-heading">
+                  <div>
+                    <span class="message-label">正方一辩（AI）</span>
+                    <span class="message-stage">开篇立论</span>
+                  </div>
+                </div>
+                <div class="message-body" data-opening-body><SafeMarkdown :content="openingContent" /></div>
+              </article>
               <div v-for="turn in detail?.turns" :key="turn.id" class="turn-block" :data-round-no="turn.round_no">
                 <article
                   v-for="message in turn.messages"
@@ -544,7 +770,7 @@ onUnmounted(() => {
                   <div class="message-heading">
                     <div>
                       <span class="message-label" :title="message.role === 'assistant' ? 'AI 回复 · 仅供练习参考' : undefined">{{ messageLabel(message.role, turn.round_no) }}</span>
-                      <span class="message-stage">第 {{ turn.round_no }} 轮 · {{ stageItems[turn.round_no - 1]?.short }}</span>
+                      <span class="message-stage">第 {{ turn.round_no }} 轮 · {{ messageStage(message.role, turn.round_no) }}</span>
                     </div>
                     <time :datetime="message.created_at">{{ localTime(message.created_at) }}</time>
                   </div>
@@ -605,7 +831,7 @@ onUnmounted(() => {
               <section v-if="streaming" class="stream-preview" data-stream-preview aria-label="AI 实时回复" :aria-busy="streaming">
                 <div class="stream-heading">
                   <span class="message-label">AI 对手</span>
-                  <span class="stream-stage">第 {{ streamRound }} 轮 · 正在回应</span>
+                  <span class="stream-stage">第 {{ streamRound }} 轮 · {{ messageStage('assistant', streamRound ?? 1) }} · 正在回应</span>
                   <button type="button" class="stream-stop" data-stop-stream :disabled="props.auth.state.pending" @click="panel.cancelStream">
                     停止
                   </button>
@@ -617,12 +843,12 @@ onUnmounted(() => {
               <div v-if="!detail?.turns.length && !streaming" class="feed-system-guide">
                 <span class="guide-seal"><ArenaIcon name="gavel" :size="18" /></span>
                 <div>
-                  <strong>本场你持{{ detail?.debate.user_stance === 'pro' ? '正方' : '反方' }} · 一辩立论</strong>
-                  <p>先确立核心定义、价值判准与 2 个主论点，再进入攻辩。发完首轮后，本引导会自动收起。</p>
+                  <strong>本场你持{{ detail?.debate.user_stance === 'pro' ? '正方' : '反方' }} · {{ detail?.debate.pro_speaks_first && detail?.debate.user_stance === 'con' ? '等待正方开篇' : '一辩立论' }}</strong>
+                  <p>{{ detail?.debate.pro_speaks_first && detail?.debate.user_stance === 'con' ? '正方一辩先行立论，完成后你可以直接接续反击。' : '先确立核心定义、价值判准与 2 个主论点，再进入攻辩。发完首轮后，本引导会自动收起。' }}</p>
                 </div>
               </div>
             </div>
-            <button v-if="!followFeed" type="button" class="jump-latest" data-jump-latest @click="scrollFeedToBottom"><ArenaIcon name="arrow-down" :size="14" />回到底部</button>
+            <button v-if="!followFeed && (Boolean(detail?.turns.length) || streaming || Boolean(optimistic))" type="button" class="jump-latest" data-jump-latest @click="scrollFeedToBottom"><ArenaIcon name="arrow-down" :size="14" />回到底部</button>
           </div>
 
           <form v-if="detail && nextRound !== null" class="debate-composer" data-first-turn @submit.prevent="submit">
@@ -715,7 +941,7 @@ onUnmounted(() => {
                   :loading="busy"
                 >
                   <ArenaIcon name="send" :size="16" />
-                  {{ busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
+                  {{ openingBlocksSend ? '等待正方立论…' : busy ? '正在处理…' : draft ? '重新发送原请求' : detail.debate.mode === 'standard_4' ? '发送交锋' : nextRound === 1 ? '发送首轮' : `发送第 ${nextRound} 轮` }}
                 </Button>
               </div>
             </div>
@@ -730,33 +956,115 @@ onUnmounted(() => {
           </div>
         </main>
 
-        <aside class="arena-rail" data-arena-rail aria-label="竞技场侧栏">
-          <div class="rail-tabs" role="tablist" aria-label="竞技场工具">
-            <button type="button" role="tab" :aria-selected="railTab === 'coach'" @click="railTab = 'coach'"><ArenaIcon name="bot" :size="14" />AI 教练</button>
-            <button type="button" role="tab" :aria-selected="railTab === 'clash'" @click="railTab = 'clash'"><ArenaIcon name="branch" :size="14" />交锋图谱</button>
-            <button type="button" role="tab" :aria-selected="railTab === 'stream'" @click="railTab = 'stream'"><ArenaIcon name="activity" :size="14" />AI 进度</button>
-          </div>
-          <div v-show="railTab === 'coach'" id="rail-coach" class="rail-content" role="tabpanel">
-            <AnnotationPanel
-              v-if="detail && detail.debate.mode !== 'training_v2'"
-              ref="annotationPanelRef"
-              v-show="showAnnotations"
-              :detail="detail"
-              :api="annotationApi"
-              :disabled="locked || uncertain"
-              :selected-key="selectedAnnotation"
-              @items-change="updateAnnotationItems"
-              @locate="locateAnnotation"
-              @select-key="key => { selectedAnnotation = key; annotationPanelRef?.focusFromMarker() }"
-            >
-              <button
-                type="button"
-                class="sr-only"
-                data-annotation-toggle
-                :aria-pressed="showAnnotations"
-                @click="showAnnotations = !showAnnotations"
-              >{{ showAnnotations ? '隐藏原文批注' : '显示原文批注' }}</button>
-              <details class="tactical-hints" :open="detail.turns.length === 0">
+        <button
+          v-if="drawerOpen"
+          type="button"
+          class="arena-drawer-backdrop"
+          data-arena-drawer-backdrop
+          aria-label="收起 AI 工具箱"
+          @click="closeDrawer"
+        ></button>
+
+        <aside
+          id="arena-toolbox"
+          class="arena-toolbox"
+          :class="{ 'is-open': drawerOpen }"
+          data-arena-toolbox
+          :data-drawer-open="drawerOpen ? 'true' : 'false'"
+          aria-label="AI 教练工具箱"
+        >
+          <nav v-show="!drawerOpen" class="arena-dock" aria-label="AI 教练工具箱入口">
+            <button type="button" class="arena-dock-button" data-arena-dock-tab="coach" @click="openDrawer('coach')">
+              <span class="arena-dock-icon">
+                <ArenaIcon name="highlighter" :size="17" />
+                <span v-if="annotationCount" class="arena-dock-badge" data-drawer-badge>{{ annotationCountLabel }}</span>
+              </span>
+              <span>批注</span>
+            </button>
+            <button type="button" class="arena-dock-button" data-arena-dock-tab="clash" @click="openDrawer('clash')">
+              <ArenaIcon name="branch" :size="17" />
+              <span>图谱</span>
+            </button>
+            <button type="button" class="arena-dock-button" data-arena-dock-tab="stream" @click="openDrawer('stream')">
+              <ArenaIcon name="activity" :size="17" />
+              <span>动态</span>
+            </button>
+          </nav>
+
+          <div v-show="drawerOpen" class="arena-rail arena-drawer-panel" role="complementary" @keydown.esc="closeDrawer">
+            <header class="arena-drawer-header">
+              <div class="rail-tabs" role="tablist" aria-label="AI 教练工具箱">
+                <button id="arena-tab-coach" type="button" role="tab" aria-controls="rail-coach" :aria-selected="railTab === 'coach'" data-arena-tab="coach" @click="railTab = 'coach'"><ArenaIcon name="highlighter" :size="14" />行内批注</button>
+                <button id="arena-tab-clash" type="button" role="tab" aria-controls="rail-clash" :aria-selected="railTab === 'clash'" data-arena-tab="clash" @click="railTab = 'clash'"><ArenaIcon name="branch" :size="14" />交锋图谱</button>
+                <button id="arena-tab-stream" type="button" role="tab" aria-controls="rail-stream" :aria-selected="railTab === 'stream'" data-arena-tab="stream" @click="railTab = 'stream'"><ArenaIcon name="activity" :size="14" />进度与锦囊</button>
+              </div>
+              <button type="button" class="arena-drawer-close" data-drawer-close aria-label="收起抽屉" title="收起抽屉" @click="closeDrawer">
+                <ArenaIcon name="x" :size="15" />
+                <span>收起</span>
+              </button>
+            </header>
+            <div v-show="railTab === 'coach'" id="rail-coach" class="rail-content" role="tabpanel" aria-labelledby="arena-tab-coach">
+              <AnnotationPanel
+                v-if="detail && detail.debate.mode !== 'training_v2'"
+                ref="annotationPanelRef"
+                v-show="showAnnotations"
+                :detail="detail"
+                :api="annotationApi"
+                :disabled="locked || uncertain"
+                :selected-key="selectedAnnotation"
+                @items-change="updateAnnotationItems"
+                @locate="locateAnnotation"
+                @select-key="key => { selectedAnnotation = key; annotationPanelRef?.focusFromMarker() }"
+              >
+                <button
+                  type="button"
+                  class="sr-only"
+                  data-annotation-toggle
+                  :aria-pressed="showAnnotations"
+                  @click="showAnnotations = !showAnnotations"
+                >{{ showAnnotations ? '隐藏原文批注' : '显示原文批注' }}</button>
+              </AnnotationPanel>
+              <div v-else-if="detail" class="coach-annotation-placeholder">
+                <div><strong><ArenaIcon name="highlighter" :size="14" />行内精准批注</strong></div>
+                <p>暂无本轮批注。</p>
+              </div>
+            </div>
+            <div v-show="railTab === 'clash'" id="rail-clash" class="rail-content" role="tabpanel" aria-labelledby="arena-tab-clash">
+              <p class="clash-intro">实时提取双方核心交锋点（Clash Points），追踪每个争议战场的主导权变化。</p>
+              <div v-if="!arena.rounds.length" class="clash-empty">
+                <div><strong>交锋焦点</strong><span>等待本轮双方发言后更新</span></div>
+                <p class="pro"><strong>正</strong>暂无正方交锋数据</p>
+                <p class="con"><strong>反</strong>暂无反方交锋数据</p>
+              </div>
+              <template v-else>
+                <article v-for="(round, index) in arena.rounds" :key="round.round_no" class="graph-round">
+                  <header class="graph-head">
+                    <strong>{{ round.clash_title || `焦点 ${index + 1}` }}</strong>
+                    <span>第 {{ round.round_no }} 轮争点</span>
+                    <span v-if="round.clash_status" class="clash-status">{{ round.clash_status }}</span>
+                    <small>源：本轮双方发言</small>
+                  </header>
+                  <button type="button" class="clash-side pro" @click="locateArenaMessage(round.user_message_id)">
+                    <span class="clash-badge">正</span>
+                    <span class="clash-body">{{ round.user_point }}</span>
+                  </button>
+                  <button type="button" class="clash-side con" @click="locateArenaMessage(round.assistant_message_id)">
+                    <span class="clash-badge">反</span>
+                    <span class="clash-body">{{ round.assistant_point }}</span>
+                  </button>
+                  <footer class="graph-foot">
+                    <span>关联第 {{ round.round_no }} 轮交锋</span>
+                    <button type="button" @click="locateArenaMessage(round.assistant_message_id)">跳转到本轮对话 →</button>
+                  </footer>
+                </article>
+              </template>
+            </div>
+            <div v-show="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel" aria-labelledby="arena-tab-stream">
+              <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog" :engine-label="engineLabel" :live="Boolean(timing)">
+                {{ notice || (streaming ? 'AI 正在生成回复…' : `已完成 ${detail?.debate.completed_rounds ?? 0} / ${detail?.debate.total_rounds ?? 0} 轮`) }}
+              </ArenaProgress>
+              <p class="muted">{{ streamStatus }}</p>
+              <details v-if="detail && detail.debate.status !== 'completed'" class="tactical-hints" :open="detail.turns.length === 0">
                 <summary>
                   <strong><ArenaIcon name="lightbulb" :size="14" />第 {{ nextRound ?? detail.debate.completed_rounds }} 轮攻防锦囊</strong>
                   <span class="tactical-grow">点击锦囊可填入输入框</span>
@@ -780,47 +1088,12 @@ onUnmounted(() => {
                 <p v-else class="tactical-empty">{{ arenaLoading ? '正在读取锦囊…' : '可先发言，或让 AI 生成本轮提示。' }}</p>
                 <p v-if="arenaError" class="tactical-error" role="status">{{ arenaError }}</p>
               </details>
-            </AnnotationPanel>
-            <div v-else-if="detail" class="coach-annotation-placeholder">
-              <div><strong><ArenaIcon name="highlighter" :size="14" />行内精准批注</strong></div>
-              <p>暂无本轮批注。</p>
+              <div v-else-if="detail" class="post-match-card" data-post-match>
+                <strong><ArenaIcon name="trophy" :size="14" />本场已收官</strong>
+                <p>赛中攻防锦囊已停止更新，发言原文、批注与深度复盘仍可回看。</p>
+                <a :href="`#review=${detail.debate.id}`">查看本场深度复盘 →</a>
+              </div>
             </div>
-          </div>
-          <div v-if="railTab === 'clash'" id="rail-clash" class="rail-content" role="tabpanel">
-            <p class="clash-intro">实时提取双方核心交锋点（Clash Points），追踪每个争议战场的主导权变化。</p>
-            <div v-if="!arena.rounds.length" class="clash-empty">
-              <div><strong>交锋焦点</strong><span>等待本轮双方发言后更新</span></div>
-              <p class="pro"><strong>正</strong>暂无正方交锋数据</p>
-              <p class="con"><strong>反</strong>暂无反方交锋数据</p>
-            </div>
-            <template v-else>
-              <article v-for="(round, index) in arena.rounds" :key="round.round_no" class="graph-round">
-                <header class="graph-head">
-                  <strong>{{ round.clash_title || `焦点 ${index + 1}` }}</strong>
-                  <span>第 {{ round.round_no }} 轮争点</span>
-                  <span v-if="round.clash_status" class="clash-status">{{ round.clash_status }}</span>
-                  <small>源：本轮双方发言</small>
-                </header>
-                <button type="button" class="clash-side pro" @click="locateArenaMessage(round.user_message_id)">
-                  <span class="clash-badge">正</span>
-                  <span class="clash-body">{{ round.user_point }}</span>
-                </button>
-                <button type="button" class="clash-side con" @click="locateArenaMessage(round.assistant_message_id)">
-                  <span class="clash-badge">反</span>
-                  <span class="clash-body">{{ round.assistant_point }}</span>
-                </button>
-                <footer class="graph-foot">
-                  <span>关联第 {{ round.round_no }} 轮交锋</span>
-                  <button type="button" @click="locateArenaMessage(round.assistant_message_id)">跳转到本轮对话 →</button>
-                </footer>
-              </article>
-            </template>
-          </div>
-          <div v-else-if="railTab === 'stream'" id="rail-stream" class="rail-content" role="tabpanel">
-            <ArenaProgress :ttft="timing?.first || null" :output-rate="outputRate" :alignment="alignment" :logs="streamLog" :engine-label="engineLabel">
-              {{ notice || (streaming ? 'AI 正在生成回复…' : `已完成 ${detail?.debate.completed_rounds ?? 0} / ${detail?.debate.total_rounds ?? 0} 轮`) }}
-            </ArenaProgress>
-            <p class="muted">{{ streamStatus }}</p>
           </div>
         </aside>
       </div>

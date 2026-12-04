@@ -1,0 +1,169 @@
+# 思弈阁 2 核 2GB 公网生产编排（唯一生产入口）。
+#
+# 常驻只有三个容器：edge（Caddy 2）+ app（Go）+ mysql（MySQL 8.4）。
+# migrate 是一次性 profile，跑完即退出；不引入 Redis、监控或常驻备份容器。
+# 历史演练编排（compose.yaml、compose.trial*.yaml、ops/backup）仅作归档，见 README。
+
+name: siyige-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  edge:
+    image: ${SIYIGE_IMAGE_PREFIX:-ghcr.io/bingqilin456/debateforge}-edge:${SIYIGE_RELEASE:?set SIYIGE_RELEASE}
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST}
+      TZ: UTC
+    ports:
+      - "80:8080"
+      - "443:8443"
+      # HTTP/3 需要 UDP 443；证书由 caddy-data 卷持久化，重启不重新签发。
+      - "443:8443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      proxy:
+        # 必须与 backend/internal/platform/config.go 的 TrustedProxy 完全一致。
+        ipv4_address: 172.30.70.2
+      # Caddy 需要出网申请/续期证书，也是本编排唯一的公网出口桥。
+      byok-egress: {}
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    mem_limit: 96m
+    healthcheck:
+      # 只检查 Caddy 自己的管理接口，不把 app 的可用性绑到边缘健康状态。
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging: *logging
+
+  app:
+    image: ${SIYIGE_IMAGE_PREFIX:-ghcr.io/bingqilin456/debateforge}-app:${SIYIGE_RELEASE:?set SIYIGE_RELEASE}
+    environment:
+      APP_ENV: deploy
+      HTTP_ADDR: 0.0.0.0:8080
+      AUTH_ORIGIN: https://${SITE_HOST:?set SITE_HOST}
+      DB_ADDR: mysql:3306
+      DB_NAME: siyige_deploy
+      DB_USER: siyige_deploy_app
+      DB_PASSWORD_FILE: /run/secrets/app_password
+      # 默认即开启受控 BYOK：用户密钥只在服务端加密保存，出网仅经 byok-egress。
+      AI_MODE: byok
+      BYOK_MASTER_KEY_FILE: /run/secrets/byok_master_key
+      V2_ANNOTATION_FAKE: "0"
+      V2_REVIEW_FAKE: "0"
+      GOMEMLIMIT: 240MiB
+      GOGC: "75"
+      TZ: UTC
+    secrets:
+      - app_password
+      - byok_master_key
+    networks:
+      proxy: {}
+      database: {}
+      byok-egress: {}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    mem_limit: 320m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    logging: *logging
+
+  mysql:
+    image: mysql:8.4.13
+    environment:
+      TZ: UTC
+      MYSQL_DATABASE: siyige_deploy
+      MYSQL_APP_USER: siyige_deploy_app
+      MYSQL_MIGRATION_USER: siyige_deploy_migrator
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/root_password
+      # root 只允许容器内 socket 登录，不接受任何 TCP 来源。
+      MYSQL_ROOT_HOST: localhost
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 官方镜像的 /etc/my.cnf 会自动 include 该目录。
+      - ./mysql/my-2c2g.cnf:/etc/mysql/conf.d/10-siyige-2c2g.cnf:ro
+      - ./init-accounts.sh:/docker-entrypoint-initdb.d/10-accounts.sh:ro
+      - ./grant-app.sql:/opt/siyige/grant-app.sql:ro
+      - ../infra/mysql/mysql-client.sh:/opt/siyige/mysql-client.sh:ro
+    secrets:
+      - root_password
+      - app_password
+      - migrator_password
+    # 只接内部数据库网络，绝不把 3306 发布到宿主机或公网。
+    networks: [database]
+    restart: unless-stopped
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "bash", "/opt/siyige/mysql-client.sh", "migrator", "--execute=SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 40s
+      retries: 30
+    logging: *logging
+
+  # 一次性前向迁移。用法：docker compose ... run --rm migrate up
+  migrate:
+    profiles: [migration]
+    image: ${SIYIGE_IMAGE_PREFIX:-ghcr.io/bingqilin456/debateforge}-migrate:${SIYIGE_RELEASE:?set SIYIGE_RELEASE}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    secrets:
+      - migrator_password
+    networks: [database]
+    restart: "no"
+    read_only: true
+    mem_limit: 128m
+    logging: *logging
+
+networks:
+  # 边缘与 Go 之间的专用内网；172.30.70.2 固定给 edge 做可信代理。
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.70.0/28
+          # 动态分配避开固定地址 172.30.70.2。
+          ip_range: 172.30.70.8/29
+  database:
+    internal: true
+  # 唯一的出网桥：app 调模型供应商，edge 申请证书。仍然不发布任何端口。
+  byok-egress: {}
+
+volumes:
+  mysql-data:
+  caddy-data:
+  caddy-config:
+
+# 密钥全部来自宿主机 ${SIYIGE_SECRETS_DIR}，仓库内不保存任何口令。
+secrets:
+  root_password:
+    file: ${SIYIGE_SECRETS_DIR:?set SIYIGE_SECRETS_DIR}/root.txt
+  app_password:
+    file: ${SIYIGE_SECRETS_DIR:?set SIYIGE_SECRETS_DIR}/app.txt
+  migrator_password:
+    file: ${SIYIGE_SECRETS_DIR:?set SIYIGE_SECRETS_DIR}/migrator.txt
+  byok_master_key:
+    file: ${SIYIGE_SECRETS_DIR:?set SIYIGE_SECRETS_DIR}/byok_master_key.txt

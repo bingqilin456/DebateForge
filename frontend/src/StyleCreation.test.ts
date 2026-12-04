@@ -35,7 +35,6 @@ async function mount(returnedStyle?: AIStyle) {
   await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"] input')).not.toBeNull())
   return bodies
 }
-function button(name: string) { const node = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === name); if (!node) throw new Error(`缺少 ${name}`); return node }
 beforeEach(() => { vi.stubGlobal('fetch', fetcher); history.replaceState(null, '', '/') })
 afterEach(() => { app?.unmount(); host?.remove(); vi.unstubAllGlobals() })
 
@@ -45,18 +44,16 @@ describe('T14 统一创建入口与保存值展示', () => {
     host.querySelector<HTMLButtonElement>('[data-view-tab="topics"]')!.click()
     await vi.waitFor(() => expect(host.querySelector('[data-topic-id="1"]')).not.toBeNull())
     host.querySelector<HTMLInputElement>('[data-topic-id="1"] input')!.click()
-    const select = host.querySelector<HTMLSelectElement>('select[name="ai_style"]')!
-    expect(select).not.toBeNull(); expect(select.value).toBe('logical')
-    select.value = style; select.dispatchEvent(new Event('change', { bubbles: true })); await nextTick()
-    const form = host.querySelector('form')!
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    host.querySelector<HTMLButtonElement>(`[data-opponent-id="${style}"] .persona-select`)!.click(); await nextTick()
+    host.querySelector<HTMLButtonElement>('[data-topic-id="1"] .start-debate')!.click()
     await vi.waitFor(() => expect(host.querySelector('[data-ai-style]')?.getAttribute('data-ai-style')).toBe(style))
-    expect(bodies).toHaveLength(1); expect(bodies[0]).toEqual({ topic_id: '1', user_stance: 'pro', ai_style: style })
+    expect(bodies).toHaveLength(1); expect(bodies[0]).toEqual({ topic_id: '1', user_stance: 'pro', ai_style: style, pro_speaks_first: true })
   })
   it('详情和历史展示后端保存值，而不是未保存的表单变量', async () => {
     await mount('data')
     host.querySelector<HTMLInputElement>('[data-topic-id="1"] input')!.click(); await nextTick()
-    button('创建会话').click()
+    host.querySelector<HTMLButtonElement>('[data-opponent-id="data"] .persona-select')!.click(); await nextTick()
+    host.querySelector<HTMLButtonElement>('[data-topic-id="1"] .start-debate')!.click()
     await vi.waitFor(() => expect(host.querySelector('[data-ai-style="data"]')).not.toBeNull())
     host.querySelector<HTMLButtonElement>('[data-view-tab="history"]')!.click()
     await vi.waitFor(() => expect(host.querySelector('[data-profile-history-id="123"]')?.textContent ?? '').toContain('数据型'))

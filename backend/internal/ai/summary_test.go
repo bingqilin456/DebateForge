@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -193,9 +194,9 @@ func TestValidateSummaryRequestRejectsInvalidHistory(t *testing.T) {
 			r.Turns[1].RoundNo = 3
 			r.Turns[2].RoundNo = 2
 		},
-		"消息不足6条": func(r *SummaryRequest) {
+		"消息不足4条": func(r *SummaryRequest) {
 			r.Turns = nil
-			r.Messages = fixedAnonymousMessages()[:5]
+			r.Messages = fixedAnonymousMessages()[:4]
 		},
 		"消息超过6条": func(r *SummaryRequest) {
 			r.Turns = nil
@@ -392,6 +393,39 @@ func TestParseSummaryRejectsArrayBounds(t *testing.T) {
 	} {
 		_, err := ParseSummary(raw)
 		assertCode(t, err, CodeModelError)
+	}
+}
+
+func TestParseSummaryReplyTruncatesOverLimit(t *testing.T) {
+	// 真实供应商常见把“每组 1–3 条”写成 4 条；严格校验仍拒绝，
+	// 但面向模型回复的 ParseSummaryReply 应按组保留前 3 条而不是丢掉整份总结。
+	point := func(n int) SummaryPoint {
+		return SummaryPoint{RoundNo: n, Point: "第" + strconv.Itoa(n) + "条优点或问题", Reason: "具体依据" + strconv.Itoa(n)}
+	}
+	suggestion := func(n int) SummarySuggestion {
+		return SummarySuggestion{RoundNo: n, Action: "改进动作" + strconv.Itoa(n), Example: "改进示例" + strconv.Itoa(n)}
+	}
+	over := Summary{
+		Strengths:   []SummaryPoint{point(1), point(2), point(3), point(4)},
+		Issues:      []SummaryPoint{point(1), point(2), point(3), point(4)},
+		Suggestions: []SummarySuggestion{suggestion(1), suggestion(2), suggestion(3), suggestion(4)},
+	}
+	raw, err := json.Marshal(over)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseSummary(string(raw)); err == nil {
+		t.Fatal("严格校验必须继续拒绝超过 3 条")
+	}
+	got, err := ParseSummaryReply("```json\n" + string(raw) + "\n```")
+	if err != nil {
+		t.Fatalf("模型回复应容忍多给条目: %v", err)
+	}
+	if len(got.Strengths) != MaxSummaryItems || len(got.Issues) != MaxSummaryItems || len(got.Suggestions) != MaxSummaryItems {
+		t.Fatalf("应按组保留前 %d 条: %+v", MaxSummaryItems, got)
+	}
+	if got.Strengths[0].Point != "第1条优点或问题" || got.Suggestions[2].Action != "改进动作3" {
+		t.Fatalf("截断必须保留原始顺序与前三条: %+v", got)
 	}
 }
 
@@ -639,7 +673,7 @@ func TestOpenAIAdapterGenerateSummaryValidatesAndDoesNotAutoRepair(t *testing.T)
 		}
 	})
 
-	t.Run("非法JSON受控失败且不自动追加修复调用", func(t *testing.T) {
+	t.Run("非法JSON经一次纠正重试后受控失败", func(t *testing.T) {
 		transport := newScriptedTransport(func(req *http.Request, attempt int) (*http.Response, error) {
 			return jsonResponse(http.StatusOK, chatCompletionJSON("这不是JSON总结", "stop",
 				`{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}`)), nil
@@ -647,8 +681,12 @@ func TestOpenAIAdapterGenerateSummaryValidatesAndDoesNotAutoRepair(t *testing.T)
 		generator := newTestGenerator(t, transport).(SummaryGenerator)
 		_, err := generator.GenerateSummary(context.Background(), validSummaryRequest())
 		assertCode(t, err, CodeModelError)
-		if transport.attempts() != 1 {
-			t.Fatalf("Schema 校验失败后严禁自动发起修复调用，实际请求 %d 次", transport.attempts())
+		if transport.attempts() != 2 {
+			t.Fatalf("非法输出应只追加一次纠正调用，实际请求 %d 次", transport.attempts())
+		}
+		repair := transport.record(t, 1)
+		if !strings.Contains(repair.Body, "上一次输出未通过结构校验") {
+			t.Fatalf("第二次请求必须携带具体违规原因，实际 body=%s", repair.Body)
 		}
 		var controlled *Error
 		if !errors.As(err, &controlled) || !controlled.Usage.TotalTokens.Known || controlled.Usage.TotalTokens.Value != 112 {

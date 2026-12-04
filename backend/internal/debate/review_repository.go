@@ -163,8 +163,7 @@ func reviewSources(tx *gorm.DB, row Debate) ([]ai.ReviewMessage, error) {
 	}
 	messages := make([]ai.ReviewMessage, 0, rounds*2)
 	for i, turn := range history.Turns {
-		if turn.RoundNo != i+1 || turn.Status != "completed" || len(turn.Messages) != 2 ||
-			turn.Messages[0].Role != "user" || turn.Messages[1].Role != "assistant" {
+		if !validCompletedTurn(turn, i+1, row.FinalRoundUserOnly(i+1)) {
 			return nil, ErrRoundConflict
 		}
 		for _, m := range turn.Messages {
@@ -252,7 +251,7 @@ func (r *Repository) CompleteReview(ctx context.Context, uid uint64, d Debate, r
 			saved.PromptVersion = &meta.PromptVersion
 		}
 		saved.UpdatedAt = now
-		return nil
+		return refreshNeonPublishedReport(tx, row.ID)
 	})
 	return
 }

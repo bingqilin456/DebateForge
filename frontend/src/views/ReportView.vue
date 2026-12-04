@@ -71,7 +71,13 @@ const transcript = computed(() => props.detail?.turns.flatMap(turn => turn.messa
   attemptVersion: turn.attempt_version,
   errorCode: turn.error_code,
 }))) ?? [])
-const hasTranscript = computed(() => transcript.value.length > 0 || (props.detail?.turns.length ?? 0) > 0)
+const openingContent = computed(() => props.detail?.debate.opening_content?.trim() ?? '')
+const hasTranscript = computed(() => transcript.value.length > 0 || (props.detail?.turns.length ?? 0) > 0
+  || Boolean(openingContent.value))
+// 只有真实演示兜底回复（model_name=fake）才限制裁判席为本地演示裁判；
+// 普通练手局即便未解锁赛段，也允许真实模型裁判团打分（不计正式 ELO）。
+const restrictJuryDemo = computed(() => props.detail?.turns.some(turn =>
+  turn.messages.some(message => message.model_name === 'fake')) ?? false)
 const selectedAnnotation = ref<ReportAnnotation | null>(null)
 const locatedAnnotationId = ref<string | null>(null)
 const messageElements = new Map<string, HTMLElement>()
@@ -95,6 +101,7 @@ const visibleAnnotations = computed(() => filteredTranscript.value
 const eloText = computed(() => {
   const delta = activeVerdict.value?.elo_delta
   if (typeof delta === 'number') return `${delta > 0 ? '+' : ''}${delta} ELO`
+  if (props.detail?.debate.practice && !isPreview.value) return '练手局不计 ELO'
   return score.value ? 'ELO 待结算' : 'ELO 待裁决'
 })
 function formatCopy(text: string) {
@@ -269,7 +276,7 @@ onUnmounted(() => {
             <strong class="score-pro">{{ score.user_total }}</strong>
             <span class="score-vs">vs</span>
             <strong class="score-con">{{ score.assistant_total }}</strong>
-            <span class="winner-badge">{{ outcomes[score.outcome] }}</span>
+            <span class="winner-badge" :class="`is-${score.outcome}`">{{ outcomes[score.outcome] }}</span>
           </div>
           <div v-else class="score-line score-placeholder"><strong>待裁决</strong><span>AI 裁判团尚未完成评分</span></div>
         </div>
@@ -303,6 +310,7 @@ onUnmounted(() => {
       :client="client"
       :debate-id="detail.debate.id"
       :practice="detail.debate.practice"
+      :restrict-demo="restrictJuryDemo"
       :user-stance="userStance"
       compact
       @verdict="emit('verdict', $event)"
@@ -336,6 +344,12 @@ onUnmounted(() => {
         </div>
         <p v-else-if="annotationLoading || annotationNotice" class="transcript-status" role="status">{{ annotationLoading ? '正在读取批注…' : annotationNotice }}</p>
         <div id="reportTranscriptList" ref="transcriptList" class="transcript-list" data-report-transcript>
+          <article v-if="openingContent" class="transcript-message assistant opening-transcript" data-report-opening>
+            <header>
+              <div><strong>正方一辩（AI）</strong><span>开篇立论 · 先于第 1 轮</span></div>
+            </header>
+            <div class="opening-copy"><SafeMarkdown :content="openingContent" /></div>
+          </article>
           <template v-if="hasTranscript">
             <article
               v-for="message in filteredTranscript"
@@ -361,7 +375,6 @@ onUnmounted(() => {
             <p v-else-if="turn.status === 'failed'" class="transcript-status error" role="alert">第 {{ turn.round_no }} 轮生成失败（{{ turn.error_code }}），已保存的发言仍可查看。</p>
           </template>
         </div>
-        <RepracticePanel v-if="client && detail && canWrite" ref="repractice" :client="client" :debate-id="detail.debate.id" />
       </section>
 
       <aside class="report-card inspector-card" aria-labelledby="inspector-heading" data-report-inspector>
@@ -374,18 +387,28 @@ onUnmounted(() => {
             <span :class="['inspector-label', annotationBadgeClass(selectedAnnotation.category)]">[{{ selectedAnnotation.label }}]</span>
             <span>当前选中原文</span>
           </div>
-          <div class="quote-box">
-            <div>精准定位原文片段</div>
-            <blockquote>
-              <button v-if="selectedAnnotation.message_id" type="button" data-inspector-locate @click="locateSelectedAnnotation">
-                <SafeMarkdown :content="`“${selectedAnnotation.quote}”`" inline />
-                <span class="quote-locate-cue">定位原文 ↗</span>
+          <div class="inspect-block quote-box">
+            <div class="quote-heading">
+              <span class="block-kicker">原文定位</span>
+              <button v-if="selectedAnnotation.message_id" type="button" class="quote-locate-link" data-inspector-locate @click="locateSelectedAnnotation">
+                定位原文 ↗
               </button>
-              <template v-else>“{{ selectedAnnotation.quote }}”</template>
+            </div>
+            <blockquote>
+              <button v-if="selectedAnnotation.message_id" type="button" @click="locateSelectedAnnotation">
+                <SafeMarkdown :content="`“${selectedAnnotation.quote.trim()}”`" inline />
+              </button>
+              <template v-else>“{{ selectedAnnotation.quote.trim() }}”</template>
             </blockquote>
           </div>
-          <div class="diagnosis"><h4>逻辑与策略诊断</h4><SafeMarkdown :content="formatCopy(selectedAnnotation.reason)" /></div>
-          <div class="inspector-suggestion"><strong><ArenaIcon name="wand-2" :size="14" />进阶改写示范</strong><SafeMarkdown :content="formatCopy(selectedAnnotation.improvement)" /></div>
+          <div class="inspect-block diagnosis">
+            <span class="block-kicker">诊断分析</span>
+            <SafeMarkdown :content="formatCopy(selectedAnnotation.reason)" />
+          </div>
+          <div class="inspect-block inspector-suggestion">
+            <span class="block-kicker"><ArenaIcon name="wand-2" :size="13" />改写建议</span>
+            <SafeMarkdown :content="formatCopy(selectedAnnotation.improvement)" />
+          </div>
         </div>
         <div v-else class="inspector-placeholder" role="status">
           <ArenaIcon name="microscope" :size="24" />
@@ -395,6 +418,14 @@ onUnmounted(() => {
       </aside>
     </div>
 
+    <RepracticePanel
+      v-if="client && detail && canWrite"
+      ref="repractice"
+      class="repractice-card"
+      :client="client"
+      :debate-id="detail.debate.id"
+    />
+
     <div class="summary-status-section">
       <SummaryPanel :summary="displaySummary" :busy="busy" :can-retry="canRetry" :can-start="canStart" @retry="emit('retry-summary')" @start="emit('start-summary')" />
     </div>
@@ -402,7 +433,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.report-view { display: flex; flex-direction: column; gap: 20px; }
+.report-view { display: flex; flex-direction: column; gap: 20px; font-variant-numeric: tabular-nums; }
 .report-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .report-heading { min-width: 0; flex: 1 1 420px; }
 .report-heading-line, .report-actions, .verdict-topline, .score-line, .card-heading, .transcript-heading, .filter-list, .inspector-heading, .inspector-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -437,25 +468,27 @@ onUnmounted(() => {
 .overview-grid, .transcript-grid { display: grid; gap: 16px; }
 .overview-grid { align-items: stretch; }
 .overview-grid > .report-card { height: 100%; }
-.report-card { min-width: 0; padding: 20px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.report-card { min-width: 0; padding: 20px; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); background: var(--df-card-bg); box-shadow: var(--df-card-shadow); }
 .verdict-card { display: flex; flex-direction: column; gap: 13px; }
 .score-zone { display: grid; gap: 12px; }
 .verdict-topline { justify-content: space-between; gap: 12px; }
 .card-kicker { color: var(--df-stone-500); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
-.elo-pill { padding: 4px 11px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-pill); color: var(--df-jade); background: var(--df-jade-light); font-size: 12px; font-weight: 700; }
+.elo-pill { padding: 4px 11px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-pill); color: var(--df-jade); background: var(--df-jade-light); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .score-line { align-items: baseline; gap: 12px; }
-.score-line strong { font-family: var(--df-font-serif); line-height: 1; }
+.score-line strong { font-family: var(--df-font-serif); line-height: 1; font-variant-numeric: tabular-nums; }
 .score-pro { color: var(--df-pro); font-size: 38px; letter-spacing: -.03em; }
 .score-con { color: var(--df-con); font-size: 30px; }
 .score-vs { color: var(--df-stone-400); font-size: 14px; }
 .winner-badge { margin-left: auto; padding: 6px 12px; border-radius: var(--df-radius-lg); color: var(--df-surface); background: var(--df-pro); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.winner-badge.is-loss { background: var(--df-con); }
+.winner-badge.is-draw { background: var(--df-stone-600); }
 .score-placeholder strong { color: var(--df-stone-400); font-size: 30px; }
 .score-placeholder span { color: var(--df-stone-400); font-size: 13px; }
 .verdict-description { display: -webkit-box; min-height: 3.8em; margin: 0; overflow: hidden; color: var(--df-stone-600); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .dimension-bars { display: grid; gap: 7px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--df-stone-100); }
-.dimension-row { display: grid; grid-template-columns: 74px 34px minmax(0, 1fr); align-items: center; gap: 7px; }
-.dimension-label { color: var(--df-stone-500); font-size: 10px; white-space: nowrap; }
-.dimension-row strong { color: var(--df-ink); font: 700 10px/1 var(--df-font-mono); text-align: right; }
+.dimension-row { display: grid; grid-template-columns: 78px 34px minmax(0, 1fr); align-items: center; gap: 8px; }
+.dimension-label { color: var(--df-stone-500); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+.dimension-row strong { color: var(--df-ink); font: 700 12px/1 var(--df-font-mono); font-variant-numeric: tabular-nums; text-align: right; }
 .dimension-track { position: relative; height: 6px; overflow: visible; border-radius: 999px; background: var(--df-stone-100); }
 .dimension-track i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: linear-gradient(to right, var(--df-pro), var(--df-red-400)); }
 .dimension-track b { position: absolute; top: 50%; width: 8px; height: 8px; border: 2px solid var(--df-surface); border-radius: 50%; background: var(--df-con); box-shadow: 0 0 0 1px var(--df-blue-200); transform: translate(-50%, -50%); }
@@ -466,11 +499,13 @@ onUnmounted(() => {
 .radar-canvas { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; }
 .radar-canvas :deep(.neon-radar) { margin-block: auto; }
 
-.transcript-grid { align-items: start; }
+.transcript-grid { align-items: stretch; }
+.transcript-card, .inspector-card { height: 100%; }
 .transcript-card { display: grid; gap: 12px; }
 .transcript-heading { justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
 .filter-list { justify-content: flex-end; gap: 6px; }
-.filter-button { padding: 6px 10px; border: 0; border-radius: var(--df-radius-lg); color: var(--df-stone-600); background: var(--df-stone-100); font-size: 12px; font-weight: 500; }
+.filter-button { min-height: 30px; padding: 6px 11px; border: 1px solid transparent; border-radius: var(--df-radius-lg); color: var(--df-stone-600); background: var(--df-stone-100); font-size: 12px; font-weight: 500; transition: background-color .15s, color .15s, border-color .15s; }
+.filter-button:hover { color: var(--df-ink); background: var(--df-stone-200); }
 .filter-button.active { color: var(--df-surface); background: var(--df-ink); }
 .transcript-list { display: grid; gap: 14px; max-height: 540px; padding: 4px 4px 0 0; overflow-y: auto; }
 .transcript-list::-webkit-scrollbar { width: 6px; }
@@ -478,55 +513,61 @@ onUnmounted(() => {
 .transcript-message { min-width: 0; padding: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); }
 .transcript-message.user { border-color: var(--df-red-200); background: color-mix(in srgb, var(--df-pro-light) 55%, transparent); }
 .transcript-message.assistant { border-color: var(--df-blue-200); background: color-mix(in srgb, var(--df-con-light) 55%, transparent); }
+.transcript-message.opening-transcript { border-style: dashed; }
+.opening-copy { margin: 0; color: var(--df-ink); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.opening-copy :deep(.safe-markdown) { margin: 0; }
 .transcript-message header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--df-stone-400); font-size: 12px; }
 .transcript-message header div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .transcript-message.user header strong { color: var(--df-pro); }
 .transcript-message.assistant header strong { color: var(--df-con); }
-.revision-button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-md); color: var(--df-pro); background: var(--df-surface); font-size: 11px; font-weight: 600; }
+.revision-button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-surface); font-size: 12px; font-weight: 600; }
 .transcript-message p { margin: 8px 0 0; color: var(--df-ink); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
-.transcript-message.is-located { border-color: var(--df-amber-400); box-shadow: 0 0 0 2px rgb(245 158 11 / .14); }
 .empty-state, .transcript-status { padding: 24px 12px; margin: 0; color: var(--df-stone-400); font-size: 13px; text-align: center; }
 .transcript-status { padding: 10px 12px; border: 1px solid var(--df-blue-200); border-radius: var(--df-radius-xl); background: var(--df-con-light); text-align: left; }
 .transcript-status.error { border-color: var(--df-red-200); color: var(--df-red-700); background: var(--df-pro-light); }
 .transcript-status button { margin-left: 6px; border: 0; color: inherit; background: transparent; font-weight: 600; text-decoration: underline; }
 
-.inspector-card { align-self: start; }
+.inspector-card { display: flex; flex-direction: column; align-self: stretch; }
 .inspector-heading { justify-content: space-between; }
 .inspector-heading h3 .arena-icon { color: var(--df-gold); }
-.inspector-placeholder { display: grid; justify-items: center; gap: 8px; margin-top: 14px; padding: 28px 14px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); text-align: center; }
+.inspector-placeholder { display: grid; flex: 1 1 auto; align-content: center; justify-items: center; gap: 8px; margin-top: 14px; padding: 28px 14px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); text-align: center; }
 .inspector-placeholder .arena-icon { color: var(--df-stone-300); }
 .inspector-placeholder strong { color: var(--df-stone-700); font-size: 13px; }
 .inspector-placeholder p { margin: 0; font-size: 12px; line-height: 1.7; }
-.inspector-detail { display: grid; gap: 14px; margin-top: 14px; }
+.inspector-detail { display: grid; flex: 1 1 auto; align-content: start; gap: 12px; margin-top: 14px; padding-right: 2px; overflow-y: auto; scrollbar-gutter: stable; }
+.inspector-detail::-webkit-scrollbar { width: 6px; }
+.inspector-detail::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
 .inspector-meta { justify-content: space-between; color: var(--df-stone-400); font-size: 12px; }
 .inspector-label { padding: 4px 10px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-pill); color: var(--df-jade); background: var(--df-jade-light); font-size: 12px; font-weight: 600; }
 .badge-fallacy { border-color: var(--df-red-200); color: var(--df-pro); background: var(--df-pro-light); }
 .badge-evidence { border-color: var(--df-amber-200); color: var(--df-amber-900); background: var(--df-gold-light); }
 .badge-weakness { border-color: var(--df-violet-200); color: var(--df-violet-700); background: var(--df-violet-50); }
 .badge-threat { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
-.quote-box { padding: 12px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-xl); background: var(--df-paper); }
-.quote-box > div { color: var(--df-stone-500); font-size: 11px; font-weight: 600; }
-.quote-box blockquote { margin: 6px 0 0; color: var(--df-ink); font-size: 13px; font-style: italic; line-height: 1.7; }
-.quote-box button { position: relative; display: block; width: 100%; padding: 7px 76px 7px 8px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; font-style: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.inspect-block { display: grid; gap: 8px; padding: 12px 13px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); }
+.block-kicker { display: inline-flex; align-items: center; gap: 5px; color: var(--df-stone-500); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.quote-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.quote-box blockquote { margin: 0; color: var(--df-ink); font-size: 13px; font-style: italic; line-height: 1.75; overflow-wrap: anywhere; }
+.quote-box blockquote button { display: block; width: 100%; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; font: inherit; font-style: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background-color .15s; }
 .quote-box button:hover, .quote-box button:focus-visible { border-color: var(--df-blue-200); outline: 0; background: var(--df-con-light); }
-.quote-locate-cue { position: absolute; top: 7px; right: 8px; padding: 1px 5px; border-radius: 999px; color: var(--df-con); background: var(--df-surface); font-size: 9px; font-style: normal; font-weight: 700; white-space: nowrap; }
-.diagnosis h4 { margin: 0 0 6px; color: var(--df-ink); font-size: 13px; }
-.diagnosis p, .diagnosis :deep(.safe-markdown) { margin: 0; color: var(--df-stone-600); font-size: 12px; line-height: 1.7; }
-.inspector-suggestion { padding: 12px; border: 1px solid var(--df-teal-200); border-radius: var(--df-radius-xl); color: var(--df-jade); background: var(--df-jade-light); }
-.inspector-suggestion strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.inspector-suggestion p, .inspector-suggestion :deep(.safe-markdown) { margin: 6px 0 0; color: inherit; font-size: 12px; line-height: 1.7; }
+.quote-locate-link { flex: none; padding: 2px 8px; border: 1px solid var(--df-blue-200); border-radius: 999px; color: var(--df-con); background: var(--df-surface); font: 700 11px/1.5 var(--df-font-body); white-space: nowrap; cursor: pointer; transition: background-color .15s; }
+.quote-locate-link:hover { background: var(--df-con-light); }
+.quote-locate-link:focus-visible { outline: 2px solid var(--df-con); outline-offset: 2px; }
+.diagnosis p, .diagnosis :deep(.safe-markdown) { margin: 0; color: var(--df-stone-600); font-size: 13px; line-height: 1.75; }
+.inspector-suggestion { border-color: var(--df-teal-200); color: var(--df-jade); background: var(--df-jade-light); }
+.inspector-suggestion .block-kicker { color: var(--df-jade); }
+.inspector-suggestion :deep(.safe-markdown) { margin: 0; color: inherit; font-size: 13px; line-height: 1.75; }
+.repractice-card { width: 100%; }
 .summary-status-section { margin-top: -4px; }
-.summary-status-section :deep(.summary-panel) { margin-top: 0; padding: 18px; border-radius: var(--df-radius-2xl); }
-:deep([data-located-mark]) { animation: report-located-mark 1.5s ease-out; border-radius: 4px; }
+.summary-status-section :deep(.summary-panel) { margin-top: 0; padding: 20px; border-radius: var(--df-card-radius); }
+:deep([data-located-mark]) { animation: report-located-mark 0.9s ease-in-out 2; border-radius: 4px; }
 @keyframes report-located-mark {
-  0% { background: rgb(245 158 11 / .4); box-shadow: 0 0 0 4px rgb(245 158 11 / .24); }
-  60% { background: rgb(245 158 11 / .2); box-shadow: 0 0 0 2px rgb(245 158 11 / .12); }
-  100% { background: transparent; box-shadow: 0 0 0 0 rgb(245 158 11 / 0); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 @media (min-width: 1024px) {
   .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .transcript-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+  .transcript-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 767px) {
@@ -538,5 +579,12 @@ onUnmounted(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   :deep([data-located-mark]) { animation: none; }
+}
+
+/* 暗夜模式：筛选激活态改为炭墨，避免整块近白底反光。 */
+:global(:root[data-theme='dark']) .filter-button.active {
+  border-color: #5a534d;
+  color: var(--df-ink);
+  background: #2c2925;
 }
 </style>

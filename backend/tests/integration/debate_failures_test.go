@@ -106,7 +106,7 @@ func TestT05DailyAttemptsAndReplayExemption(t *testing.T) {
 	f.gate = debate.NewGate(func() time.Time { return time.Unix(moment.Load(), 0) })
 	f.mount(t, g)
 	first, key := "", uuid.NewString()
-	for i := 0; i < 20; i++ {
+	for i := 0; i < debate.DailyGenerationAttempts; i++ {
 		id := f.create(t)
 		k := uuid.NewString()
 		if i == 0 {
@@ -124,9 +124,9 @@ func TestT05DailyAttemptsAndReplayExemption(t *testing.T) {
 		t.Fatal("daily quota blocked replay")
 	}
 	id := f.create(t)
-	r = f.request(t, "POST", "/api/v1/debates/"+id+"/turns", submit("第21次", uuid.NewString(), 1))
+	r = f.request(t, "POST", "/api/v1/debates/"+id+"/turns", submit("超额度", uuid.NewString(), 1))
 	// 日额度用尽使用独立业务码，界面据此给“今日次数已用完”而不是“请求过于频繁”。
-	if r.status != 429 || r.errorCode() != "daily_quota_exhausted" || r.header.Get("Retry-After") == "" || calls.Load() != 20 {
+	if r.status != 429 || r.errorCode() != "daily_quota_exhausted" || r.header.Get("Retry-After") == "" || calls.Load() != debate.DailyGenerationAttempts {
 		t.Fatal("daily attempt quota")
 	}
 	var count int64

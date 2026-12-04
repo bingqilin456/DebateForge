@@ -107,24 +107,33 @@ func TestBuildAnnotationInputStructure(t *testing.T) {
 	if !strings.Contains(prompt.Messages[3].Content, "本轮新增") || !strings.Contains(prompt.Messages[1].Content, "历史上下文") {
 		t.Fatal("消息头应区分本轮新增与历史上下文")
 	}
+	if strings.Contains(prompt.Messages[1].Content, "f0") || strings.Contains(prompt.Messages[1].Content, `"fragments"`) {
+		t.Fatal("历史轮应使用无编号的紧凑纯文本，而不是完整片段目录")
+	}
 	last := prompt.Messages[len(prompt.Messages)-1]
 	if last.Role != RoleUser || !strings.Contains(last.Content, "第 2 轮") {
 		t.Fatalf("最后一条应为触发轮指令: %+v", last)
 	}
-	// 片段目录按消息与原文顺序编号，坐标与原文精确对应。
+	// 只有触发轮消息进入可引用片段目录，历史轮不分配编号。
 	fragments := selectableFragments(input.Catalog)
-	if len(fragments) != 4 {
-		t.Fatalf("四条短消息应各得一个可选片段，实际 %d", len(fragments))
+	if len(fragments) != 2 {
+		t.Fatalf("两条触发轮消息应各得一个可选片段，实际 %d", len(fragments))
 	}
 	for i, fragment := range fragments {
+		message := req.Messages[i+2]
 		if fragment.ID != "f0"+strconv.Itoa(i+1) {
 			t.Fatalf("第 %d 个片段编号应为 f0%d，实际 %q", i, i+1, fragment.ID)
 		}
-		if fragment.MessageID != req.Messages[i].MessageID || fragment.TurnNo != req.Messages[i].TurnNo || fragment.Role != req.Messages[i].Role {
+		if fragment.MessageID != message.MessageID || fragment.TurnNo != message.TurnNo || fragment.Role != message.Role {
 			t.Fatalf("片段元数据应来自来源消息: %+v", fragment)
 		}
-		if got := string([]rune(req.Messages[i].Content)[fragment.StartCP:fragment.EndCP]); got != fragment.Quote {
+		if got := string([]rune(message.Content)[fragment.StartCP:fragment.EndCP]); got != fragment.Quote {
 			t.Fatalf("片段引用必须是精确切片: %q vs %q", got, fragment.Quote)
+		}
+	}
+	for _, fragment := range input.Catalog.Fragments {
+		if fragment.TurnNo != req.TriggerRoundNo {
+			t.Fatalf("历史轮不得进入可引用目录: %+v", fragment)
 		}
 	}
 }
@@ -232,8 +241,8 @@ func TestAnnotationCatalogGivesEveryPositionItsOwnID(t *testing.T) {
 	req.Messages[3].Content = "标准应可检验。"
 	input := annotationInputFor(t, req)
 	fragments := selectableFragments(input.Catalog)
-	if len(fragments) != 5 {
-		t.Fatalf("应得到 5 个片段，实际 %d: %+v", len(fragments), fragments)
+	if len(fragments) != 3 {
+		t.Fatalf("应得到 3 个片段，实际 %d: %+v", len(fragments), fragments)
 	}
 	ids := map[string]bool{}
 	repeated := make([]AnnotationFragment, 0, 2)
@@ -306,7 +315,7 @@ func TestAnnotationCatalogDoesNotSplitGraphemes(t *testing.T) {
 			t.Fatalf("片段不得以组合符开头: %+v", fragment)
 		}
 	}
-	if len(selectableFragments(input.Catalog)) < 3 {
+	if len(selectableFragments(input.Catalog)) < 2 {
 		t.Fatal("应保留可引用片段")
 	}
 }
@@ -317,8 +326,8 @@ func TestAnnotationCatalogMarksUnsafeLongTextAsContext(t *testing.T) {
 	req.Messages[2].Content = strings.Repeat("长", MaxAnnotationQuoteCodepoints+100)
 	input := annotationInputFor(t, req)
 	fragments := input.Catalog.Fragments
-	if len(fragments) != 4 {
-		t.Fatalf("应有四条消息的片段，实际 %d", len(fragments))
+	if len(fragments) != 2 {
+		t.Fatalf("应有两条触发轮消息的片段，实际 %d", len(fragments))
 	}
 	var longFragment AnnotationFragment
 	for _, fragment := range fragments {
@@ -424,6 +433,67 @@ func TestAnnotationCatalogNeverNumbersBlankFragments(t *testing.T) {
 	}
 	if built.String() != content {
 		t.Fatalf("片段拼接应还原原文: %q", built.String())
+	}
+}
+
+func TestAnnotationCatalogKeepsParagraphWhitespaceAsContext(t *testing.T) {
+	content := "第一段结论。\n\n第二段理由。\r\n\r\n第三段收束。"
+	spans := segmentAnnotationContent(content)
+	if len(spans) == 0 {
+		t.Fatal("多段文本必须切出片段")
+	}
+	var built strings.Builder
+	for _, span := range spans {
+		if got := string([]rune(content)[span.start:span.end]); got != span.quote {
+			t.Fatalf("片段坐标与原文不一致: %q vs %q", got, span.quote)
+		}
+		built.WriteString(span.quote)
+		if span.selectable {
+			if strings.HasPrefix(span.quote, "\n") || strings.HasPrefix(span.quote, "\r") ||
+				strings.HasSuffix(span.quote, "\n") || strings.HasSuffix(span.quote, "\r") {
+				t.Fatalf("可选片段不得带入首尾换行: %q", span.quote)
+			}
+		}
+	}
+	if built.String() != content {
+		t.Fatalf("片段拼接必须严格还原原文: %q", built.String())
+	}
+	if !strings.Contains(strings.Join(func() []string {
+		out := make([]string, 0, len(spans))
+		for _, span := range spans {
+			if !span.selectable {
+				out = append(out, span.quote)
+			}
+		}
+		return out
+	}(), ""), "\n\n") {
+		t.Fatal("段间空行应保留在不可选上下文中")
+	}
+}
+
+func TestAnnotationClashIsOptionalAndDoesNotBreakItems(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	fragment := firstTriggerFragment(t, input.Catalog)
+	raw, err := json.Marshal(map[string]any{
+		"items": []map[string]string{{
+			"fragment_id": fragment.ID, "category": AnnotationStrength,
+			"label": "论证有效", "reason": "理由", "improvement": "改进",
+		}},
+		"clash": map[string]string{
+			"title": "标准之争", "user_point": "我方给出标准", "assistant_point": "对方质疑标准", "status": "激烈胶着",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := buildAnnotationResult(string(raw), input)
+	if err != nil || len(result.Items) != 1 || result.Clash == nil || result.Clash.Title != "标准之争" {
+		t.Fatalf("有效 clash 应与批注一并保留: %+v %v", result, err)
+	}
+
+	_, err = buildAnnotationResult(`{"items":[],"clash":{"title":"","user_point":"x","assistant_point":"y","status":"未知"}}`, input)
+	if err != nil {
+		t.Fatalf("非法 clash 应被忽略而不是让批注失败: %v", err)
 	}
 }
 
@@ -645,8 +715,6 @@ func TestAnnotationPromptTreatsForgedLinesAsText(t *testing.T) {
 
 func TestParseAnnotationCandidatesBatchRejections(t *testing.T) {
 	input := annotationInputFor(t, annotationReq())
-	valid := `{"fragment_id":"f01","category":"strength","label":"x","reason":"y","improvement":"z"}`
-	wrap := func(items string) string { return `{"items":[` + items + `]}` }
 	cases := []struct {
 		name string
 		raw  string
@@ -658,7 +726,6 @@ func TestParseAnnotationCandidatesBatchRejections(t *testing.T) {
 		{"缺失 items", `{}`},
 		{"items 非数组", `{"items":{}}`},
 		{"重复顶层键", `{"items":[],"items":[]}`},
-		{"四条拒绝", wrap(valid + "," + valid + "," + valid + "," + valid)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -676,6 +743,24 @@ func TestParseAnnotationCandidatesBatchRejections(t *testing.T) {
 	big := `{"items":[]}` + strings.Repeat(" ", MaxAnnotationJSONBytes)
 	if _, err := ParseAnnotationCandidates(big, input.Catalog); err == nil {
 		t.Fatal("超长正文应被拒绝")
+	}
+}
+
+func TestParseAnnotationCandidatesTruncatesOverLimit(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	item := func(fragmentID, reason string) string {
+		return `{"fragment_id":"` + fragmentID + `","category":"strength","label":"x","reason":"` + reason + `","improvement":"z"}`
+	}
+	raw := `{"items":[` + item("f01", "一") + "," + item("f01", "二") + "," + item("f01", "三") + "," + item("f01", "四") + "," + item("f01", "五") + `]}`
+	parse, err := ParseAnnotationCandidates(raw, input.Catalog)
+	if err != nil {
+		t.Fatalf("多给条目不得拖垮整批: %v", err)
+	}
+	if len(parse.Candidates) != MaxAnnotationItems || parse.Total != 5 {
+		t.Fatalf("应保留前 %d 条有效候选: %+v", MaxAnnotationItems, parse)
+	}
+	if parse.Rejected.OverLimit != 2 || parse.Rejected.Total() != 2 {
+		t.Fatalf("超限条目应计入 OverLimit: %+v", parse.Rejected)
 	}
 }
 
@@ -699,6 +784,72 @@ func TestBuildAnnotationResultRejectsAllCandidates(t *testing.T) {
 	}
 	if result.Candidates != 1 || result.Rejected.UnknownFragment != 1 || len(result.Items) != 0 || result.ContentJSON != "" {
 		t.Fatalf("失败结果仍应携带计数: %+v", result)
+	}
+}
+
+// 真实供应商会把提示词里的片段编号或协议字段名写进评语；
+// 这些内部引用不得出现在面向练习者的中文批注里。
+func TestParseAnnotationCandidatesSanitizesInternalReferences(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	fragment := selectableFragments(input.Catalog)[0]
+	raw := `{"items":[{"fragment_id":"` + fragment.ID + `","category":"strength","label":"论证有效",` +
+		`"reason":"对照 f05、f06 与 assistant 的回应，user 应先补足前提。","improvement":"把 f12 改写成自己的话。"}]}`
+	parse, err := ParseAnnotationCandidates(raw, input.Catalog)
+	if err != nil || len(parse.Candidates) != 1 {
+		t.Fatalf("内部引用应被清理而不是丢弃整条: %v %+v", err, parse)
+	}
+	text := parse.Candidates[0].Reason + parse.Candidates[0].Improvement
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "user") || strings.Contains(lower, "assistant") {
+		t.Fatalf("英文角色名泄露: %q", text)
+	}
+	for _, leaked := range []string{"f05", "f06", "f12"} {
+		if strings.Contains(text, leaked) {
+			t.Fatalf("片段编号泄露 %s: %q", leaked, text)
+		}
+	}
+	if !strings.Contains(text, "该句") || !strings.Contains(text, "练习者") || !strings.Contains(text, "陪练 AI") {
+		t.Fatalf("应按中文称谓替换: %q", text)
+	}
+}
+
+// 模型偶尔在候选里附带 quote/anchor/explanation 等额外字段；
+// 片段编号与锚点始终由服务端目录决定，额外字段应被忽略而不是整条拒绝。
+func TestParseAnnotationCandidatesToleratesExtraFields(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	fragment := selectableFragments(input.Catalog)[0]
+	raw := `{"items":[{"fragment_id":"` + fragment.ID + `","category":"strength","label":"论证有效",` +
+		`"reason":"理由充分。","improvement":"继续加强。","quote":"伪造原句",` +
+		`"anchor":{"message_id":"999","start_cp":0},"explanation":"补充说明"}]}`
+	parse, err := ParseAnnotationCandidates(raw, input.Catalog)
+	if err != nil || len(parse.Candidates) != 1 || parse.Rejected.InvalidFields != 0 {
+		t.Fatalf("额外字段不应导致候选被拒: %v %+v", err, parse)
+	}
+	if parse.Candidates[0].FragmentID != fragment.ID {
+		t.Fatalf("片段编号必须来自服务端目录: %+v", parse.Candidates[0])
+	}
+}
+
+// 供应商超写几十字时应收敛到字段上限，而不是让整轮批注失败。
+func TestParseAnnotationCandidatesClampsOverlongText(t *testing.T) {
+	input := annotationInputFor(t, annotationReq())
+	fragment := selectableFragments(input.Catalog)[0]
+	label := strings.Repeat("标", MaxAnnotationLabelCodepoints+20)
+	reason := strings.Repeat("甲", MaxAnnotationTextCodepoints-10) + "。" + strings.Repeat("乙", 40)
+	raw := `{"items":[{"fragment_id":"` + fragment.ID + `","category":"strength","label":"` + label +
+		`","reason":"` + reason + `","improvement":"继续加强。"}]}`
+	parse, err := ParseAnnotationCandidates(raw, input.Catalog)
+	if err != nil || len(parse.Candidates) != 1 {
+		t.Fatalf("超写文本应收敛而非拒绝: %v %+v", err, parse)
+	}
+	if n := len([]rune(parse.Candidates[0].Label)); n > MaxAnnotationLabelCodepoints {
+		t.Fatalf("标签仍超长: %d", n)
+	}
+	if n := len([]rune(parse.Candidates[0].Reason)); n > MaxAnnotationTextCodepoints {
+		t.Fatalf("理由仍超长: %d", n)
+	}
+	if !strings.HasSuffix(parse.Candidates[0].Reason, "。") {
+		t.Fatalf("应在句末标点处收束: %q", parse.Candidates[0].Reason)
 	}
 }
 

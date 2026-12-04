@@ -48,6 +48,18 @@ function entryKeys(segment: AnnotatedSegment) {
   return segment.items.map(item => annotationEntryKey(item))
 }
 
+/**
+ * 首尾独立换行不进入标记背景，避免上一段末尾出现小色块。
+ * 只拆分展示文本，不修改原文与锚点坐标。
+ */
+function markerTextParts(segment: AnnotatedSegment) {
+  const text = segment.text
+  const lead = /^\n+/.exec(text)?.[0] ?? ''
+  const rest = text.slice(lead.length)
+  const trail = /\n+$/.exec(rest)?.[0] ?? ''
+  return { lead, core: rest.slice(0, rest.length - trail.length), trail }
+}
+
 function select(segment: AnnotatedSegment, event: Event) {
   const element = event.currentTarget as HTMLElement | null
   if (!element) return
@@ -58,20 +70,23 @@ function select(segment: AnnotatedSegment, event: Event) {
 <template>
   <span class="annotated-text" :data-annotation-markers="showMarkers ? 'on' : 'off'">
     <template v-for="segment in view.segments" :key="segment.key">
-      <span
-        v-if="showMarkers && segment.items.length"
-        role="button" tabindex="0"
-        class="marker"
-        :class="classes(segment)"
-        :aria-label="entryLabel(segment)"
-        :aria-pressed="Boolean(selectedKey && entryKeys(segment).includes(selectedKey))"
-        :data-annotation-markers-entry="segment.key"
-        :data-annotation-keys="entryKeys(segment).join('\u0001')"
-        @click="select(segment, $event)"
-        @keydown.enter.prevent="select(segment, $event)"
-        @keydown.space.prevent
-        @keyup.space.prevent="select(segment, $event)"
-      ><SafeMarkdown :content="segment.text" inline /></span>
+      <template v-if="showMarkers && segment.items.length && markerTextParts(segment).core">
+        <span v-if="markerTextParts(segment).lead"><SafeMarkdown :content="markerTextParts(segment).lead" inline /></span>
+        <span
+          role="button" tabindex="0"
+          class="marker"
+          :class="classes(segment)"
+          :aria-label="entryLabel(segment)"
+          :aria-pressed="Boolean(selectedKey && entryKeys(segment).includes(selectedKey))"
+          :data-annotation-markers-entry="segment.key"
+          :data-annotation-keys="entryKeys(segment).join('\u0001')"
+          @click="select(segment, $event)"
+          @keydown.enter.prevent="select(segment, $event)"
+          @keydown.space.prevent
+          @keyup.space.prevent="select(segment, $event)"
+        ><SafeMarkdown :content="markerTextParts(segment).core" inline /></span>
+        <span v-if="markerTextParts(segment).trail"><SafeMarkdown :content="markerTextParts(segment).trail" inline /></span>
+      </template>
       <span v-else><SafeMarkdown :content="segment.text" inline /></span>
     </template>
   </span>
@@ -84,20 +99,24 @@ function select(segment: AnnotatedSegment, event: Event) {
 .annotated-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .marker {
   position: relative;
-  padding: 1px 3px;
+  padding: 1px 2px;
   border-bottom: 2px var(--mark-line, solid) var(--mark-color);
-  border-radius: 4px;
+  border-radius: 3px;
   background: rgb(var(--mark-rgb) / var(--mark-opacity, .12));
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   cursor: pointer;
   transition: background-color .18s ease;
 }
 .marker:hover { background: rgb(var(--mark-rgb) / var(--mark-hover, .24)); }
 .marker.is-selected {
-  padding: 2px 6px;
-  border-bottom: 2px solid var(--mark-dark);
-  color: white;
+  padding: 1px 3px;
+  border-radius: 3px;
   background: var(--mark-color);
-  box-shadow: 0 0 0 4px rgb(var(--mark-rgb) / var(--mark-ring, .28));
+  color: #fff;
+  border-bottom-color: var(--mark-dark);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   font-weight: 600;
 }
 .marker:focus-visible { outline: 2px solid var(--df-ink); outline-offset: 2px; }

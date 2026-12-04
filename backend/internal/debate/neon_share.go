@@ -377,6 +377,38 @@ func readNeonReport(tx *gorm.DB, d Debate) (neonPublicReport, error) {
 	return newNeonReport(detail, review.DTO().Content, summary.DTO().Content, verdict, notes), nil
 }
 
+// refreshNeonPublishedReport 在总结、复盘或裁判团完成后刷新已发布的公开复盘快照。
+// 只替换 report 内容，share_id、published_at 与发布状态保持不变；未发布时无操作。
+func refreshNeonPublishedReport(tx *gorm.DB, debateID uint64) error {
+	var row neonShareRow
+	err := tx.Select("debate_id", "share_id").
+		Take(&row, "debate_id = ? AND share_id IS NOT NULL AND report IS NOT NULL AND published_at IS NOT NULL", debateID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return dependency(err, false)
+	}
+	var d Debate
+	if err := tx.Take(&d, "id = ?", debateID).Error; err != nil {
+		return dependency(err, false)
+	}
+	report, err := readNeonReport(tx, d)
+	if err != nil {
+		return err
+	}
+	content, err := json.Marshal(report)
+	if err != nil {
+		return dependency(err, false)
+	}
+	if err := tx.Model(&neonShareRow{}).
+		Where("debate_id = ? AND share_id = ?", debateID, *row.ShareID).
+		Update("report", string(content)).Error; err != nil {
+		return dependency(err, false)
+	}
+	return nil
+}
+
 func getNeonShareRow(tx *gorm.DB, id uint64) (neonShareRow, error) {
 	var row neonShareRow
 	err := tx.Take(&row, "debate_id = ?", id).Error
@@ -551,10 +583,10 @@ func (r *Repository) getNeonPublicReport(ctx context.Context, id string) (neonPu
 }
 
 func neonReportNeedsBackfill(report neonPublicReport) bool {
-	if report.SummaryGroups == nil {
+	if report.Score == nil || len(report.JudgeSeats) == 0 {
 		return true
 	}
-	if len(report.JudgeSeats) == 0 && (report.Score != nil || len(report.JudgeComments) > 0) {
+	if report.SummaryGroups == nil {
 		return true
 	}
 	for _, note := range report.Annotations {
@@ -570,8 +602,14 @@ func mergeNeonReportLegacy(report *neonPublicReport, fresh neonPublicReport) {
 	if report.SummaryGroups == nil {
 		report.SummaryGroups = fresh.SummaryGroups
 	}
+	if fresh.Score != nil && report.Score == nil {
+		report.Score = fresh.Score
+	}
 	if len(report.JudgeSeats) == 0 {
 		report.JudgeSeats = fresh.JudgeSeats
+	}
+	if len(report.JudgeComments) == 0 {
+		report.JudgeComments = fresh.JudgeComments
 	}
 	for i := range report.Annotations {
 		if report.Annotations[i].Category != "" {

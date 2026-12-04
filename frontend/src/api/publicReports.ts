@@ -71,6 +71,9 @@ export interface PublicReport {
   title: string
   user_stance: 'pro' | 'con'
   ai_stance: 'pro' | 'con'
+  /** 正方先发言对局的 AI 开篇立论原文；旧复盘缺失时直接省略。 */
+  opening_content?: string
+  pro_speaks_first?: boolean
   rounds: { number: number; speeches: { side: 'user' | 'assistant'; content: string }[] }[]
   annotations: PublicReportAnnotation[]
   feedback: string[]
@@ -145,6 +148,8 @@ function isReport(value: unknown): value is PublicReport {
   return isRecord(value) && typeof value.title === 'string'
     && (value.user_stance === 'pro' || value.user_stance === 'con')
     && (value.ai_stance === 'pro' || value.ai_stance === 'con') && value.user_stance !== value.ai_stance
+    && (value.opening_content === undefined || typeof value.opening_content === 'string')
+    && (value.pro_speaks_first === undefined || typeof value.pro_speaks_first === 'boolean')
     && isStrings(value.feedback) && isStrings(value.judge_comments)
     && Array.isArray(value.rounds) && value.rounds.every(round => isRecord(round) && Number.isSafeInteger(round.number)
       && Array.isArray(round.speeches) && round.speeches.every(speech => isRecord(speech)

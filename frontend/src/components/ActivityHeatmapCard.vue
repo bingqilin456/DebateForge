@@ -443,6 +443,7 @@ const chartLabel = computed(() => (
         <p v-else>这一天没有留下记录。</p>
       </div>
     </div>
+    <p v-if="mode === 'heat'" class="heat-scroll-hint">左右滑动查看全年热力</p>
 
     <div v-else class="trend">
       <div class="trend-figure">
@@ -533,12 +534,14 @@ const chartLabel = computed(() => (
   background: var(--df-card-bg);
   box-shadow: var(--df-card-shadow);
   font-family: var(--df-font-body);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
 .activity-card :is(h3, p, dl, dd) { margin: 0; }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
 .head-copy { min-width: 0; }
 .head-copy h3 { color: var(--df-ink); font: 700 15px/1.4 var(--df-font-serif); }
-.head-copy p { margin-top: 4px; color: var(--df-stone-500); font-size: 11px; line-height: 1.6; }
+.head-copy p { margin-top: 4px; color: var(--df-stone-500); font-size: 12px; line-height: 1.6; }
 .segmented {
   display: inline-flex;
   flex: none;
@@ -550,12 +553,13 @@ const chartLabel = computed(() => (
   background: var(--df-inset-bg);
 }
 .segmented button {
-  padding: 4px 11px;
+  min-height: 30px;
+  padding: 5px 12px;
   border: 0;
   border-radius: var(--df-radius-pill);
   color: var(--df-stone-500);
   background: transparent;
-  font: 600 11px/1.6 var(--df-font-body);
+  font: 600 12px/1.5 var(--df-font-body);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color .15s, color .15s, box-shadow .15s;
@@ -586,7 +590,7 @@ const chartLabel = computed(() => (
   padding: 11px 13px;
   background: var(--df-inset-bg);
 }
-.achievement-label { color: var(--df-stone-500); font-size: 10px; line-height: 1.4; letter-spacing: .02em; }
+.achievement-label { color: var(--df-stone-500); font-size: 11px; line-height: 1.45; letter-spacing: .02em; }
 .achievement-value {
   color: var(--df-ink);
   font: 700 17px/1.3 var(--df-font-serif);
@@ -599,7 +603,9 @@ const chartLabel = computed(() => (
   grid-template-columns: 18px minmax(0, 1fr);
   gap: 6px;
   margin-top: 16px;
-  --cell: 10px;
+  /* 100cqi 为卡片内容宽；扣除星期轴 18px、列间距 6px 与 52 个格间距。 */
+  --cell: 11px;
+  --cell: clamp(11px, calc((100cqi - 180px) / 53), 17px);
   --cell-gap: 3px;
 }
 .weekday-axis {
@@ -608,7 +614,7 @@ const chartLabel = computed(() => (
   row-gap: var(--cell-gap);
   padding-top: 18px;
   color: var(--df-stone-400);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1;
 }
 .weekday-axis span { display: flex; align-items: center; }
@@ -618,6 +624,8 @@ const chartLabel = computed(() => (
   overflow-x: auto;
   overflow-y: hidden;
   padding: 1px 1px 4px;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: var(--df-scroll-thumb) transparent;
 }
@@ -629,10 +637,10 @@ const chartLabel = computed(() => (
   column-gap: var(--cell-gap);
   width: max-content;
   min-width: 100%;
-  height: 17px;
+  height: 18px;
   align-items: start;
 }
-.month-axis span { color: var(--df-stone-400); font-size: 9px; line-height: 1; white-space: nowrap; }
+.month-axis span { color: var(--df-stone-400); font-size: 11px; line-height: 1; white-space: nowrap; }
 .heat-grid {
   display: grid;
   grid-template-columns: repeat(53, var(--cell));
@@ -670,11 +678,10 @@ const chartLabel = computed(() => (
   align-items: center;
   justify-content: flex-end;
   gap: 3px;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   margin-top: 6px;
   color: var(--df-stone-400);
-  font-size: 9px;
+  font-size: 11px;
 }
 .legend-swatch { width: var(--cell); height: var(--cell); border-radius: 2.5px; background: #efece6; }
 .legend-swatch[data-level='1'] { background: #ccfbf1; }
@@ -696,12 +703,13 @@ const chartLabel = computed(() => (
   transform: translate(-50%, -100%);
   pointer-events: none;
 }
-.heat-tooltip strong { display: block; margin-bottom: 5px; color: var(--df-ink); font: 700 11px/1.4 var(--df-font-body); }
-.heat-tooltip p { color: var(--df-stone-500); font-size: 10px; line-height: 1.5; }
+.heat-tooltip strong { display: block; margin-bottom: 5px; color: var(--df-ink); font: 700 12px/1.4 var(--df-font-body); }
+.heat-tooltip p { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
 .heat-tooltip dl { display: grid; gap: 3px; }
 .heat-tooltip dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.heat-tooltip dt { color: var(--df-stone-500); font-size: 10px; }
-.heat-tooltip dd { color: var(--df-ink); font: 600 10px/1.5 var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.heat-tooltip dt { color: var(--df-stone-500); font-size: 11px; }
+.heat-tooltip dd { color: var(--df-ink); font: 600 11px/1.5 var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.heat-scroll-hint { display: none; margin-top: 7px; color: var(--df-stone-400); font-size: 11px; line-height: 1.5; text-align: right; }
 .trend { margin-top: 16px; }
 .trend-figure { position: relative; }
 .trend-svg {
@@ -712,7 +720,7 @@ const chartLabel = computed(() => (
   --jade-bar-bottom: #0f766e;
 }
 .trend-grid line { stroke: var(--df-trend-grid); stroke-width: 1; }
-.trend-axis { fill: var(--df-stone-400); font: 9px var(--df-font-mono); }
+.trend-axis { fill: var(--df-stone-400); font: 11px var(--df-font-mono); font-variant-numeric: tabular-nums; }
 .trend-week { fill: var(--df-stone-400); }
 .trend-bar { cursor: pointer; outline: none; }
 .bar-hit { fill: transparent; }
@@ -737,18 +745,18 @@ const chartLabel = computed(() => (
   transform: translateX(-50%);
   pointer-events: none;
 }
-.trend-tooltip strong { color: var(--df-stone-500); font: 500 9px/1.4 var(--df-font-body); white-space: nowrap; }
+.trend-tooltip strong { color: var(--df-stone-500); font: 500 11px/1.4 var(--df-font-body); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .trend-tooltip span { color: var(--df-ink); font: 700 12px/1.4 var(--df-font-serif); white-space: nowrap; }
-.trend-tooltip small { color: var(--df-stone-500); font-size: 9px; line-height: 1.5; white-space: nowrap; }
-.trend-foot { margin-top: 6px; color: var(--df-stone-400); font-size: 10px; line-height: 1.5; }
+.trend-tooltip small { color: var(--df-stone-500); font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.trend-foot { margin-top: 6px; color: var(--df-stone-400); font-size: 11px; line-height: 1.5; }
 :global(:root[data-theme='dark']) .heat-cell[data-level='0'],
-:global(:root[data-theme='dark']) .legend-swatch[data-level='0'] { background: #252220; }
+:global(:root[data-theme='dark']) .legend-swatch[data-level='0'] { background: #2c2925; }
 :global(:root[data-theme='dark']) .heat-cell[data-level='1'],
-:global(:root[data-theme='dark']) .legend-swatch[data-level='1'] { background: #133933; }
+:global(:root[data-theme='dark']) .legend-swatch[data-level='1'] { background: #164e46; }
 :global(:root[data-theme='dark']) .heat-cell[data-level='2'],
-:global(:root[data-theme='dark']) .legend-swatch[data-level='2'] { background: #115e59; }
+:global(:root[data-theme='dark']) .legend-swatch[data-level='2'] { background: #0f766e; }
 :global(:root[data-theme='dark']) .heat-cell[data-level='3'],
-:global(:root[data-theme='dark']) .legend-swatch[data-level='3'] { background: #0d9488; }
+:global(:root[data-theme='dark']) .legend-swatch[data-level='3'] { background: #14b8a6; }
 :global(:root[data-theme='dark']) .heat-cell[data-level='4'],
 :global(:root[data-theme='dark']) .legend-swatch[data-level='4'] { background: #2dd4bf; }
 :global(:root[data-theme='dark']) .heat-cell.is-future {
@@ -761,8 +769,10 @@ const chartLabel = computed(() => (
 }
 @media (max-width: 720px) {
   .activity-card { padding: 16px; }
-  .heat-body { --cell: 9px; --cell-gap: 2.5px; }
-  .segmented button { padding: 4px 9px; font-size: 10px; }
+  .heat-body { --cell: 10px; --cell-gap: 2.5px; }
+  .heat-scroll { padding-bottom: 8px; }
+  .heat-scroll-hint { display: block; }
+  .segmented button { padding: 5px 10px; font-size: 11px; }
   .achievements { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
 }
 @media (max-width: 520px) {

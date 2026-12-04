@@ -83,6 +83,10 @@ type Debate struct {
 	Difficulty               string  `json:"-" gorm:"default:beginner"`
 	Practice                 bool    `json:"-"`
 	CupStage                 string  `json:"-"`
+	ProSpeaksFirst           bool    `json:"-"`
+	OpeningStatus            string  `json:"-"`
+	OpeningContent           *string `json:"-"`
+	OpeningModelName         *string `json:"-"`
 	// TrainingStage / TrainingStageStep 是产品 V2 训练赛的权威阶段进度；
 	// V1 行保持 NULL 与 0，且只有训练赛路径读写它们（见 training_model.go）。
 	TrainingStage     *string   `json:"-"`
@@ -105,6 +109,34 @@ func (d Debate) TrainingStageValue() string {
 // IsTraining 报告该会话是否使用产品 V2 训练赛阶段模型。
 func (d Debate) IsTraining() bool {
 	return ai.Mode(d.Mode).IsTraining() && d.TrainingStage != nil
+}
+
+// AISpeaksAfterOpening 表示用户持反方、正方先发言，开篇立论已由正方一辩完成。
+// 此后用户第 k 轮发言，AI 以正方第 k+1 辩的身份回应。
+func (d Debate) AISpeaksAfterOpening() bool {
+	return d.UserStance == "con" && d.ProSpeaksFirst
+}
+
+// FinalRoundUserOnly 表示这是一场“正方先发言”的反方练习：最后一轮由用户
+// 完成反方结辩，不再追加 AI 的第 N+1 次发言。
+func (d Debate) FinalRoundUserOnly(roundNo int) bool {
+	if !d.AISpeaksAfterOpening() || roundNo < 1 {
+		return false
+	}
+	rounds, err := ai.RoundsFor(ai.Mode(d.Mode))
+	return err == nil && roundNo == rounds
+}
+
+// validCompletedTurn 校验一条已完成轮次的消息形状。
+// 普通轮次严格是 user+assistant；只有“用户反方结辩”的最后一轮允许仅有 user。
+func validCompletedTurn(turn Turn, roundNo int, finalUserOnly bool) bool {
+	if turn.RoundNo != roundNo || turn.Status != "completed" || len(turn.Messages) == 0 || turn.Messages[0].Role != "user" {
+		return false
+	}
+	if len(turn.Messages) == 1 {
+		return finalUserOnly
+	}
+	return len(turn.Messages) == 2 && turn.Messages[1].Role == "assistant"
 }
 
 func (Debate) TableName() string { return "debates" }
@@ -132,6 +164,8 @@ type CreateInput struct {
 	Difficulty     string
 	Practice       bool
 	CupStage       string
+	// ProSpeaksFirst 缺省为 true；nil 表示客户端未指定，由仓储按默认正方先发言落库。
+	ProSpeaksFirst *bool
 }
 
 type DebateDTO struct {
@@ -148,6 +182,9 @@ type DebateDTO struct {
 	Difficulty      string `json:"difficulty"`
 	Practice        bool   `json:"practice"`
 	CupStage        string `json:"cup_stage,omitempty"`
+	ProSpeaksFirst  bool   `json:"pro_speaks_first"`
+	OpeningStatus   string `json:"opening_status"`
+	OpeningContent  string `json:"opening_content,omitempty"`
 	TotalRounds     int    `json:"total_rounds"`
 	Status          string `json:"status"`
 	CompletedRounds int    `json:"completed_rounds"`
@@ -187,6 +224,14 @@ func (d Debate) DTO() DebateDTO {
 	dto.OpponentTag = d.OpponentTagSnapshot
 	dto.Practice = d.Practice
 	dto.CupStage = d.CupStage
+	dto.ProSpeaksFirst = d.ProSpeaksFirst
+	dto.OpeningStatus = d.OpeningStatus
+	if dto.OpeningStatus == "" {
+		dto.OpeningStatus = "not_required"
+	}
+	if dto.OpeningStatus == "completed" && d.OpeningContent != nil {
+		dto.OpeningContent = *d.OpeningContent
+	}
 	if d.NeonTopicID != nil {
 		dto.NeonTopicID = formatID(*d.NeonTopicID)
 	}
@@ -197,6 +242,22 @@ func (d Debate) DTO() DebateDTO {
 		dto.Training = trainingSummaryDTO(d)
 	}
 	return dto
+}
+
+// CompletedOpening 返回已完成的正方一辩开篇立论；未完成或未要求时为空串。
+func (d Debate) CompletedOpening() string {
+	if d.OpeningStatus != "completed" || d.OpeningContent == nil {
+		return ""
+	}
+	return *d.OpeningContent
+}
+
+// OpeningStatusFor 决定新建会话应进入的开篇立论状态。
+func OpeningStatusFor(userStance string, proSpeaksFirst bool) string {
+	if userStance == "con" && proSpeaksFirst {
+		return "pending"
+	}
+	return "not_required"
 }
 
 func (d Debate) topicIDString() *string {
@@ -548,6 +609,9 @@ type Store interface {
 	// EndFreeDebate 显式进入结辩；重放不重复切换，不产生模型调用。
 	EndFreeDebate(context.Context, uint64, uint64, TrainingEndInput) (TrainingDetail, error)
 	Complete(context.Context, uint64, Debate, Turn, ai.Result, bool) (Detail, error)
+	// CompleteUserOnly 用于“正方先发言”的反方结辩：最后一轮只保存用户发言，
+	// 不生成 AI 回复，直接完成会话并保留批注资格。
+	CompleteUserOnly(context.Context, uint64, Debate, Turn, bool) (Detail, error)
 	Fail(context.Context, uint64, Debate, Turn, string, ai.Usage, ai.Metadata) (Turn, error)
 	GetSummary(context.Context, uint64, uint64) (*Summary, error)
 	ClaimSummary(context.Context, uint64, uint64, SummaryInput, func() error) (Detail, bool, error)

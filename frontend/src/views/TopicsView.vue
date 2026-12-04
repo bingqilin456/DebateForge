@@ -86,6 +86,7 @@ const opponentChoice = computed({
 })
 const editorKind = ref<'topics' | 'opponents'>()
 const stance = ref<Stance>('pro')
+const proSpeaksFirst = ref(true)
 const aiStyle = ref<AIStyle>(DEFAULT_AI_STYLE)
 const styleDescriptions: Record<AIStyle, string> = {
   logical: '梳理前提与推理，逐层拆解论证。',
@@ -271,6 +272,7 @@ async function create() {
       ? { neon_topic_id: selectedCatalogTopic.value.id }
       : { topic_id: selectedTopicId.value }
     const debate = await createDebate({ ...topic, user_stance: stance.value, ai_style: aiStyle.value,
+        pro_speaks_first: proSpeaksFirst.value,
         ...(difficulty.value === 'beginner' ? {} : { difficulty: difficulty.value }),
         ...(practice.value ? { practice: true } : {}),
         ...(cupStage.value ? { cup_stage: cupStage.value } : {}),
@@ -294,7 +296,7 @@ watch([() => currentAuth.value, () => currentAuth.value.state.status, () => curr
   catalogAccount++
   catalogTopics.value = null; opponents.value = []; opponentId.value = ''; catalogLoading.value = false; topicFilter.value = 'all'
   opponentPage.value = 1; topicPage.value = 1; textDialog.value = null
-  topics.value = []; selectedTopicId.value = ''; stance.value = 'pro'; aiStyle.value = DEFAULT_AI_STYLE
+  topics.value = []; selectedTopicId.value = ''; stance.value = 'pro'; proSpeaksFirst.value = true; aiStyle.value = DEFAULT_AI_STYLE
   difficulty.value = 'beginner'
   practice.value = false
   cupStage.value = undefined
@@ -362,8 +364,17 @@ onUnmounted(() => { disposed = true; version++ })
               <button type="button" :aria-pressed="stance === 'pro'" :disabled="formDisabled" @click="stance = 'pro'">我持正方</button>
               <button type="button" :aria-pressed="stance === 'con'" :disabled="formDisabled" @click="stance = 'con'">我持反方</button>
             </div>
+            <label class="opening-toggle" :for="`${id}-pro-first`">
+              <input :id="`${id}-pro-first`" v-model="proSpeaksFirst" type="checkbox" :disabled="formDisabled" />
+              <span class="opening-track" aria-hidden="true"><span class="opening-thumb"></span></span>
+              <span>默认正方先发言</span>
+            </label>
           </div>
         </div>
+        <p v-if="stance === 'con' && proSpeaksFirst" class="opening-hint" role="note">
+          <span class="opening-hint-dot" aria-hidden="true"></span>
+          开场后由 AI 正方一辩先行立论，你再接续反击。
+        </p>
         <div class="persona-grid" aria-label="AI 辩手卡片">
           <article
             v-for="opponent in pagedOpponentCards" :key="opponent.value" class="persona-card"
@@ -490,14 +501,17 @@ onUnmounted(() => { disposed = true; version++ })
 .section-heading h3, .cup-heading h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .lobby-panel, .topic-option {
   border: 1px solid var(--app-border);
-  border-radius: 18px;
+  border-radius: var(--df-card-radius);
   background: var(--app-surface);
-  box-shadow: 0 1px 3px rgba(28, 25, 23, .06);
+  box-shadow: var(--df-card-shadow);
 }
 .lobby-panel { display: grid; gap: 16px; padding: 20px; min-width: 0; }
 .cup-heading > .arco-btn { color: var(--df-amber-900); border: 1px solid var(--df-amber-200); border-radius: 12px; background: var(--df-gold-light); }
-.cup-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cup-stages button { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--df-inset-bg); text-align: left; }
+.cup-stages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.cup-stages button { position: relative; display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--df-inset-bg); text-align: left; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+/* 四阶晋级阶梯：桌面并排时用细箭头串联“初赛 → 决赛”。 */
+.cup-stages button::after { content: "→"; position: absolute; top: 50%; right: -13px; transform: translateY(-50%); color: var(--df-gold); font: 700 13px/1 var(--df-font-body); pointer-events: none; }
+.cup-stages button:last-child::after { content: none; }
 .cup-stages button:hover { border-color: var(--df-amber-500); }
 .cup-stages button[aria-pressed='true'] { border-color: var(--df-amber-500); background: var(--df-gold-light); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-amber-200) 70%, transparent); }
 .cup-stages button[data-cup-stage='semi'] { border-color: var(--df-amber-300); background: linear-gradient(155deg, color-mix(in srgb, var(--df-gold-light) 65%, var(--df-surface)), var(--df-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--df-amber-300) 45%, transparent); }
@@ -506,10 +520,11 @@ onUnmounted(() => { disposed = true; version++ })
 .cup-stages button[data-cup-stage='final'] strong { color: var(--df-pro); }
 .cup-stages button[data-cup-stage='semi'][aria-pressed='true'] { border-color: var(--df-amber-500); background: var(--df-gold-light); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-amber-300) 60%, transparent); }
 .cup-stages button[data-cup-stage='final'][aria-pressed='true'] { border-color: var(--df-pro); background: var(--df-pro-light); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-red-200) 70%, transparent); }
-.cup-stages small { color: var(--app-text-muted); }
+.cup-stages small { color: var(--app-text-muted); font-size: 12px; line-height: 1.5; }
 .persona-grid, .topic-grid { display: grid; gap: 12px; }
 .persona-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; height: 100%; padding: 14px; border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-text); background: var(--app-surface); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .persona-card:hover { border-color: var(--df-stone-300); background: var(--df-stone-50); }
+.persona-card:has(.persona-select:focus-visible) { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .persona-card[aria-pressed='true'], .topic-option.selected { border-color: var(--app-pro); box-shadow: 0 0 0 2px var(--app-pro-pale); }
 .persona-card[aria-pressed='true'] { background: var(--app-pro-pale); }
 .persona-card[aria-disabled='true'] { opacity: .7; cursor: not-allowed; }
@@ -528,13 +543,13 @@ onUnmounted(() => { disposed = true; version++ })
 .topic-filters, .topic-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .topic-filters button { padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font-size: 12px; }
 .topic-filters button[aria-pressed='true'] { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); }
-.topic-option { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 16px; overflow-wrap: anywhere; border-radius: 14px; }
+.topic-option { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 16px; overflow-wrap: anywhere; border-radius: var(--df-radius-xl); }
 .topic-option label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .topic-content { display: grid; gap: 8px; flex: 1; min-width: 0; }
 .topic-label { width: fit-content; }
 .topic-content strong { font: 700 16px/1.4 var(--app-serif); }
 .start-debate { flex: 1; min-height: 38px; padding: 8px 14px; border: 0; border-radius: 10px; color: #fff; background: var(--app-pro); box-shadow: 0 1px 2px rgba(28, 25, 23, .12); font: 650 12px/16px var(--df-font-body); }
-.start-debate:hover:not(:disabled) { background: #b33125; }
+.start-debate:hover:not(:disabled) { background: var(--df-red-700); }
 .start-debate:disabled { color: #fff; background: var(--df-stone-300); opacity: 1; }
 .topic-actions :deep(.past-reports) { flex: 1; min-height: 38px; margin: 0; padding: 8px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--app-background); font: 600 12px/16px var(--df-font-body); }
 .topic-actions :deep(.past-reports:hover) { border-color: var(--app-pro); color: var(--app-pro); background: var(--app-pro-pale); }
@@ -546,43 +561,59 @@ onUnmounted(() => { disposed = true; version++ })
 .stance-switch button { padding: 6px 14px; border: 0; border-radius: 999px; color: var(--app-text-muted); background: transparent; font: 600 12px/16px var(--df-font-body); }
 .stance-switch button[aria-pressed='true'] { color: var(--app-text); background: var(--df-surface); box-shadow: 0 1px 3px rgba(28, 25, 23, .14); }
 .stance-switch button:disabled { opacity: .55; }
-.auto-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--df-inset-bg); font-size: 11px; line-height: 1.5; }
+.opening-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 10px 4px 8px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font: 600 11px/16px var(--df-font-body); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.opening-toggle:hover { border-color: var(--df-amber-300); background: var(--df-gold-light); }
+.opening-toggle input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.opening-track { position: relative; flex: none; width: 30px; height: 17px; border-radius: 999px; background: var(--df-stone-300); transition: background-color .18s ease; }
+.opening-thumb { position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--df-surface); box-shadow: 0 1px 2px rgba(28, 25, 23, .28); transition: transform .18s ease; }
+.opening-toggle input:checked + .opening-track { background: var(--app-pro); }
+.opening-toggle input:checked + .opening-track .opening-thumb { transform: translateX(13px); }
+.opening-toggle input:focus-visible + .opening-track { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.opening-toggle:has(input:disabled) { cursor: not-allowed; opacity: .6; }
+.opening-hint { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 12px; border: 1px solid var(--df-blue-200); border-radius: 10px; color: var(--df-con); background: color-mix(in srgb, var(--df-con-light) 72%, transparent); font-size: 12px; line-height: 1.6; }
+.opening-hint-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--df-con); box-shadow: 0 0 0 3px rgb(29 78 216 / .12); }
+.auto-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 10px; color: var(--app-text-muted); background: var(--df-inset-bg); font-size: 12px; line-height: 1.6; }
 .auto-hint strong { color: var(--app-text); font-weight: 650; }
-.persona-note { flex-basis: 100%; color: var(--app-text-muted); }
-.practice-line { justify-self: start; display: inline-flex; align-items: center; gap: 6px; color: var(--app-text-muted); font-size: 11px; line-height: 1.5; cursor: pointer; }
+.persona-note { display: -webkit-box; flex-basis: 100%; overflow: hidden; color: var(--app-text-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.practice-line { justify-self: start; display: inline-flex; align-items: center; gap: 6px; color: var(--app-text-muted); font-size: 12px; line-height: 1.55; cursor: pointer; }
 .practice-line input { accent-color: var(--app-pro); }
 .pager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; color: var(--app-text-muted); font-size: 11px; }
-.pager button { min-height: 30px; padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font-size: 11px; font-weight: 600; }
+.pager button { min-height: 32px; padding: 5px 12px; border: 1px solid var(--app-border); border-radius: 999px; color: var(--app-text); background: var(--app-surface); font-size: 11px; font-weight: 600; }
 .pager button:hover:not(:disabled) { border-color: var(--df-amber-200); color: var(--df-amber-800); background: var(--df-gold-light); }
 .pager button:disabled { opacity: .4; cursor: not-allowed; }
 .text-dialog { display: grid; gap: 8px; }
-.text-dialog-kind { justify-self: start; padding: 2px 8px; border: 1px solid var(--df-amber-200); border-radius: 999px; color: var(--df-amber-800); background: var(--df-gold-light); font-size: 10px; font-weight: 700; }
+.text-dialog-kind { justify-self: start; padding: 2px 9px; border: 1px solid var(--df-amber-200); border-radius: 999px; color: var(--df-amber-800); background: var(--df-gold-light); font-size: 11px; font-weight: 700; }
 .text-dialog p { margin: 0; color: var(--df-stone-700); font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 :global(.neon-text-modal) { max-height: calc(100vh - 32px); overflow: hidden auto; border: 1px solid var(--df-card-border); border-radius: var(--df-card-radius); }
 :global(.neon-text-modal .arco-modal-header) { border-bottom: 1px solid var(--df-stone-100); }
+@media (max-width: 767px) {
+  .cup-stages button::after { content: "↓"; top: auto; right: 50%; bottom: -13px; transform: translateX(50%); }
+}
 @media (min-width: 768px) {
   .persona-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .topic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cup-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cup-stages button:nth-child(2n):not(:last-child)::after { content: none; }
 }
 @media (min-width: 1024px) {
   .cup-stages { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cup-stages button:nth-child(2n):not(:last-child)::after { content: "→"; }
   .topic-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .heading-actions .arco-btn { min-height: 36px; border-radius: 12px; font-weight: 600; }
-.custom-entry:not([disabled]) { min-height: 34px; border-radius: 10px; color: var(--app-surface); background: var(--app-text); }
-.custom-entry:not([disabled]):hover { background: var(--df-ink); }
+.custom-entry:not([disabled]), .catalog-entry:not([disabled]) { min-height: 34px; border: 1px solid var(--df-stone-300); border-radius: 10px; color: var(--df-stone-700); background: var(--df-surface); box-shadow: none; font-weight: 600; }
+.custom-entry:not([disabled]):hover, .catalog-entry:not([disabled]):hover { border-color: var(--df-pro); color: var(--df-pro); background: var(--df-pro-light); }
 .cup-heading h3, .section-heading h3 { display: flex; align-items: center; gap: 8px; }
 .cup-heading h3 svg { color: var(--df-gold); }
 .section-heading svg { color: var(--app-con); }
 .topic-heading svg { color: var(--app-pro); }
 .persona-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.catalog-entry:not([disabled]) { min-height: 32px; border-radius: 12px; color: var(--app-con); }
-.stage-description { color: var(--app-text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.stage-description { color: var(--app-text-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .topic-option label { position: relative; }
 .topic-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .topic-option label:has(:focus-visible) { outline: 2px solid var(--app-accent); outline-offset: 3px; border-radius: 4px; }
-.topic-option:hover { box-shadow: 0 4px 6px -1px #18181b19; }
+.topic-option:hover { border-color: var(--df-stone-300); box-shadow: var(--df-shadow-md); }
 .topics-view :deep(.arco-btn-primary:not([disabled])) { border-color: var(--app-pro); background-color: var(--app-pro); }
 .topics-view :deep(.arco-btn-primary:not([disabled]):hover) { border-color: #b33125; background-color: #b33125; }
 @media (min-width: 1024px) {

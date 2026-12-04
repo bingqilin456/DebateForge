@@ -86,6 +86,7 @@ func (s *Service) logAnnotation(ctx context.Context, reason, code string, turnID
 		slog.Int("unknown_fragment", fields.unknownFragment),
 		slog.Int("invalid_fields", fields.invalidFields),
 		slog.Int("duplicate", fields.duplicate),
+		slog.Int("over_limit", fields.overLimit),
 		slog.Int("unselectable_fragments", fields.unselectableFragments),
 		slog.Int64("latency_ms", latency.Milliseconds()),
 	)
@@ -425,23 +426,28 @@ func (s *Service) runSummaryGeneration(ctx context.Context, uid uint64, d Detail
 	completedTurns := make([]ai.CompletedTurn, 0, rounds)
 	for i := 0; i < rounds; i++ {
 		pt := d.Turns[i]
-		if pt.RoundNo != i+1 || len(pt.Messages) != 2 || pt.Messages[0].Role != "user" || pt.Messages[1].Role != "assistant" {
+		if !validCompletedTurn(pt, i+1, d.Debate.FinalRoundUserOnly(i+1)) {
 			return SummaryStatus{}, 0, dependency(nil, false)
 		}
-		completedTurns = append(completedTurns, ai.CompletedTurn{
+		entry := ai.CompletedTurn{
 			RoundNo:          pt.RoundNo,
 			UserContent:      pt.Messages[0].Content,
-			AssistantContent: pt.Messages[1].Content,
-		})
+			AssistantContent: "",
+		}
+		if len(pt.Messages) == 2 {
+			entry.AssistantContent = pt.Messages[1].Content
+		}
+		completedTurns = append(completedTurns, entry)
 	}
 	result, genErr := s.generateSummary(ctx, ai.SummaryRequest{
-		ForceFake:  hasFakeArenaReply(d.Turns) || practiceForcesFake(ctx, s.generator, uid, d.Debate.Practice),
-		UserID:     uid,
-		Mode:       mode,
-		Topic:      ai.Topic{Title: d.Debate.TopicTitleSnapshot, Description: d.Debate.TopicDescriptionSnapshot},
-		UserStance: ai.Stance(d.Debate.UserStance),
-		Turns:      completedTurns,
-		Custom:     d.Debate.Custom(),
+		ForceFake:      hasFakeArenaReply(d.Turns) || practiceForcesFake(ctx, s.generator, uid, d.Debate.Practice),
+		UserID:         uid,
+		Mode:           mode,
+		Topic:          ai.Topic{Title: d.Debate.TopicTitleSnapshot, Description: d.Debate.TopicDescriptionSnapshot},
+		UserStance:     ai.Stance(d.Debate.UserStance),
+		Turns:          completedTurns,
+		Custom:         d.Debate.Custom(),
+		OpeningContent: d.Debate.CompletedOpening(),
 	})
 	if s.demoAnnotationsEnabled() {
 		// 等总结释放同一账号的调用槽。批注独立取证，能否调用仍由费用账本判定。
@@ -508,6 +514,28 @@ func (s *Service) runTurnGeneration(ctx context.Context, uid uint64, d Detail, s
 	if len(d.Turns) != turn.RoundNo || len(turn.Messages) == 0 || turn.Messages[0].Role != "user" {
 		return TurnData{}, 0, dependency(nil, false)
 	}
+	// 用户持反方且正方先发言时，最后一轮是用户的反方结辩：
+	// 不再生成 AI 的第 N+1 次发言，直接完成本轮与会话并触发批注。
+	if d.Debate.FinalRoundUserOnly(turn.RoundNo) {
+		completed, e := s.store.CompleteUserOnly(ctx, uid, d.Debate, turn, s.annotationsEnabled())
+		if e != nil {
+			var failure *Failure
+			if errors.As(e, &failure) && failure.CommitUnknown {
+				return TurnData{}, 0, dependency(e, true)
+			}
+			// 与普通写回一致：确定失败时把轮次标记为 failed，避免轮次停在
+			// generating 直到租约过期，用户无法重试同一请求。
+			code, status := "dependency_unavailable", 503
+			if ctx.Err() != nil {
+				code, status, _, _ = classifyFailure(ctx, generationContextError(nil, ai.Result{}, ctx.Err()))
+			}
+			return TurnData{}, 0, s.saveFailure(ctx, uid, d.Debate, turn, code, status, ai.Usage{}, ai.Metadata{}, e)
+		}
+		if !s.demoAnnotationsEnabled() || completed.Debate.Status != "completed" {
+			s.thenAnnotate(uid, completed.Debate, completed.Turns[0])
+		}
+		return turnData(completed, completed.Turns[0]), successStatus, nil
+	}
 	completedTurns := make([]ai.CompletedTurn, 0, turn.RoundNo-1)
 	for i := 0; i < len(d.Turns)-1; i++ {
 		pt := d.Turns[i]
@@ -539,7 +567,9 @@ func (s *Service) runTurnGeneration(ctx context.Context, uid uint64, d Detail, s
 		CompletedTurns:  completedTurns,
 		UserContent:     turn.Messages[0].Content,
 		// topic_id 为空即自定义语义：题目原文只作为 user 数据段外发。
-		Custom: d.Debate.Custom(),
+		Custom:               d.Debate.Custom(),
+		OpeningContent:       d.Debate.CompletedOpening(),
+		AISpeaksAfterOpening: d.Debate.AISpeaksAfterOpening(),
 	}, emit)
 	if genErr == nil {
 		genErr = ai.ValidateReply(result.Content)

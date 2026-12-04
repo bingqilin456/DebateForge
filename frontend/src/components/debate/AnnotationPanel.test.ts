@@ -195,6 +195,15 @@ describe('标记渲染', () => {
     expect(host.textContent).toContain('原文待核对')
   })
 
+  it('批次片段首尾的独立换行不进入标记背景', async () => {
+    const content = '甲乙\n丙丁\n'
+    const { host } = await mountText(content, [item({ anchor: anchor({ quote: '\n丙丁\n', start_cp: 2, end_cp: 6 }) })])
+    const entry = host.querySelector<HTMLElement>('[data-annotation-markers-entry]')!
+    expect(entry).not.toBeNull()
+    expect(entry.textContent).toBe('丙丁')
+    expect(host.textContent).toContain('甲乙\n丙丁\n')
+  })
+
   it('缺少 Intl.Segmenter 时只有整条原文可标，内部区间降级待核对', async () => {
     const original = (Intl as unknown as { Segmenter?: unknown }).Segmenter
     try {
@@ -495,6 +504,38 @@ describe('原句与解释双向定位', () => {
     locate.click()
     await nextTick()
     expect(located).toEqual([entry.getAttribute('data-annotation-entry')])
+  })
+
+  it('定位原文按钮位于标题行，引用正文与诊断卡等宽且不再留右侧内边距', async () => {
+    const { host, located } = await mountPanel({ api: api(async () => ({ items: [batch()] })) })
+    host.querySelector<HTMLButtonElement>('[data-annotation-entry]')!.click()
+    await nextTick()
+    const section = host.querySelector<HTMLElement>('[data-annotation-detail] .quote-section')!
+    const heading = section.querySelector<HTMLElement>('.quote-heading')!
+    expect(heading.querySelector('h5')?.textContent).toBe('原文定位')
+    expect(heading.querySelector('button')?.textContent).toContain('定位原文')
+    const blockquote = section.querySelector('blockquote')!
+    expect(blockquote.querySelector('.quote-locate-cue')).toBeNull()
+    expect(blockquote.querySelector('button')?.textContent).toBe('“标准应当可检验”')
+    blockquote.querySelector<HTMLButtonElement>('button')!.click()
+    heading.querySelector<HTMLButtonElement>('button')!.click()
+    expect(located).toHaveLength(2)
+  })
+
+  it('展示引用时裁掉首尾空白，但锚点键仍按原始引用生成', async () => {
+    const quoted = item({ anchor: anchor({ quote: '\n标准应当可检验\n', start_cp: 0, end_cp: 9 }) })
+    const { host } = await mountPanel({
+      api: api(async () => ({ items: [batch({ items: [quoted] })] })),
+      detail: detail('\n标准应当可检验\n'),
+    })
+    const entry = host.querySelector<HTMLButtonElement>('[data-annotation-entry]')!
+    const key = entry.getAttribute('data-annotation-entry') ?? ''
+    // 展示层 trim 不改原始锚点：键仍保留未裁剪的 0..9 码点区间。
+    expect(key).toContain('|0|9|')
+    entry.click()
+    await nextTick()
+    const quote = host.querySelector('[data-annotation-detail] blockquote')!
+    expect(quote.textContent).toBe('“标准应当可检验”')
   })
 
   it('focusFromMarker 展开、滚动并聚焦目标解释，鼠标触发也显示方框', async () => {

@@ -114,6 +114,8 @@ function isAIStyle(value: unknown): value is AIStyle {
   return value === 'logical' || value === 'aggressive' || value === 'empathic' || value === 'data'
 }
 
+const openingStatuses = ['not_required', 'pending', 'generating', 'completed', 'failed'] as const
+
 function isDebate(value: unknown): value is Debate {
   if (!(isRecord(value) && isEntityId(value.id) && isDebateTopic(value.topic)
     && (value.user_stance === 'pro' || value.user_stance === 'con')
@@ -124,6 +126,12 @@ function isDebate(value: unknown): value is Debate {
     && Number.isInteger(value.completed_rounds) && Number(value.completed_rounds) >= 0
     && Number(value.completed_rounds) <= Number(value.total_rounds)
     && date(value.created_at) && date(value.updated_at))) return false
+  // 正方先发言为后端新增的可选字段；缺失保持旧响应兼容，出现时必须形状正确。
+  if (value.pro_speaks_first !== undefined && typeof value.pro_speaks_first !== 'boolean') return false
+  if (value.opening_status !== undefined
+    && !openingStatuses.includes(value.opening_status as (typeof openingStatuses)[number])) return false
+  if (value.opening_content !== undefined
+    && (typeof value.opening_content !== 'string' || [...value.opening_content].length > AI_CONTENT_MAX_CHARS)) return false
   // 赛制与总轮数必须自洽：quick_3 恒为 3，standard_4 恒为 4。
   return (value.mode === 'quick_3' && Number(value.total_rounds) === 3)
     || (value.mode === 'standard_4' && Number(value.total_rounds) === 4)
@@ -133,14 +141,19 @@ function isMessage(value: unknown): value is Message {
   return isRecord(value) && isEntityId(value.id) && (value.role === 'user' || value.role === 'assistant') && text(value.content, value.role === 'user' ? USER_CONTENT_MAX_CHARS : AI_CONTENT_MAX_CHARS) && date(value.created_at)
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-function isTurn(value: unknown, totalRounds: number): value is Turn {
+function isTurn(value: unknown, totalRounds: number, allowUserOnlyFinal = true): value is Turn {
   if (!isRecord(value) || !isEntityId(value.id) || !Number.isInteger(value.round_no) || Number(value.round_no) < 1 || Number(value.round_no) > totalRounds
     || typeof value.client_request_id !== 'string' || !uuid.test(value.client_request_id)
     || !Number.isSafeInteger(value.attempt_version) || Number(value.attempt_version) < 1
     || !Array.isArray(value.messages) || !value.messages.every(isMessage)) return false
   const messages: Message[] = value.messages
   if (messages[0]?.role !== 'user') return false
-  if (value.status === 'completed') return value.error_code === null && messages.length === 2 && messages[1]?.role === 'assistant'
+  if (value.status === 'completed') {
+    if (value.error_code !== null) return false
+    if (messages.length === 2 && messages[1]?.role === 'assistant') return true
+    // 用户持反方且正方先发言时，最后一轮用户结辩提交即完赛，不含第 5 次 AI 回复。
+    return allowUserOnlyFinal && Number(value.round_no) === totalRounds && messages.length === 1
+  }
   if (value.status === 'generating') return value.error_code === null && messages.length === 1
   return value.status === 'failed' && messages.length === 1 && typeof value.error_code === 'string'
     && errorCodes.includes(value.error_code)
@@ -176,7 +189,8 @@ function isDetail(value: unknown): value is DebateDetail {
   // 轮次数量与总结轮号上限都取自该会话自身的 total_rounds，而不是全局常量。
   if (!(isRecord(value) && isDebate(value.debate) && Array.isArray(value.turns))) return false
   const total = Number(value.debate.total_rounds)
-  return value.turns.length <= total && value.turns.every(turn => isTurn(turn, total))
+  const allowUserOnlyFinal = value.debate.user_stance === 'con' && value.debate.pro_speaks_first === true
+  return value.turns.length <= total && value.turns.every(turn => isTurn(turn, total, allowUserOnlyFinal))
     && value.turns.every((turn, index) => turn.round_no === index + 1)
     && value.turns.filter(turn => turn.status === 'completed').length === value.debate.completed_rounds
     && isSummaryStatus(value.summary_status, total)
@@ -238,6 +252,9 @@ export function createDebateApi(client: ApiClient = authState.client) {
       throw new ApiError('format', '对局难度无效。')
     }
     if (request?.practice !== undefined && typeof request.practice !== 'boolean') throw new ApiError('format', '练习模式无效。')
+    if (request?.pro_speaks_first !== undefined && typeof request.pro_speaks_first !== 'boolean') {
+      throw new ApiError('format', '正方先发言选项无效。')
+    }
     const resolvedStance = typeof topicOrRequest === 'string' ? stance : request?.user_stance
     if (!isStance(resolvedStance)) {
       throw new ApiError('format', '立场参数无效。')
@@ -277,6 +294,7 @@ export function createDebateApi(client: ApiClient = authState.client) {
     if (resolvedStyle !== undefined) body.ai_style = resolvedStyle
     if (difficulty !== undefined) body.difficulty = difficulty
     if (request?.practice !== undefined) body.practice = request.practice
+    if (request?.pro_speaks_first !== undefined) body.pro_speaks_first = request.pro_speaks_first
     if (request?.cup_stage !== undefined) body.cup_stage = request.cup_stage
     if (request?.neon_opponent_id !== undefined) {
       if (typeof request.neon_opponent_id !== 'string') throw new ApiError('format', '自定义辩手编号无效。')
@@ -347,6 +365,15 @@ export function createDebateApi(client: ApiClient = authState.client) {
     },
     async getStrategy(id: string): Promise<StrategyStatus> {
       return client.request(`/api/v1/debates/${entityId(id)}/strategy`, { expectedStatus: 200, validate: isStrategyStatus })
+    },
+    async requestOpening(id: string): Promise<Debate> {
+      // 兼容后端返回裸 Debate 或与详情同形的 { debate, ... }；两者都必须通过会话契约校验。
+      const result = await client.request<Debate | DebateDetail>(`/api/v1/debates/${entityId(id)}/opening`, {
+        method: 'POST', expectedStatus: [200, 201, 202], timeoutMs: GENERATION_TIMEOUT_MS, body: {},
+        validate: (value): value is Debate | DebateDetail => isDebate(value)
+          || (isRecord(value) && isDebate(value.debate)),
+      })
+      return 'debate' in result ? result.debate : result
     },
     async generateStrategy(id: string, body: StrategyRequest = {}): Promise<StrategyStatus> {
       // 精确遵守新接口的严格输入；不复用总结的 Boolean() 强制转换。

@@ -97,15 +97,21 @@ func (r *Repository) Create(ctx context.Context, uid uint64, in CreateInput) (d 
 			in.Difficulty, in.AIStyle = stage.Difficulty, stage.AIStyle
 			in.Practice = in.Practice || index > player.UnlockedIndex
 		}
+		proSpeaksFirst := true
+		if in.ProSpeaksFirst != nil {
+			proSpeaksFirst = *in.ProSpeaksFirst
+		}
 		d = Debate{
-			UserID:     uid,
-			UserStance: in.UserStance,
-			Mode:       string(ai.ModeStandard4),
-			AIStyle:    in.AIStyle,
-			Difficulty: ai.NormalizeDifficulty(in.Difficulty),
-			Practice:   in.Practice,
-			CupStage:   in.CupStage,
-			Status:     "active",
+			UserID:         uid,
+			UserStance:     in.UserStance,
+			Mode:           string(ai.ModeStandard4),
+			AIStyle:        in.AIStyle,
+			Difficulty:     ai.NormalizeDifficulty(in.Difficulty),
+			Practice:       in.Practice,
+			CupStage:       in.CupStage,
+			Status:         "active",
+			ProSpeaksFirst: proSpeaksFirst,
+			OpeningStatus:  OpeningStatusFor(in.UserStance, proSpeaksFirst),
 		}
 		if in.NeonOpponentID != nil {
 			var opponent neonOpponentRow
@@ -491,6 +497,62 @@ func (r *Repository) Complete(ctx context.Context, uid uint64, d Debate, t Turn,
 	})
 	return
 }
+
+// CompleteUserOnly 完成“用户反方结辩”的最后一轮：只把已保存的用户消息所在轮次
+// 标记 completed，不创建 assistant 消息、不要求模型结果，并原子把会话置为 completed。
+// 批注资格与普通完成路径一致，仍由本次切片开关决定。
+func (r *Repository) CompleteUserOnly(ctx context.Context, uid uint64, d Debate, t Turn, eligible bool) (detail Detail, err error) {
+	err = r.transaction(ctx, false, func(tx *gorm.DB) error {
+		row, e := owned(tx, uid, d.ID, true)
+		if e != nil {
+			return e
+		}
+		if row.IsTraining() || !row.FinalRoundUserOnly(t.RoundNo) {
+			return ErrRoundConflict
+		}
+		if _, e = currentTurn(tx, row, t); e != nil {
+			return e
+		}
+		rounds, e := ai.RoundsFor(ai.Mode(row.Mode))
+		if e != nil {
+			return dependency(e, false)
+		}
+		if row.Status != "active" || t.RoundNo != rounds || row.CompletedRounds != rounds-1 {
+			return ErrRoundConflict
+		}
+		values := map[string]any{
+			"status": "completed", "error_code": nil, "lease_expires_at": nil,
+			"model_name": nil, "prompt_version": nil, "input_tokens": nil, "output_tokens": nil, "latency_ms": nil,
+		}
+		if eligible {
+			values["annotation_eligible"] = true
+		}
+		update := tx.Model(&Turn{}).
+			Where("id = ? AND status = ? AND attempt_version = ?", t.ID, "generating", t.AttemptVersion).
+			Updates(values)
+		if update.Error != nil {
+			return dependency(update.Error, false)
+		}
+		if update.RowsAffected != 1 {
+			return ErrRoundConflict
+		}
+		now := r.now()
+		update = tx.Model(&Debate{}).
+			Where("id = ? AND user_id = ? AND status = ? AND completed_rounds = ?", d.ID, uid, "active", rounds-1).
+			Updates(map[string]any{"completed_rounds": rounds, "status": "completed", "updated_at": now})
+		if update.Error != nil {
+			return dependency(update.Error, false)
+		}
+		if update.RowsAffected != 1 {
+			return ErrRoundConflict
+		}
+		row.CompletedRounds, row.Status, row.UpdatedAt = rounds, "completed", now
+		detail, e = readTurns(tx, row, t.ClientRequestID)
+		return e
+	})
+	return
+}
+
 func (r *Repository) Fail(ctx context.Context, uid uint64, d Debate, t Turn, code string, usage ai.Usage, m ai.Metadata) (saved Turn, err error) {
 	err = r.transaction(ctx, false, func(tx *gorm.DB) error {
 		row, e := owned(tx, uid, d.ID, true)
@@ -565,7 +627,7 @@ func (r *Repository) ClaimSummary(ctx context.Context, uid, debateID uint64, in 
 				return ErrRoundConflict
 			}
 			for i := range history.Turns {
-				if history.Turns[i].RoundNo != i+1 || history.Turns[i].Status != "completed" || len(history.Turns[i].Messages) != 2 {
+				if !validCompletedTurn(history.Turns[i], i+1, row.FinalRoundUserOnly(i+1)) {
 					return ErrRoundConflict
 				}
 			}
@@ -613,7 +675,7 @@ func (r *Repository) ClaimSummary(ctx context.Context, uid, debateID uint64, in 
 			return ErrRoundConflict
 		}
 		for i := range history.Turns {
-			if history.Turns[i].RoundNo != i+1 || history.Turns[i].Status != "completed" || len(history.Turns[i].Messages) != 2 {
+			if !validCompletedTurn(history.Turns[i], i+1, row.FinalRoundUserOnly(i+1)) {
 				return ErrRoundConflict
 			}
 		}
@@ -705,7 +767,7 @@ func (r *Repository) CompleteSummary(ctx context.Context, uid uint64, d Debate, 
 		saved.ErrorCode = nil
 		saved.LeaseExpiresAt = nil
 		saved.UpdatedAt = now
-		return nil
+		return refreshNeonPublishedReport(tx, row.ID)
 	})
 	return
 }

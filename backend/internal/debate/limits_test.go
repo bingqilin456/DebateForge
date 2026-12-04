@@ -81,7 +81,7 @@ func TestAdmissionSlotsQuotaAndRollback(t *testing.T) {
 	}
 	p.Finish(false)
 	q.Finish(false)
-	for i := 0; i < 20; i++ {
+	for i := 0; i < DailyGenerationAttempts; i++ {
 		p, err = gate.Acquire(1)
 		if err != nil {
 			t.Fatal(err)
@@ -114,5 +114,42 @@ func TestAdmissionSlotsQuotaAndRollback(t *testing.T) {
 	now = now.Add(time.Minute)
 	if err = gate.Request(1); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 一次 Neon 全功能会话的实际调用量必须落在每日额度内，
+// 否则会话后段的道场、修订等合法生成会被 429 误伤。
+func TestNeonSessionFitsDailyGenerationBudget(t *testing.T) {
+	if DailyGenerationAttempts != 100 {
+		t.Fatalf("daily generation budget = %d, want 100", DailyGenerationAttempts)
+	}
+	now := time.Date(2026, 11, 8, 1, 0, 0, 0, time.UTC)
+	gate := NewGate(func() time.Time { return now })
+	// 4 轮生成 + 4 轮交锋图谱 + 3 个竞技场助攻 + 总结 + 3 席裁决 + 2 次重评 + 4 次道场。
+	for i := 0; i < 24; i++ {
+		p, err := gate.Acquire(1)
+		if err != nil {
+			t.Fatalf("第 %d 次生成被拒绝: %v", i+1, err)
+		}
+		p.Finish(true)
+	}
+}
+
+// 道场连续取题/换题走训练入口的分钟上限，不受 V1 每分钟 6 次误伤。
+func TestDojoTrainingRequestUsesTrainingMinuteLimit(t *testing.T) {
+	now := time.Date(2026, 11, 8, 1, 0, 0, 0, time.UTC)
+	gate := NewGate(func() time.Time { return now })
+	for i := 0; i < perMinuteRequests; i++ {
+		if err := gate.Request(1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gate.Request(1); !errors.Is(err, ErrRateLimited) {
+		t.Fatal("V1 minute limit not enforced")
+	}
+	for i := 0; i < 4; i++ {
+		if err := gate.TrainingRequest(1); err != nil {
+			t.Fatalf("道场训练入口被 V1 分钟上限阻断: %v", err)
+		}
 	}
 }

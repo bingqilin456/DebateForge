@@ -494,7 +494,7 @@ Schema 不推定数据库内部字段都是 HTTP 字段：例如 `user_id`、`pa
 
 ### 11. POST /api/v1/debates/{id}/summary
 
-需认证、Origin、CSRF 及会话所有权校验。仅允许 `status=completed`（已完成该会话 mode 的全部轮次）的会话生成总结，未完成会话拒绝生成并返回 `409 round_conflict`。共享既有用户分钟防刷（6 次/分钟）、每日生成额度（20 次/日）与模型并发槽（单用户 1、全局 2）。
+需认证、Origin、CSRF 及会话所有权校验。仅允许 `status=completed`（已完成该会话 mode 的全部轮次）的会话生成总结，未完成会话拒绝生成并返回 `409 round_conflict`。共享既有用户分钟防刷（6 次/分钟）、每日生成额度（40 次/日）与模型并发槽（单用户 1、全局 2）。
 
 请求体中 `retry` 默认为 `false`；首次生成（`not_started`）时若传 `retry=true` 返回 `400 invalid_request`。当已有总结处于 `failed` 状态时，`retry=false` 不重调模型，直接返回 `200` 与当前失败状态；必须显式传 `retry=true` 且提供匹配的 `expected_attempt_version` 才允许认领重试并将 `attempt_version` 加 1。若 `failed` 总结的 `attempt_version` 已变化，返回 `409 attempt_version_conflict` 并附当前状态、版本与查询地址 `/api/v1/debates/{id}/summary`。
 
@@ -646,7 +646,7 @@ data: {"turn":{...},"completed_rounds":3,"status":"active"}
 
 ## T05/T09/T10/T11 运行与验证状态
 
-八个辩论与辩题业务接口已装配到真实 main。HTTP 入口对轮次生成、轮次重试与总结生成请求使用 60 秒预算、模型 45 秒、数据库短事务 3 秒；普通查询接口保留 5 秒短预算。并发“全局 2”仅指单个 Go 进程内所有用户合计，不提供跨实例协调。分钟防刷 6 次也适用于重放，每日 20 次只计新认领（含显式重试与总结生成成功认领），失败也计入；内存计数重启会丢失。
+八个辩论与辩题业务接口已装配到真实 main。HTTP 入口对轮次生成、轮次重试与总结生成请求使用 60 秒预算、模型 45 秒、数据库短事务 3 秒；普通查询接口保留 5 秒短预算。并发“全局 2”仅指单个 Go 进程内所有用户合计，不提供跨实例协调。分钟防刷 6 次也适用于重放，每日 40 次只计新认领（含显式重试与总结生成成功认领），失败也计入；内存计数重启会丢失。
 
 AI_MODE 默认 disabled，显式 fake 仅用于无收费联调；真实 deepseek 模式目前装配 T07 单次 trialGenerator，仅 Linux/内部中继可用，尚不具备完整 Demo 所需总结与流式能力；最小改造方案见 首批 Spec，真实调用仍需独立授权。技术证据见 T05 记录，Fake 成功不代表真实模型已验收。
 

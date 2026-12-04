@@ -209,6 +209,13 @@ type Request struct {
 	// 为真时 Topic 是用户原文：只作为 user 消息的数据段外发，
 	// system 规则段不出现题目文本，且改用独立 Prompt 版本。
 	Custom bool
+	// Opening 为真时本次调用生成正方一辩开篇立论，不使用 V1 轮次与用户本轮原文。
+	Opening bool
+	// OpeningContent 是本场已完成的正方一辩开篇立论，仅作为后续生成背景注入。
+	OpeningContent string
+	// AISpeaksAfterOpening 表示用户持反方且正方先发言：开篇立论已由正方一辩完成，
+	// 用户第 k 轮发言之后由 AI 以正方第 k+1 辩的身份回应。
+	AISpeaksAfterOpening bool
 	// Training 非空表示本次是产品 V2 训练赛的 AI 发言步骤。
 	Training *TrainingContext
 }
@@ -240,6 +247,10 @@ type Usage struct {
 	PromptTokens     TokenCount
 	CompletionTokens TokenCount
 	TotalTokens      TokenCount
+	// PromptCacheHitTokens 是供应商报告的命中提示词缓存的输入 token 数。
+	// DeepSeek 在顶层返回 prompt_cache_hit_tokens，OpenAI 在
+	// prompt_tokens_details.cached_tokens 中返回；未知时保持 Unknown。
+	PromptCacheHitTokens TokenCount
 }
 
 // Metadata 是可供持久化和排障的受控元数据；不含发言、Key、拒答原文或供应商原始正文。
@@ -338,6 +349,9 @@ func windowExceeded(message string) *Error {
 
 // ValidateRequest 在调用任何模型之前校验输入，绝不截断或静默丢弃内容。
 func ValidateRequest(req Request) error {
+	if req.Opening {
+		return ValidateOpeningRequest(req)
+	}
 	// 产品 V2 训练赛请求使用独立的发言步骤校验，不复用 V1 的轮次字段。
 	if req.Training != nil {
 		return ValidateTrainingRequest(req)
@@ -380,6 +394,11 @@ func ValidateRequest(req Request) error {
 	}
 	if err := validateText("用户发言", req.UserContent, MaxUserContentCodepoints); err != nil {
 		return err
+	}
+	if req.OpeningContent != "" {
+		if err := validateText("正方一辩开篇立论", req.OpeningContent, MaxUserContentCodepoints); err != nil {
+			return err
+		}
 	}
 	// 历史必须是从第 1 轮开始的连续已完成轮次对，调用方不能跳轮或补造内容。
 	if len(req.CompletedTurns) != req.RoundNo-1 {

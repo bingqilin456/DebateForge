@@ -82,8 +82,9 @@ func (neonUsageLog) TableName() string { return "neon_usage_logs" }
 // neonUsagePrice 是公开牌价的保守参考值（人民币 / 百万 token）。
 // 各服务商可能在未通知的情况下调价，账本只用于“估算花费”，不作为账单依据。
 type neonUsagePrice struct {
-	inputCNYPerMillion  float64
-	outputCNYPerMillion float64
+	inputCNYPerMillion    float64
+	cacheHitCNYPerMillion float64
+	outputCNYPerMillion   float64
 }
 
 func neonUsagePriceFor(provider, model string) neonUsagePrice {
@@ -91,32 +92,43 @@ func neonUsagePriceFor(provider, model string) neonUsagePrice {
 	model = strings.ToLower(strings.TrimSpace(model))
 	switch provider {
 	case "deepseek":
-		// DeepSeek chat: 输入 ¥2/M、输出 ¥8/M；reasoner: 输入 ¥4/M、输出 ¥16/M。
+		// DeepSeek 现行标准：缓存命中输入 ¥0.2/M，未命中输入 ¥2/M，输出 ¥3/M；
+		// reasoner 命中 ¥0.2/M、未命中 ¥4/M、输出 ¥16/M。
 		if strings.Contains(model, "reasoner") || strings.Contains(model, "r1") {
-			return neonUsagePrice{4, 16}
+			return neonUsagePrice{4, 0.2, 16}
 		}
-		return neonUsagePrice{2, 8}
+		return neonUsagePrice{2, 0.2, 3}
 	case "openai":
 		// 常见旗舰模型公开价约 $2.5/$10 每百万 token，按保守汇率折算。
-		return neonUsagePrice{18, 72}
+		// 未单独建模缓存折扣时按未命中输入价保守估算。
+		return neonUsagePrice{18, 18, 72}
 	case "doubao":
-		return neonUsagePrice{2, 8}
+		return neonUsagePrice{2, 2, 8}
 	default:
 		// custom 与未知服务商使用保守默认价，宁可高估也不低估用户支出。
-		return neonUsagePrice{10, 30}
+		return neonUsagePrice{10, 10, 30}
 	}
 }
 
-// neonUsageCostCNY 按 token 数估算费用，并四舍五入到 DECIMAL(10,6) 精度。
-func neonUsageCostCNY(provider, model string, inputTokens, outputTokens int) float64 {
+// neonUsageCostCNY 按未命中/命中输入与输出 token 分别计费，
+// 并四舍五入到 DECIMAL(10,6) 精度。缓存命中数不得超过输入总数。
+func neonUsageCostCNY(provider, model string, inputTokens, cacheHitTokens, outputTokens int) float64 {
 	if inputTokens < 0 {
 		inputTokens = 0
+	}
+	if cacheHitTokens < 0 {
+		cacheHitTokens = 0
+	}
+	if cacheHitTokens > inputTokens {
+		cacheHitTokens = inputTokens
 	}
 	if outputTokens < 0 {
 		outputTokens = 0
 	}
 	price := neonUsagePriceFor(provider, model)
-	cost := float64(inputTokens)/1_000_000*price.inputCNYPerMillion +
+	missTokens := inputTokens - cacheHitTokens
+	cost := float64(missTokens)/1_000_000*price.inputCNYPerMillion +
+		float64(cacheHitTokens)/1_000_000*price.cacheHitCNYPerMillion +
 		float64(outputTokens)/1_000_000*price.outputCNYPerMillion
 	if cost <= 0 {
 		return 0
@@ -158,11 +170,12 @@ func neonUsageForCall(usage ai.Usage, callErr error) (ai.Usage, bool) {
 // 该行仍用于统计“调用次数”，不会伪造成已知 token。
 func newNeonUsageLog(userID uint64, scene, provider, model string, usage ai.Usage, now time.Time) neonUsageLog {
 	inputTokens := neonUsageKnownTokens(usage.PromptTokens)
+	cacheHitTokens := neonUsageKnownTokens(usage.PromptCacheHitTokens)
 	outputTokens := neonUsageKnownTokens(usage.CompletionTokens)
 	return neonUsageLog{
 		UserID: userID, Provider: provider, Model: model, Scene: scene,
 		InputTokens: inputTokens, OutputTokens: outputTokens,
-		EstimatedCostCNY: neonUsageCostCNY(provider, model, inputTokens, outputTokens),
+		EstimatedCostCNY: neonUsageCostCNY(provider, model, inputTokens, cacheHitTokens, outputTokens),
 		CreatedAt:        now.UTC(),
 	}
 }

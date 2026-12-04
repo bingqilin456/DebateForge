@@ -565,9 +565,13 @@ func (r *Repository) CreateTraining(ctx context.Context, uid, tid uint64, stance
 			UserStance:               stance,
 			Mode:                     string(TrainingMode),
 			AIStyle:                  style,
-			TrainingStage:            &stage,
-			TrainingStageStep:        0,
-			Status:                   "active",
+			// 训练赛不走 V1 开篇状态机，但 00034 的 CHECK 约束要求该列显式取受控值。
+			// GORM 会把零值字符串写入 INSERT，不会依赖数据库 DEFAULT。
+			ProSpeaksFirst:    true,
+			OpeningStatus:     "not_required",
+			TrainingStage:     &stage,
+			TrainingStageStep: 0,
+			Status:            "active",
 		}
 		if e = tx.Create(&d).Error; e != nil {
 			return dependency(e, false)

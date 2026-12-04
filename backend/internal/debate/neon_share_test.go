@@ -112,6 +112,38 @@ func TestNeonSharedReportLegacyBackfillOnlyAddsNewFields(t *testing.T) {
 	}
 }
 
+func TestNeonSharedReportBackfillsLateVerdictAndScore(t *testing.T) {
+	old := neonPublicReport{
+		Feedback: []string{"保留的旧评语"},
+		SummaryGroups: &neonReportSummaryGroups{
+			Strengths: []neonReportSummaryItem{{Title: "旧优点", Detail: "旧依据"}},
+		},
+	}
+	if !neonReportNeedsBackfill(old) {
+		t.Fatal("缺少 score 的已发布快照应触发只读补齐")
+	}
+	score := &neonVerdictScore{User: [5]float64{80, 80, 80, 80, 80}, Assistant: [5]float64{70, 70, 70, 70, 70}, UserTotal: 80, AssistantTotal: 70, Outcome: "win", Source: "ai"}
+	fresh := neonPublicReport{
+		Score:         score,
+		JudgeSeats:    []neonReportJudgeSeat{{Name: "逻辑主审", Role: "逻辑严密性", UserTotal: 80, AssistantTotal: 70, Outcome: "win"}},
+		JudgeComments: []string{"正方标准更清楚"},
+		SummaryGroups: &neonReportSummaryGroups{
+			Strengths: []neonReportSummaryItem{{Title: "新优点", Detail: "新依据"}},
+		},
+	}
+	mergeNeonReportLegacy(&old, fresh)
+	if old.Score != score || len(old.JudgeSeats) != 1 || len(old.JudgeComments) != 1 {
+		t.Fatalf("late verdict not backfilled: %+v", old)
+	}
+	if old.SummaryGroups == nil || old.SummaryGroups.Strengths[0].Title != "旧优点" {
+		t.Fatal("existing summary groups must not be overwritten")
+	}
+	complete := neonPublicReport{Score: score, JudgeSeats: []neonReportJudgeSeat{{Name: "裁判"}}, SummaryGroups: &neonReportSummaryGroups{}}
+	if neonReportNeedsBackfill(complete) {
+		t.Fatal("完整快照不应触发补齐")
+	}
+}
+
 func TestNeonSharePublicSummaryMetadataAndOpponentFallback(t *testing.T) {
 	nickname, difficulty, stance, style := "辩手甲", "national", "con", "aggressive"
 	seal, snapshot, report := "甲", "", `{"score":{"user":[],"assistant":[],"user_total":82.5,"assistant_total":79,"outcome":"win","source":"ai"}}`

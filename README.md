@@ -23,7 +23,7 @@
 **日常启动（电脑重启后，已有容器直接拉起）：**
 
 ```powershell
-# 启动已初始化好 32 份迁移的本地测试库容器（端口 13307）
+# 启动已初始化好 33 份迁移的本地测试库容器（端口 13307）
 docker start siyige-n0-mysql-test-1
 ```
 
@@ -34,7 +34,7 @@ docker start siyige-n0-mysql-test-1
 & ./infra/mysql/init-secrets.ps1
 docker --context desktop-linux compose --project-name siyige-n0 -f infra/mysql/compose.yaml up --detach --wait mysql-test
 
-# 执行全部 32 份前向迁移（00001–00033）
+# 执行全部 33 份前向迁移（00001–00034）
 Push-Location backend/tools/migrate
 $migrationSecret = (Resolve-Path '../../../.cache/t02-mysql/secrets/test-migrator.txt').Path
 go run . -env test -password-file $migrationSecret -dir ../../migrations up

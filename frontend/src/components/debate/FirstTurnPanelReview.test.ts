@@ -50,11 +50,11 @@ function detail(): DebateDetail {
   }
 }
 
-async function mount(customDetail?: () => DebateDetail) {
+async function mount(customDetail?: () => DebateDetail, annotationBatches: unknown[] = []) {
   fetcher.mockImplementation(async input => {
     const url = String(input)
     if (url.endsWith('/strategy')) return json({ status: 'not_started', attempt_version: null })
-    if (url.endsWith('/annotations')) return json({ items: [] })
+    if (url.endsWith('/annotations')) return json({ items: annotationBatches })
     if (url.endsWith('/debates/123')) return json(customDetail ? customDetail() : detail())
     throw new Error(`不允许的测试请求: ${url}`)
   })
@@ -70,6 +70,7 @@ beforeEach(() => {
   fetcher.mockReset()
   vi.stubGlobal('fetch', fetcher)
   sessionStorage.clear()
+  localStorage.clear()
   history.replaceState(null, '', '/#debate=123')
 })
 afterEach(() => {
@@ -85,6 +86,86 @@ it('完赛收口保留原文与复盘入口', async () => {
   expect(host.querySelector('[data-summary-panel], [data-review-panel]')).toBeNull()
   expect(host.textContent).toContain('第 1 轮用户原文')
   expect(fetcher.mock.calls.some(([input]) => /\/(review|repractice)$/.test(String(input)))).toBe(false)
+})
+
+it('完赛局隐藏赛中锦囊，侧栏改为赛后状态卡与复盘入口', async () => {
+  await mount()
+  expect(host.querySelector('.tactical-hints')).toBeNull()
+  expect(host.textContent).not.toContain('点击锦囊可填入输入框')
+  const card = host.querySelector<HTMLElement>('[data-post-match]')!
+  expect(card).not.toBeNull()
+  expect(card.textContent).toContain('本场已收官')
+  expect(card.querySelector('a[href="#review=123"]')).not.toBeNull()
+})
+
+it('历史完赛局遥测只说明实时采集，不误报为异常', async () => {
+  await mount()
+  const telemetry = host.querySelector('.telemetry-data')!
+  expect(telemetry.textContent).toContain('仅实时流式采集')
+  expect(telemetry.textContent).not.toContain('暂无计量')
+  expect(telemetry.textContent).not.toContain('暂无片段')
+  expect(telemetry.textContent).not.toContain('本场完整轨迹')
+})
+
+it('AI 工具箱默认收进 52px 停靠栏，可由入口展开并记忆状态', async () => {
+  await mount()
+  const toolbox = host.querySelector<HTMLElement>('[data-arena-toolbox]')!
+  expect(toolbox.dataset.drawerOpen).toBe('false')
+  expect(host.querySelector('[data-arena-dock-tab="coach"]')?.textContent).toContain('批注')
+  expect(host.querySelector('[data-arena-dock-tab="clash"]')?.textContent).toContain('图谱')
+  expect(host.querySelector('[data-arena-dock-tab="stream"]')?.textContent).toContain('动态')
+
+  host.querySelector<HTMLButtonElement>('[data-arena-dock-tab="clash"]')!.click()
+  await nextTick()
+  expect(toolbox.dataset.drawerOpen).toBe('true')
+  expect(host.querySelector('[data-arena-tab="clash"]')?.getAttribute('aria-selected')).toBe('true')
+  expect(localStorage.getItem('siyige.arena.drawer')).toBe('open')
+
+  host.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click()
+  await nextTick()
+  expect(toolbox.dataset.drawerOpen).toBe('false')
+  expect(localStorage.getItem('siyige.arena.drawer')).toBe('closed')
+
+  host.querySelector<HTMLButtonElement>('[data-arena-toolbox-toggle]')!.click()
+  await nextTick()
+  expect(toolbox.dataset.drawerOpen).toBe('true')
+
+  app?.unmount()
+  host.remove()
+  await mount()
+  expect(host.querySelector<HTMLElement>('[data-arena-toolbox]')?.dataset.drawerOpen).toBe('true')
+})
+
+it('收起状态下点击行内高亮批注会自动展开并聚焦行内批注', async () => {
+  const batch = [{
+    turn_id: '10',
+    round_no: 1,
+    status: 'completed',
+    attempt_version: 1,
+    items: [{
+      category: 'fallacy',
+      label: '因果倒置',
+      reason: '**诊断**说明',
+      improvement: '**改写**建议',
+      anchor: { message_id: '202', quote: '第 1 轮用户原文', start_cp: 0, end_cp: 9, resolved: true },
+      turn_no: 1,
+      role: 'user',
+    }],
+  }]
+  await mount(undefined, batch)
+  const toolbox = host.querySelector<HTMLElement>('[data-arena-toolbox]')!
+  const marker = await vi.waitFor(() => {
+    const value = host.querySelector<HTMLElement>('[data-annotation-keys]')
+    expect(value).not.toBeNull()
+    return value!
+  })
+  expect(toolbox.dataset.drawerOpen).toBe('false')
+
+  marker.click()
+  await vi.waitFor(() => expect(toolbox.dataset.drawerOpen).toBe('true'))
+  expect(host.querySelector('[data-arena-tab="coach"]')?.getAttribute('aria-selected')).toBe('true')
+  expect(localStorage.getItem('siyige.arena.drawer')).toBe('open')
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-annotation-detail')).not.toBeNull())
 })
 
 it('对话气泡按安全 Markdown 渲染，不出现裸露的星号', async () => {
@@ -278,7 +359,7 @@ it('未发送草稿按会话与轮次跨组件卸载恢复', async () => {
     return value!
   })
   expect(restored.value).toBe('跨页保留的草稿')
-  expect(host.textContent).toContain('已恢复上次未发送的草稿')
+  expect(host.textContent).not.toContain('已恢复上次未发送的草稿')
 })
 
 it('发送确认落库后清理对应轮次草稿并进入下一轮', async () => {
@@ -340,9 +421,17 @@ it('发送确认落库后清理对应轮次草稿并进入下一轮', async () =
   }
   const frame = (event: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
   frame('start', { turn_id: '9', request_id: 'ui' })
+  expect(host.textContent).not.toContain('教练扫描：开始生成本轮批注与攻防建议')
   frame('done', { turn, completed_rounds: 1, status: 'active' })
   controller.close()
   await vi.waitFor(() => expect(sessionStorage.getItem('siyige.arena.draft.123.1')).toBeNull())
   await vi.waitFor(() => expect(host.textContent).toContain('第 2 轮发言'))
+  const progressLog = host.querySelector('[data-progress-log]')?.textContent ?? ''
+  const savedAt = progressLog.indexOf('第 1 轮已保存')
+  const coachAt = progressLog.indexOf('教练扫描：开始生成本轮批注与攻防建议')
+  expect(savedAt).toBeGreaterThanOrEqual(0)
+  expect(coachAt).toBeGreaterThanOrEqual(0)
+  // 最新在前：教练扫描应排在本轮保存日志之前（即更晚发生）。
+  expect(coachAt).toBeLessThan(savedAt)
   expect(host.querySelector<HTMLTextAreaElement>('#first-content')?.value).toBe('')
 })

@@ -90,10 +90,14 @@ func TestArenaGraphRequiresBothModelAnchors(t *testing.T) {
 
 func TestArenaPointExcerptSkipsOpeningPleasantries(t *testing.T) {
 	cases := map[string]string{
-		"谢谢主席，各位评委，大家好。我方认为人工智能应进入课堂。": "我方认为人工智能应进入课堂。",
-		"对方辩友你好！我方先说判断标准。":             "我方先说判断标准。",
-		"感谢对方辩友的精彩发言。证据应当可以核对。":        "证据应当可以核对。",
-		"因为存在证据。例如还有后续。":               "因为存在证据。",
+		"谢谢主席，各位评委，大家好。我方认为人工智能应进入课堂。":    "我方认为人工智能应进入课堂。",
+		"对方辩友你好！我方先说判断标准。":                "我方先说判断标准。",
+		"感谢对方辩友的精彩发言。证据应当可以核对。":           "证据应当可以核对。",
+		"因为存在证据。例如还有后续。":                  "因为存在证据。",
+		"对方辩友，大家好。我方认为课堂使用需要清晰边界。":        "我方认为课堂使用需要清晰边界。",
+		"正方辩友，大家好。证据必须能够被独立核对。":           "证据必须能够被独立核对。",
+		"尊敬的评委，对方辩友，大家好。主持人好，首先应当明确判断标准。": "首先应当明确判断标准。",
+		"对方辩友，大家好。":                       "",
 	}
 	for input, want := range cases {
 		if got := pointExcerpt(input); got != want {
@@ -155,20 +159,60 @@ func TestArenaTeammateScalesTaskByDifficultyAndCupStage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			task := arenaTeammateTask(tc.difficulty, tc.cupStage, "攻辩")
+			task := arenaTeammateTask(tc.difficulty, tc.cupStage, "攻辩", "正方")
 			for _, want := range []string{
 				"当前轮赛段角色为攻辩",
 				"完整 transcript",
 				tc.rangeText,
 				tc.requirement,
 				"不得出现英文 user 或 assistant",
-				"保留「[可替换：……]」占位",
 			} {
 				if !strings.Contains(task, want) {
 					t.Fatalf("队友任务缺少 %q:\n%s", want, task)
 				}
 			}
+			if strings.Contains(task, "[可替换：") {
+				t.Fatal("队友任务不应强制空白占位符")
+			}
 		})
+	}
+}
+
+// 队友草稿必须落在 PRD D3 的 +20% 硬上限内，超长时按句末标点收束。
+func TestArenaTeammateDraftHardLimit(t *testing.T) {
+	cases := []struct {
+		difficulty string
+		cupStage   string
+		soft       int
+		hard       int
+	}{
+		{difficulty: "beginner", soft: 280, hard: 660},
+		{cupStage: "prelim", soft: 280, hard: 660},
+		{cupStage: "quarter", soft: 480, hard: 1020},
+		{difficulty: "national", soft: 680, hard: 1380},
+		{cupStage: "semi", soft: 680, hard: 1380},
+		{cupStage: "final", soft: 800, hard: 1620},
+	}
+	for _, tc := range cases {
+		soft, hard := arenaTeammateRange(tc.difficulty, tc.cupStage)
+		if soft != tc.soft || hard != tc.hard {
+			t.Fatalf("range %q/%q = %d-%d, want %d-%d", tc.difficulty, tc.cupStage, soft, hard, tc.soft, tc.hard)
+		}
+	}
+
+	text := strings.Repeat("这是一句用于测试的完整发言。", 200)
+	clamped := clampArenaTeammateDraft(text, 1620)
+	if n := len([]rune(clamped)); n > 1620 {
+		t.Fatalf("clamp 后仍超长: %d", n)
+	}
+	if !strings.HasSuffix(clamped, "。") {
+		t.Fatalf("应在句末标点收束: %q", clamped)
+	}
+	if len([]rune(clamped)) < 1500 {
+		t.Fatalf("clamp 过度截断: %d", len([]rune(clamped)))
+	}
+	if short := "短草稿。"; clampArenaTeammateDraft(short, 1620) != short {
+		t.Fatal("未超长的草稿不应改写")
 	}
 }
 
@@ -220,6 +264,41 @@ func TestArenaTeammatePayloadUsesFullCommittedTranscript(t *testing.T) {
 	}
 	if strings.Contains(string(data), "失败轮不应进入上下文") || strings.Contains(string(data), `"opponent"`) {
 		t.Fatalf("payload retained failed round or stale opponent summary: %s", data)
+	}
+}
+
+func TestArenaTeammateConProFirstKeepsChronologicalSpeechOrder(t *testing.T) {
+	opening := "正方一辩开篇：延长开放能保障学习机会。"
+	detail := Detail{
+		Debate: Debate{Mode: "standard_4", UserStance: "con", ProSpeaksFirst: true, CompletedRounds: 1, OpeningStatus: "completed", OpeningContent: &opening},
+		Turns: []Turn{{RoundNo: 1, Status: "completed", Messages: []Message{
+			{Role: "user", Content: "反方一辩：公平不等于无限延时。"},
+			{Role: "assistant", Content: "正方二辩：可以分时段延长。"},
+		}}},
+	}
+	payload := arenaTeammatePayloadFor(detail, "反方", "回应对方")
+	if len(payload.Transcript) != 1 || len(payload.Transcript[0].Speeches) != 3 {
+		t.Fatalf("expected opening and two chronological speeches: %+v", payload.Transcript)
+	}
+	speeches := payload.Transcript[0].Speeches
+	wantLabels := []string{"正方一辩（对方）", "反方1辩（我方）", "正方2辩（对方）"}
+	wantContent := []string{opening, "反方一辩：公平不等于无限延时。", "正方二辩：可以分时段延长。"}
+	for i := range speeches {
+		if speeches[i].Label != wantLabels[i] || speeches[i].Content != wantContent[i] {
+			t.Fatalf("speech %d order mismatch: %+v", i, speeches)
+		}
+	}
+}
+
+func TestArenaTeammateTaskPinsOurStance(t *testing.T) {
+	task := arenaTeammateTask("beginner", "prelim", "攻辩", "反方")
+	for _, want := range []string{"【反方】", "正方固定主张前半项", "坚定维护我方观点", "严禁立场反转", "自然口语化"} {
+		if !strings.Contains(task, want) {
+			t.Fatalf("teammate task missing stance guard %q: %s", want, task)
+		}
+	}
+	if strings.Contains(task, "[可替换：") {
+		t.Fatalf("teammate task should not require placeholder: %s", task)
 	}
 }
 

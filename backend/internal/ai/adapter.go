@@ -385,10 +385,26 @@ func parseUsage(raw json.RawMessage) Usage {
 		return Usage{}
 	}
 	return Usage{
-		PromptTokens:     decodeTokenCount(fields["prompt_tokens"]),
-		CompletionTokens: decodeTokenCount(fields["completion_tokens"]),
-		TotalTokens:      decodeTokenCount(fields["total_tokens"]),
+		PromptTokens:         decodeTokenCount(fields["prompt_tokens"]),
+		CompletionTokens:     decodeTokenCount(fields["completion_tokens"]),
+		TotalTokens:          decodeTokenCount(fields["total_tokens"]),
+		PromptCacheHitTokens: parseCacheHitTokens(fields),
 	}
+}
+
+// parseCacheHitTokens 兼容 DeepSeek 顶层字段与 OpenAI 嵌套明细；
+// 两者同时出现时优先采用显式的顶层字段。负数或非法值保持未知。
+func parseCacheHitTokens(fields map[string]json.RawMessage) TokenCount {
+	if hit := decodeTokenCount(fields["prompt_cache_hit_tokens"]); hit.Known {
+		return hit
+	}
+	var details map[string]json.RawMessage
+	if raw := fields["prompt_tokens_details"]; len(raw) > 0 && string(raw) != "null" {
+		if json.Unmarshal(raw, &details) == nil {
+			return decodeTokenCount(details["cached_tokens"])
+		}
+	}
+	return TokenCount{}
 }
 
 func decodeTokenCount(raw json.RawMessage) TokenCount {

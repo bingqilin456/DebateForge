@@ -65,6 +65,32 @@ describe('辩论与总结 API 边界', () => {
     await expect(api.detail('../auth/me')).rejects.toMatchObject({ kind: 'format' })
   })
 
+  it('请求正方开篇使用生成预算，并校验新增的 opening 可选字段', async () => {
+    const debateItem = {
+      id: '123', topic, user_stance: 'con' as const, ai_stance: 'pro' as const,
+      mode: 'standard_4' as const, ai_style: 'logical' as const, total_rounds: 4,
+      status: 'active' as const, completed_rounds: 0, created_at: time, updated_at: time,
+      pro_speaks_first: true, opening_status: 'completed' as const, opening_content: '正方开篇原文',
+    }
+    const request = vi.fn().mockResolvedValue(debateItem)
+    const api = createDebateApi({ request, requestStream: vi.fn() })
+    try {
+      const opened = await api.requestOpening('123')
+      expect(opened.opening_content).toBe('正方开篇原文')
+      expect(request).toHaveBeenCalledWith('/api/v1/debates/123/opening', {
+        method: 'POST', expectedStatus: [200, 201, 202], timeoutMs: 70_000,
+        body: {}, validate: expect.any(Function),
+      })
+      expect(request).toHaveBeenCalledOnce()
+    } finally { vi.restoreAllMocks() }
+
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(reply({ ...debateItem, opening_status: 'unknown' }, 200))
+    try {
+      await expect(createDebateApi(createApiClient({ getCsrfToken: () => 'test-csrf' })).requestOpening('123'))
+        .rejects.toMatchObject({ kind: 'format' })
+    } finally { fetcher.mockRestore() }
+  })
+
   it.each([NaN, Infinity, 0, -1, 3.5])('拒绝无效会话总轮数 %s，不发起生成', async total => {
     const request = vi.fn()
     const api = createDebateApi({ request, requestStream: vi.fn() })

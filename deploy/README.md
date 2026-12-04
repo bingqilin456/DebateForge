@@ -1,159 +1,196 @@
-# T07 单机部署准备
+# 2 核 2GB 公网轻量化部署指南
 
-本配置用于后续获准的 Linux 单机隔离实跑和首次受控发布。默认只有 Nginx 通过宿主机回环 80/443 可达。Go 位于专用代理网与数据库网，MySQL 和迁移容器只在数据库网。两个后端网络均为内部网络。应用只允许 `disabled` 或 `fake`，配置不提供供应商密钥或模型出网。先获准在隔离环境使用 Fake 验证部署与 HTTPS。真实 DeepSeek 调用和公网开放分别审查并授权。真实模型公网试运行须先通过 [T07-COST-01](../docs/planning/TASKS.md#t07-cost-01-供应商硬预算缺失) 的费用控制验收及独立审查，审查网络与模型配置，取得负责人单独授权。
+一句话版本：一台 2 核 2GB 的小服务器上，只跑三个容器——**Caddy（HTTPS 边缘）+ Go 应用 + 调优过的 MySQL 8.4**；镜像在 GitHub Actions 上编译好再拉下来，本机不编译、不常驻备份进程。
 
-Compose、Nginx、MySQL 沿用 [ADR-008](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/decisions/DECISIONS.md#adr-008-单机-compose-部署与基本运维)。Go 与 Node 构建镜像沿用项目工具链版本。Go 运行镜像使用固定版本的 Alpine 和自带 BusyBox 提供最小运行环境及健康探针；也可在后续评估较大的 Debian slim。官方镜像许可随内容分发，Nginx 为 BSD-2-Clause，MySQL Community 为 GPLv2，Go 为 BSD-3-Clause，Node.js 为 MIT，Alpine 基础组件按包授权（含 BusyBox GPLv2）。无新增应用依赖。 [Docker 官方镜像](https://hub.docker.com/search?image_filter=official) · [Alpine 组件许可](https://pkgs.alpinelinux.org/)
+生产唯一入口是 [compose.prod.yaml](compose.prod.yaml)。`compose.yaml`、`compose.trial*.yaml`、`compose.byok.yaml`、`ops/backup`、`ops/health`、`infra/demo` 等历史演练目录仅作兼容归档，别在正式环境使用它们。
 
-## 1. 获准后准备隔离环境
+## 1. 拓扑与内存预算
 
-在独立 Linux 主机或 VM 的仓库根目录使用 Bash。准备 Docker Engine ≥28 和 Compose v2 或以上插件。以下权限以 rootful Docker、未启用 UID remapping 为前提。确认回环 80/443 可用、`172.30.70.0/28` 与宿主机/现有 Docker 网段无重叠、Docker 未给内部网络配置外部直路由、没有其他容器加入两个内部网络。动态分配范围 `172.30.70.8/29` 避开 Nginx 固定地址 `172.30.70.2`。两套 T07 项目应在不同主机运行，避免网段冲突。首次部署使用全新隔离数据库与独立命名卷，禁止复用 T02 开发或测试数据库、凭据及卷。 [T02 dev/test](../infra/mysql/README.md) · [Docker 端口绑定](https://docs.docker.com/engine/network/port-publishing/) · [Docker 地址分配](https://docs.docker.com/reference/cli/docker/network/connect/#network-implications-of-stopping-pausing-or-restarting-containers)
+```
+公网 80/443/udp443
+        │
+   ┌────▼─────┐   专用内网 proxy（172.30.70.0/28，edge 固定 172.30.70.2）
+   │  edge    │   Caddy 2，自动申请/续期 Let's Encrypt 证书
+   │  Caddy   │   静态 SPA + /api 反向代理（SSE 不缓冲）
+   └────┬─────┘
+        │  app:8080
+   ┌────▼─────┐   database 网络（internal，无出网）
+   │  app     │   Go 服务，AI_MODE=byok，出网只走 byok-egress
+   └────┬─────┘
+   ┌────▼─────┐
+   │  mysql   │   MySQL 8.4.13 + mysql/my-2c2g.cnf
+   └──────────┘
+```
 
-1. 将 `deploy/.env.example` 复制成受限的 `deploy/.env`（`chmod 0600`）。设置 `T07_RELEASE` 为本次已审查的不可复用标识（例如提交 SHA），`T07_SITE_HOST` 为证书 SAN 中的小写 DNS 名，`T07_AI_MODE=fake` 仅用于获准的无收费联调。Compose 变量以当前 Shell 覆盖 env 文件，先排除旧的 `T07_*` 覆盖。
-2. 在私有目录（如 `deploy/secrets/db`，宿主机权限 `0700`）准备三个独立的 64 位小写十六进制随机口令文件 `root.txt`、`app.txt`、`migrator.txt`。新环境可用 `(umask 077; set -C; openssl rand -hex 32 > "$file")` 分别创建，`file` 指向每个尚不存在的文件。私有目录内这三个文件可设 `0444`，便于 Docker 通过单文件 secrets 挂载给各自的非 root 用户。宿主机依靠私有父目录限制读取，不能把这些文件移到可遍历目录。现有卷需使用当前有效凭据；换文件不会自动更改数据库账户。 [Compose 文件 Secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
-3. 将 `T07_TLS_DIR` 置于宿主机 `0700 root:root` 私有父目录下，例如 `deploy/secrets/tls` 的父目录 `deploy/secrets`。只挂载 TLS 子目录，子目录用 `0750 root:101`，`fullchain.pem` 和 `privkey.pem` 用 `0640 root:101`，容器 UID/GID 101 只读访问。验收需确认容器能读取证书，宿主机非授权账号即使在 GID 101 也无法穿过私有父目录。隔离验收使用测试 CA 签发的证书，在验收浏览器中信任该 CA，curl 显式使用 CA 文件。用验收机器 hosts 或 curl `--resolve` 将同一域名指向回环。TLS、浏览器 Origin 和 Compose 的 `https://<域名>` 必须一致。
+常驻只有 3 个容器；`migrate` 是 `profiles: [migration]` 的一次性容器，跑完即退出。
 
-普通用户注册与登录按原文校验密码，长度为 6–128 个 Unicode 码点且最多 512 个 UTF-8 字节。数据库账户和服务端密钥继续使用各自的高强度随机生成与凭据管理规则，API Key 仅在另获真实调用授权时按供应商规则管理。
+| 容器 | 内存上限 | 典型常驻 | 说明 |
+| --- | --- | --- | --- |
+| edge | 96 MB | 25–40 MB | Caddy 静态 + 反代，证书存 `caddy-data` 卷 |
+| app | 320 MB | 50–110 MB | `GOMEMLIMIT=240MiB`、`GOGC=75` |
+| mysql | 768 MB | 450–600 MB | buffer pool 256 MB，关闭 binlog 与 performance_schema |
+| 合计 | 1184 MB 上限 | 约 620–800 MB（含系统） | 2GB 机器余量足够，另有 2GB Swap 兜底 |
 
-以下命令使用明确的隔离项目名。更换目标要重新核对 Docker context、项目名、卷、凭据路径、域名与发布标识。使用 `config --quiet` 校验变量，避免将包含宿主机路径的完整配置发到日志。
+关键取舍：
+
+- **关闭 binlog**：2C2G 的 40GB 小盘经不起持续 binlog 写入，改用每日逻辑加密备份。确实需要时间点恢复（PITR）时，改成 `binlog_expire_logs_seconds=259200` + `max_binlog_size=64M` 并重新评估磁盘。
+- **固定可信代理**：`edge` 在 `proxy` 网络的 IPv4 固定为 `172.30.70.2`，与 `backend/internal/platform/config.go` 的 `TrustedProxy` 完全一致。Caddy 只重写单一 `X-Real-IP`，并清空客户端自带的 `X-Forwarded-For` / `Forwarded`。
+- **BYOK 默认开启**：用户模型 Key 只在服务端加密保存，主密钥来自 Docker secret；浏览器不保存 Key，也不直连供应商。
+
+## 2. 首次上线
+
+### 2.1 初始化宿主机
+
+要求：Debian/Ubuntu、Docker Engine 28+、Compose v2、域名 A/AAAA 记录已指向本机公网 IP（Let's Encrypt 需要 80 端口可达）。
 
 ```bash
-set -e
-t07=(docker compose --env-file deploy/.env -f deploy/compose.yaml -p siyige-t07-lab)
-"${t07[@]}" --profile migration config --quiet
-"${t07[@]}" --profile migration build edge app migrate
-"${t07[@]}" up -d --wait --wait-timeout 200 mysql
+git clone <仓库地址> /opt/siyige && cd /opt/siyige
+sudo bash deploy/scripts/init-host-2c2g.sh
 ```
 
-## 2. 显式受审迁移
+脚本会（可重复执行，不覆盖已有文件）：
 
-在目标 MySQL 健康后、启动应用前执行。已有环境先停止写入并取得经核对的备份，初次空库登记为空库。核对迁移镜像与发布标识、当前 `backend/migrations/` 中的全部前向 SQL（RC1 为 `00001`–`00027`、`00029`–`00031`，共 30 个，以发布镜像对应提交为准）、应用授权 SQL、目标项目/卷及数据库账号。首次 `status` 可能创建 Goose 版本表和版本 0，属于数据库写入。Docker 初始化只在新卷创建数据库与账户，表和种子由迁移工具显式写入。迁移成功后，管理员在目标 MySQL 容器内以 socket root 显式执行逐表授权，Go 只持有应用账户的秘密。迁移和授权须覆盖在本次目标库的写入授权中。
+1. 创建 2GB Swap 并写入 `/etc/fstab`，设置 `vm.swappiness=10`；
+2. 生成 `/etc/siyige/secrets/` 下 4 个 64 位十六进制密钥：`root.txt`、`app.txt`、`migrator.txt`、`byok_master_key.txt`（目录 0700、文件 0600）；
+3. 打印只放行 22/80/443 的 UFW 建议命令（不自动改防火墙）。
+
+注意：Docker 发布端口会绕过 UFW 入站过滤，真正的边界是编排只发布了 80/443，**绝不要额外发布 3306**。云厂商安全组也要同步放行 22/80/443。
+
+另外确认 `deploy/mysql/my-2c2g.cnf` 是 `0644`：MySQL 会静默忽略 world-writable 的配置文件（`deploy.sh` 发版前会自动修正一次）。
+
+如果 GHCR 镜像是私有的，宿主机先登录一次（PAT 只需 `read:packages`）：
 
 ```bash
-"${t07[@]}" run --rm --no-deps migrate status
-"${t07[@]}" run --rm --no-deps migrate up
-"${t07[@]}" run --rm --no-deps migrate status
-"${t07[@]}" exec -T mysql bash -c 'exec bash /opt/siyige/mysql-client.sh root < /opt/siyige/grant-app.sql'
-"${t07[@]}" exec -T mysql bash /opt/siyige/mysql-client.sh app --execute='SELECT COUNT(*) FROM topics'
+echo "<PAT>" | docker login ghcr.io -u <GitHub 用户名> --password-stdin
 ```
 
-部署目标固定为内部 `mysql:3306/siyige_deploy` 与 `siyige_deploy_migrator`，本机 `dev/test` 目标仍各自固定。CLI 在同一会话核对实际库名、账户、MySQL 版本并取锁。以 `backend/migrations/` 当前文件核对每条迁移均为 applied。RC1 空库首次 `up` 应为 `applied=30`，从 `00013` 升级应为 `applied=17`，两种路径的第二次 `up` 均应为 `applied=0`。Neon 预设题库包含 6 道题。再用 app 客户端执行 `UPDATE goose_db_version SET is_applied=is_applied WHERE 1=0`，预期被权限拒绝（1142），即使误获授权也不会更新行。管理员核对 `SHOW GRANTS FOR 'siyige_deploy_app'@'%'` 仅列业务表权限。初始化、迁移或授权失败即暂停发布，保留目标卷和证据。 [迁移与失败处理](../backend/migrations/README.md#失败重跑与恢复)
-
-`00027` 会更新 `topics` 中已有辩题的分类。新卷通过 `init-accounts.sh` 为部署迁移账号授予部署库级 `UPDATE`。已有卷的初始化脚本不会重跑。升级前核对迁移账号权限，若缺少库级或 `topics` 表级 `UPDATE`，管理员需在获准的目标库临时补齐表级权限。
-
-```sql
-GRANT UPDATE ON `siyige_deploy`.`topics` TO 'siyige_deploy_migrator'@'%';
-```
-
-迁移核对完成后，撤回本次临时授予的表级 `UPDATE`，随后执行应用的逐表授权。保留旧库与旧应用对应的版本，以便切换前验证回退路径。
-
-Neon 公网演示默认使用 `AI_MODE=fake`。迁移与授权就绪后，应用可通过覆盖配置显式设置 `V2_ANNOTATION_FAKE=1` 和 `V2_REVIEW_FAKE=1`，分别启用演示批注与复盘。
-
-个人模型设置使用 `AI_MODE=byok`，由 `compose.byok.yaml` 叠加启用。服务端通过 `BYOK_MASTER_KEY_FILE` 读取独立的 32 字节十六进制加密主密钥，用户录入的供应商密钥只在服务端加密保存，浏览器不会保存或直连供应商。BYOK 覆盖会把 app 加入独立的 `byok-egress` 出网网络，默认 Fake 部署不接入该网络。正式环境启用该模式前，先准备主密钥文件并运行 `docker compose ... -f compose.byok.yaml config --quiet`，再滚动替换 app；模型供应商的请求费用由用户个人配置承担，公网部署仍需保留请求限额与出网审查。
-
-## 3. 首次受控发布与回退
-
-先通过隔离清单并取得对应目标的发布授权。在目标上保留经审批且可回退的镜像版本，记录镜像 ID 或 registry digest，保持同一 Compose 项目名和命名卷。初次空库按上节处理。升级已有站点时先停止接入及写入，验证备份完整性和可用性后，再执行单独获准的迁移。确认旧应用与目标 Schema 兼容后才将旧镜像视为可回退版本。完成迁移后执行：
+### 2.2 填写生产变量
 
 ```bash
-"${t07[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 90 app edge
-"${t07[@]}" exec -T edge nginx -t
-"${t07[@]}" ps
+cp deploy/.env.prod.example deploy/.env.prod
+chmod 600 deploy/.env.prod
+vi deploy/.env.prod   # 至少改 SITE_HOST 与 SIYIGE_RELEASE
 ```
 
-随后执行健康检查与首轮冒烟。容器 app 健康只看 live，Nginx 容器健康只看自身，MySQL 用迁移账户执行只读 SELECT 1，使应用授权前也能探测。必须经 HTTPS 单独验证 ready、迁移状态和业务。发布失败后，先取得负责人对相应操作的单独授权，再进入维护窗口。按获批范围切换应用镜像，或在无可用上一版时停止服务。开始前停止外部接入，保持同一 Docker context、Compose 项目和命名卷，冻结镜像重打标和其他发布操作。确认上一版兼容目标 Schema。从批准记录设置 `previous`（发布标识）、`approved_app_id`、`approved_edge_id`（两个本地镜像完整的 `sha256:…` ID）。若批准记录使用 registry digest，先核对它与本地镜像的对应关系并记录完整本地 ID。在修改发布配置前逐个核对标签实际指向的 ID：
+`SIYIGE_RELEASE` 必须等于 GitHub Actions 推送的 tag（例如 `v1.0.0`），否则拉不到镜像。
+
+### 2.3 一键启动
 
 ```bash
-set -e
-: "${previous:?set approved release}" "${approved_app_id:?set approved app image ID}" "${approved_edge_id:?set approved edge image ID}"
-verify_rollback_tags() {
-  local app_id edge_id
-  app_id="$(docker image inspect --format '{{.Id}}' "siyige-app:$previous")" &&
-    edge_id="$(docker image inspect --format '{{.Id}}' "siyige-edge:$previous")" &&
-    test "$app_id" = "$approved_app_id" &&
-    test "$edge_id" = "$approved_edge_id"
-}
-verify_rollback_tags
+sudo bash deploy/scripts/deploy.sh v1.0.0
 ```
 
-核对通过后，将本项目实际使用的 `deploy/.env` 中 `T07_RELEASE` 持久修改为 `$previous`，文件保持 0600。在同一维护会话执行以下命令。任一检查失败即暂停，保持外部接入关闭并保留证据。
+脚本按顺序执行：拉取镜像 → 启动并等待 MySQL healthy → `migrate up` → 幂等刷新业务表授权 → 替换 app → 替换 edge → 探活 `https://$SITE_HOST/api/health/ready` → `docker image prune -f`。
+
+首次上线证书签发通常需要 10–60 秒；若探活失败先看日志：
 
 ```bash
-unset T07_RELEASE
-rollback_images="$("${t07[@]}" config --images app edge)"
-printf '%s\n' "$rollback_images" | grep -Fx "siyige-app:$previous"
-printf '%s\n' "$rollback_images" | grep -Fx "siyige-edge:$previous"
-verify_rollback_tags
-"${t07[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 90 app edge
-
-verify_rollback_containers() {
-  local app_container edge_container app_id edge_id
-  app_container="$("${t07[@]}" ps -q app)" &&
-    edge_container="$("${t07[@]}" ps -q edge)" &&
-    test -n "$app_container" && test -n "$edge_container" &&
-    app_id="$(docker inspect --format '{{.Image}}' "$app_container")" &&
-    edge_id="$(docker inspect --format '{{.Image}}' "$edge_container")" &&
-    test "$app_id" = "$approved_app_id" &&
-    test "$edge_id" = "$approved_edge_id"
-}
-verify_rollback_containers
+docker compose -f deploy/compose.prod.yaml logs --tail=100 edge
 ```
 
-首发无上一版或 Schema 不兼容时，执行 `"${t07[@]}" stop edge app` 并保留卷和证据，由负责人决定后续恢复。切换且核对运行镜像后，重跑健康和本人详情验证。再执行一次相同的常规 `up`，重跑 `verify_rollback_containers`。验证通过并获准后恢复接入。回退操作只切换应用镜像，原卷保留，迁移与数据库恢复走各自的授权和手册。服务器秘密文件、TLS 证书、加密异机备份及独立库恢复演练纳入后续运维计划。
+## 3. 日常零压力升级（约 3 秒停机内）
 
-## 4. HTTPS 续期检查
-
-隔离证书按测试 CA 重新签发。正式证书由主机的自动化 ACME 客户端以 DNS-01 续期，服务进程只读取证书文件；DNS 操作、证书签发和续期验证各按获准范围执行。自动续期的部署钩子将新证书链及私钥以同目录临时文件写入并分别原子替换，保留原权限与可用副本；两个文件都就绪后，使用固定的 Compose 项目和配置执行：
+1. 在 GitHub 上打 `v*` 标签，或在 Actions 里手动运行「生产镜像（GHCR）」并填写版本号；
+2. 等三个镜像构建完成（`app` / `edge` / `migrate`）；
+3. 服务器上执行：
 
 ```bash
-"${t07[@]}" exec -T edge nginx -t &&
-"${t07[@]}" exec -T edge nginx -s reload
+cd /opt/siyige
+sudo bash deploy/scripts/deploy.sh v1.0.1
 ```
 
-在续期演练中确认钩子执行、reload 成功，独立连接看到的新证书 SAN、链、指纹、有效期与预期一致。配置或证书校验失败时先恢复成对文件，保留现有进程并检查到期告警。HTTP 仅固定跳转到配置域名的 HTTPS，ACME 凭据不挂进服务。 [Nginx HTTPS 配置](https://nginx.org/en/docs/http/configuring_https_servers.html)
+只会重建 `app` 与 `edge`，MySQL 不动。`docker image prune -f` 会清掉悬空旧层，避免小盘写满。
 
-## 5. 隔离验收清单
+回退：把上一版本号重新传给脚本。数据库只支持前向迁移，回退前先确认旧镜像与新 Schema 兼容。
 
-以下探针在前面配置的隔离主机上执行。将 `site`、`ca_file` 设为实际域名与测试 CA 绝对路径。响应或截图证据须移除 Cookie、CSRF、口令和业务私密内容。
+也可以在启动前先验证编排：
 
 ```bash
-tls=(curl --silent --show-error --noproxy '*' --cacert "$ca_file" --resolve "$site:443:127.0.0.1")
-probe="$(mktemp)"
-trap 'rm -f -- "$probe"' EXIT
-health() {
-  local meta
-  meta="$("${tls[@]}" -o "$probe" -w '%{http_code} %{content_type}' "https://$site/api/health/$1")" || return 1
-  [[ "$meta" == "$2 application/json"* ]] && jq -e --arg value "$3" '.status == $value' "$probe"
-}
-
-# 正常时，经 Nginx 检查状态码、Content-Type 与 JSON
-health live 200 alive
-health ready 200 ready
-for path in /api /api/unknown /api/health/unknown /health /health/live /api/../ /health/%2e%2e/; do
-  code="$("${tls[@]}" --path-as-is -o /dev/null -w '%{http_code}' "https://$site$path")"
-  [[ "$code" == 404 ]]
-done
-
-# 只在隔离项目故障演练中执行，恢复后等待 ready 返回 200
-"${t07[@]}" stop mysql
-health live 200 alive
-health ready 503 not_ready
-"${t07[@]}" start mysql
-# 等待 MySQL 健康，再执行 health ready 200 ready
-
-"${t07[@]}" stop app
-for path in /api/health/live /api/health/ready /api/v1/topics; do
-  if code="$("${tls[@]}" --max-time 8 -o /dev/null -w '%{http_code}' "https://$site$path")"; then
-    [[ "$code" == 502 || "$code" == 503 || "$code" == 504 ]]
-  fi
-done
-"${t07[@]}" start app
-# 等待恢复后重复正常探针。失败中止时，核对并恢复本轮停止的服务。
+docker compose --env-file deploy/.env.prod -f deploy/compose.prod.yaml config --quiet
 ```
 
-- 检查 `curl --noproxy '*' --resolve "$site:80:127.0.0.1" -sSI "http://$site/api/health/live"` 返回 308 及同域 HTTPS Location。核对 HTTPS 证书链、SAN、到期日及浏览器无警告、无 Mixed Content。页面为 Vue，缺失静态资源返回 404，任何 API/健康请求都没有 SPA HTML 200。代理生成的故障响应可为非 2xx HTML，上游返回的 JSON 和状态须透传。
-- **AC09 首轮子集。** 通过 HTTPS 完成注册、登录、退出和 `me` 恢复，选预设题与立场，创建会话、提交首轮并读取两条纯文本消息。保留 `__Host-siyige_session` 的 Secure、HttpOnly、SameSite=Lax、Path=/、无 Domain 检查。异 Origin、缺失或错误 CSRF 的写请求应 403，他人详情应 404。确认 Nginx 重写 `X-Real-IP`，从不同测试来源验 IP 额度独立，并用伪造 `X-Real-IP`/`X-Forwarded-For` 证明无法切换额度；登录用户名限流另验。
-- 向注册入口发送 32 KiB 和 32 KiB + 1 字节的请求，分别以固定长度和 HTTP/1.1 分块发送，每次显式设置单个 `Origin: https://$site` 和 `Content-Type: application/json`。等于上限的请求交给 Go 校验；超限均须返回 JSON 413 `request_too_large`，有 `Cache-Control: no-store` 且 `X-Request-ID` 和正文一致。用空 JSON 对象后补空格，避免创建测试账号。超限探针带一个虚构的入站 `X-Request-ID`，确认响应使用 Nginx 生成的 ID。用 `"${t07[@]}" logs --since 2m --no-color edge` 查找同一 `request_id=<响应 ID>`，每个本地超限请求有一条含 413 的日志。放入虚构查询、Cookie、Authorization 和请求体标记，核对日志无这些标记。另在单独获准的临时隔离探针配置中把边缘上限调高、保持 Go 上限 32 KiB，保留同源 Origin 和 JSON Content-Type，用同样的超限请求触发 Go 413。核对上游状态、JSON、Content-Type 与 `X-Request-ID` 原样透传，且未进入本地 413 日志格式。另验发言 2000 码点、每用户生成 6 次/分钟与 20 次/日、单用户并发 1 与单进程全局并发 2，失败尝试也计数。
-- 用独立获准的隔离 Fake 夹具验证超时、失败后不计完成轮及不重复落库，禁止靠真实模型刷限额。核对模型 45 秒、首轮请求 60 秒、Go socket 65 秒、Nginx 读取间隔 68 秒、浏览器 70 秒。Fake 冒烟覆盖代理和应用链路，真实 AI 回复、费用控制及公网 HTTPS 证据后续单列。
-- **AC07 重启子集。** 记下首轮会话 ID、完成轮数与消息数，刷新后再退出重登，按原会话 hash 读取本人详情。依次重启 `app`、`mysql`，每次先等 ready 恢复，再确认同一会话仍为 1 轮、2 条消息且没有重新生成。核对 Compose 项目命名卷未更换。另对 Go 做一次受控重建，验证 Nginx 能重新解析 Go 容器地址。
+## 4. 定时备份与恢复演练
 
-完整三轮、总结和历史由后续业务阶段验收，独立备份恢复演练归 T16。实际授权、静态证据和待执行项见 [T07 验收记录](https://github.com/bingqilin456/DebateForge/blob/1a251bb5cc8c41074595fdad7a6ef721ce8fb9b7/docs/acceptance/T07_DEPLOYMENT_PREPARATION_ACCEPTANCE.md)。
+### 4.1 每日备份（宿主机 cron，零常驻）
+
+```bash
+chmod 0755 deploy/scripts/backup-daily.sh
+sudo bash deploy/scripts/backup-daily.sh          # 先手动跑一次
+crontab -e
+# 加入：
+15 3 * * * /opt/siyige/deploy/scripts/backup-daily.sh >> /var/log/siyige-backup.log 2>&1
+```
+
+行为：`mysqldump --single-transaction --routines --triggers` → gzip → 落盘 `/var/backups/siyige/siyige-<UTC时间>.sql.gz`；自动删除 7 天前备份；用 `flock` 防并发。
+
+建议开启加密与异地：在 `.env.prod` 设置 `BACKUP_AGE_RECIPIENT=age1...`（需安装 `age`），备份变成 `.sql.gz.age`；再设置 `BACKUP_RCLONE_REMOTE=r2:siyige-backup`（需安装并配置 `rclone`），每天多一份对象存储副本。
+
+### 4.2 恢复演练（别直接覆盖生产）
+
+```bash
+# 0) 校验备份完整性
+gunzip -t /var/backups/siyige/siyige-20261201T031500Z.sql.gz
+
+# 1) 起一个一次性 MySQL（独立容器，用完即删）
+docker run -d --name siyige-restore -e MYSQL_ROOT_PASSWORD=restore-check-only mysql:8.4.13
+until docker exec siyige-restore mysqladmin ping -uroot -prestore-check-only --silent; do sleep 2; done
+
+# 2) 导入（dump 里带 CREATE DATABASE / USE）
+gunzip -c /var/backups/siyige/siyige-20261201T031500Z.sql.gz |
+  docker exec -i siyige-restore mysql -uroot -prestore-check-only
+
+# 3) 抽查
+docker exec siyige-restore mysql -uroot -prestore-check-only -e \
+  "SELECT COUNT(*) AS topics FROM siyige_deploy.topics; SELECT COUNT(*) AS users FROM siyige_deploy.users;"
+
+# 4) 清理
+docker rm -f siyige-restore
+```
+
+## 5. 上线前 5 分钟核对清单
+
+| 检查项 | 命令 / 动作 | 通过标准 |
+| --- | --- | --- |
+| DNS | `dig +short $SITE_HOST` | 指到本机公网 IP |
+| HTTP 跳转 | `curl -sI http://$SITE_HOST` | `308`，Location 为 `https://...` |
+| 证书 | `curl -sI https://$SITE_HOST` | 200，证书域名正确且未过期 |
+| 健康 | `curl -fsS https://$SITE_HOST/api/health/ready` | `{"status":"ready"}` |
+| 边缘防护 | `curl -s -o /dev/null -w '%{http_code}' https://$SITE_HOST/health` | `404` |
+| SSE | 浏览器开一局，提交发言观察逐字输出 | 增量出现，不是整段一次性出现 |
+| BYOK | 设置页保存个人 Key 后发一条模型请求 | 请求成功；浏览器存储里没有 Key 明文 |
+| 内存 | `docker stats --no-stream`、`free -m` | 三容器合计常驻 < 900MB，Swap 基本不用 |
+| 外部探活 | 任意 uptime 监控打 `/api/health/ready` | 5 分钟粒度持续 200 |
+| 日志轮转 | `docker compose -f deploy/compose.prod.yaml logs --tail=20` | 无证书错误、无重复报错 |
+
+## 6. 目录说明与归档
+
+| 路径 | 作用 |
+| --- | --- |
+| [compose.prod.yaml](compose.prod.yaml) | **生产唯一入口**：3 容器 + 一次性迁移 profile |
+| [mysql/my-2c2g.cnf](mysql/my-2c2g.cnf) | 2C2G 低内存 MySQL 配置 |
+| [caddy/Caddyfile](caddy/Caddyfile) | 自动 HTTPS、安全头、SSE 不缓冲、413 JSON |
+| [scripts/init-host-2c2g.sh](scripts/init-host-2c2g.sh) | 宿主机首次初始化（Swap / 密钥 / UFW 提示） |
+| [scripts/deploy.sh](scripts/deploy.sh) | 一键发版 |
+| [scripts/backup-daily.sh](scripts/backup-daily.sh) | 零常驻每日备份 |
+| [Dockerfile](Dockerfile) | `app` / `migrate` / `edge`（Nginx，历史兼容）/ `edge-caddy` |
+
+仅作兼容归档、不要用于生产：
+
+- `compose.yaml`、`compose.trial.yaml`、`compose.trial-network.yaml`：T07 隔离演练与 Nginx/手挂 TLS 方案；
+- `compose.byok.yaml`：旧版叠加启用 BYOK 的方式，生产已默认开启；
+- `ops/backup`：常驻备份容器方案，已被宿主机 cron 取代；
+- `ops/health`、`infra/demo`、`infra/sse`、`infra/strategy-fake`：本地演示与验收辅助。
+
+`Dockerfile` 里保留 Nginx 的 `edge` 目标，是为了不破坏既有的 `backend/internal/platform/t07_nginx_test.go` 契约；生产镜像请使用 `edge-caddy`。
+
+## 7. 本地校验说明
+
+这些检查都在本地离线/隔离环境完成，不连生产、不调用真实付费模型：
+
+- `docker compose -f deploy/compose.prod.yaml --env-file <临时 env> --profile migration config`：编排语法、网络、密钥与内存限额合法；
+- `caddy validate`：Caddyfile 语法通过，并实测点段穿越 404、`/health` 404、`/assets/*` 的 zstd + immutable 缓存、SPA 回落、超限请求返回受控 413 JSON；
+- MySQL 8.4.13 实际启动校验 `mysql/my-2c2g.cnf` 参数被接受；
+- 三个脚本通过 `bash -n` 语法检查；
+- `go test ./internal/platform/...` 与 `cd backend/tools/migrate && go test -run TestDeployGrants` 通过。
+
+真实 HTTPS 签发、公网 SSE 逐字输出与 BYOK 真实模型调用需要在目标机器上按第 5 节清单验收。

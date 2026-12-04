@@ -76,8 +76,11 @@
   --df-text-xl: 20px;
   --df-text-2xl: 24px;
   --df-text-3xl: 30px;
-  --df-text-9: 9px;
-  --df-text-10: 10px;
+  /* 微缩字下限：正文、说明、标签、隐私提示不再使用 9/10px。
+   * 9px 档位只留给计数器角标，10px 档位并入 11px 说明文字。 */
+  --df-text-2xs: 11px;
+  --df-text-9: 10px;
+  --df-text-10: 11px;
   --df-text-11: 11px;
   --df-leading-tight: 1.25;
   --df-leading-snug: 1.375;
@@ -140,6 +143,12 @@
   --df-inset-paper: #f7f6f2;
   --df-inset-border: #e7e5e4;
   --df-inset-radius: 12px;
+  /* 顶栏分段控件与身份胶囊共享的浅色语义，避免 App.vue 再出现浅色硬编码。 */
+  --df-control-bg: #f5f3ef;
+  --df-control-border: #e7e5e4;
+  --df-control-text: #78716c;
+  --df-control-shadow: 0 1px 3px rgb(24 24 27 / 0.14);
+  --df-brand-shadow: 0 1px 2px rgb(24 24 27 / 0.13);
   --df-z-local: 10;
   --df-z-header: 30;
   --df-z-overlay: 50;
@@ -207,6 +216,12 @@ body {
   border: 1px solid var(--df-inset-border);
   border-radius: var(--df-inset-radius);
   box-shadow: none;
+}
+
+/* 数字统一等宽：比分、ELO、字数、计时与分页不会因数值变化而抖动。 */
+:where(.df-num, .elo-badge, .timer-display, .char-count, .stage-dot, .balance-pill,
+  .usage, .progress-timeline time, .telemetry-data, .graph-head small, time) {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 全站链接统一为墨黑文字、hover 印章红，彻底清掉浏览器默认蓝/紫。
@@ -296,6 +311,11 @@ body {
   --df-inset-bg: #252220;
   --df-inset-paper: #1f1d1a;
   --df-inset-border: #35312d;
+  --df-control-bg: #252220;
+  --df-control-border: #35312d;
+  --df-control-text: #a8a29e;
+  --df-control-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+  --df-brand-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   --df-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
   --df-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.35), 0 2px 4px -2px rgb(0 0 0 / 0.3);
   --df-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.35);
@@ -479,8 +499,9 @@ body {
 }
 
 :root[data-theme="dark"] .custom-entry:not([disabled]) {
-  color: var(--df-surface);
-  background: var(--df-ink);
+  border-color: var(--df-stone-300);
+  color: var(--df-stone-700);
+  background: var(--df-inset-bg);
 }
 
 :root[data-theme="dark"] :is(.stage-item.current, .winner-badge, .outcome-badge) { color: #fff; }

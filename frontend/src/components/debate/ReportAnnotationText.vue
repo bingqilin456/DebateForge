@@ -53,22 +53,33 @@ function styleClass(category: AnnotationCategory) {
 function originalFor(item: AnnotationItem) {
   return originals.value.get(item.anchor.message_id) ?? props.items?.[0]
 }
+
+/** 首尾独立换行不进入标记背景；原文与锚点坐标保持不变。 */
+function markerTextParts(text: string) {
+  const lead = /^\n+/.exec(text)?.[0] ?? ''
+  const rest = text.slice(lead.length)
+  const trail = /\n+$/.exec(rest)?.[0] ?? ''
+  return { lead, core: rest.slice(0, rest.length - trail.length), trail }
+}
 </script>
 
 <template>
   <span class="report-annotated-text" :data-markers="showMarkers === false ? 'off' : 'on'">
     <template v-for="segment in view.segments" :key="segment.key">
-      <span
-        v-if="showMarkers !== false && segment.items.length"
-        class="annotation-mark"
-        :class="segment.items.map(item => `annotation-${styleClass(item.category)}`)"
-        :data-annotation-id="originalFor(segment.items[0]!)?.id"
-        role="button"
-        tabindex="0"
-        :aria-label="`批注：${segment.items.map(item => ANNOTATION_STYLES[item.category]?.label ?? item.label).join('、')}`"
-        @click="emit('select', originalFor(segment.items[0]!)!)"
-        @keydown.enter.prevent="emit('select', originalFor(segment.items[0]!)!)"
-      ><SafeMarkdown :content="segment.text" inline /></span>
+      <template v-if="showMarkers !== false && segment.items.length && markerTextParts(segment.text).core">
+        <span v-if="markerTextParts(segment.text).lead"><SafeMarkdown :content="markerTextParts(segment.text).lead" inline /></span>
+        <span
+          class="annotation-mark"
+          :class="segment.items.map(item => `annotation-${styleClass(item.category)}`)"
+          :data-annotation-id="originalFor(segment.items[0]!)?.id"
+          role="button"
+          tabindex="0"
+          :aria-label="`批注：${segment.items.map(item => ANNOTATION_STYLES[item.category]?.label ?? item.label).join('、')}`"
+          @click="emit('select', originalFor(segment.items[0]!)!)"
+          @keydown.enter.prevent="emit('select', originalFor(segment.items[0]!)!)"
+        ><SafeMarkdown :content="markerTextParts(segment.text).core" inline /></span>
+        <span v-if="markerTextParts(segment.text).trail"><SafeMarkdown :content="markerTextParts(segment.text).trail" inline /></span>
+      </template>
       <span v-else><SafeMarkdown :content="segment.text" inline /></span>
     </template>
     <span v-if="showMarkers !== false && view.pending.length" class="annotation-pending" role="status">
@@ -79,7 +90,15 @@ function originalFor(item: AnnotationItem) {
 
 <style scoped>
 .report-annotated-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.annotation-mark { cursor: pointer; text-decoration-thickness: 2px; text-underline-offset: 2px; }
+.annotation-mark {
+  padding: 1px 2px;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
 .annotation-mark:focus { outline: 3px solid rgb(201 59 43 / 0.35); outline-offset: 2px; }
 .annotation-strength { background: rgb(15 118 110 / 0.12); text-decoration: underline; text-decoration-color: #0f766e; }
 .annotation-fallacy { background: rgb(201 59 43 / 0.12); text-decoration: underline dashed #c93b2b; }

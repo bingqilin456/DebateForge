@@ -61,6 +61,8 @@ type SummaryRequest struct {
 	// Custom 表示本场是私有自定义辩题：题目原文只作为第一条 user 消息的数据段，
 	// system 规则段不出现用户文本，并使用独立的 Prompt 版本。
 	Custom bool
+	// OpeningContent 是本场已完成的正方一辩开篇立论，仅作为复盘背景。
+	OpeningContent string
 }
 
 // SummaryPoint 表示 strengths 或 issues 中的单条训练反馈。
@@ -132,6 +134,11 @@ func normalizeSummaryMessages(req SummaryRequest) ([]PromptMessage, error) {
 	if _, err := req.UserStance.Opposite(); err != nil {
 		return nil, err
 	}
+	if req.OpeningContent != "" {
+		if err := validateText("正方一辩开篇立论", req.OpeningContent, MaxUserContentCodepoints); err != nil {
+			return nil, err
+		}
+	}
 	// 期望条数与轮号范围都由赛制推导，避免把轮数写死成三轮。
 	rounds, err := RoundsFor(req.Mode)
 	if err != nil {
@@ -161,22 +168,29 @@ func normalizeSummaryMessages(req SummaryRequest) ([]PromptMessage, error) {
 			if err := validateText("历史用户发言", turn.UserContent, MaxUserContentCodepoints); err != nil {
 				return nil, err
 			}
-			if err := validateText("历史 AI 回复", turn.AssistantContent, MaxUserContentCodepoints); err != nil {
-				return nil, err
+			// 只有最后一轮允许没有 AI 回复：用户反方结辩后不再追加第 N+1 次发言。
+			if turn.AssistantContent == "" && i != rounds-1 {
+				return nil, invalidInput("只有最后一轮可以缺少 AI 回复")
 			}
-			fromTurns = append(fromTurns,
-				PromptMessage{Role: RoleUser, Content: turn.UserContent},
-				PromptMessage{Role: RoleAssistant, Content: turn.AssistantContent},
-			)
+			if turn.AssistantContent != "" {
+				if err := validateText("历史 AI 回复", turn.AssistantContent, MaxUserContentCodepoints); err != nil {
+					return nil, err
+				}
+			}
+			fromTurns = append(fromTurns, PromptMessage{Role: RoleUser, Content: turn.UserContent})
+			if turn.AssistantContent != "" {
+				fromTurns = append(fromTurns, PromptMessage{Role: RoleAssistant, Content: turn.AssistantContent})
+			}
 		}
 	}
 
 	var fromMessages []PromptMessage
 	if len(req.Messages) > 0 {
-		if len(req.Messages) != messageCount {
-			return nil, invalidInput(fmt.Sprintf("总结必须恰好包含 %d 条有序消息", messageCount))
+		// 反方结辩场次少最后一条 assistant，因此允许 2N 或 2N-1 条。
+		if len(req.Messages) != messageCount && len(req.Messages) != messageCount-1 {
+			return nil, invalidInput(fmt.Sprintf("总结必须包含 %d 或 %d 条有序消息", messageCount-1, messageCount))
 		}
-		fromMessages = make([]PromptMessage, messageCount)
+		fromMessages = make([]PromptMessage, len(req.Messages))
 		for i, msg := range req.Messages {
 			wantRole := RoleUser
 			field := "历史用户发言"
@@ -198,6 +212,9 @@ func normalizeSummaryMessages(req SummaryRequest) ([]PromptMessage, error) {
 	}
 
 	if fromTurns != nil && fromMessages != nil {
+		if len(fromTurns) != len(fromMessages) {
+			return nil, invalidInput("Turns 与 Messages 内容不一致")
+		}
 		for i := range fromTurns {
 			if fromTurns[i] != fromMessages[i] {
 				return nil, invalidInput("Turns 与 Messages 内容不一致")
@@ -235,13 +252,13 @@ func BuildSummaryPrompt(req SummaryRequest) (Prompt, error) {
 			return Prompt{}, invalidInput("自定义辩题总结必须包含已完成的辩论消息")
 		}
 		// 与对辩一致：题目数据段固定在整场第一条 user 消息上。
-		history[0] = PromptMessage{Role: history[0].Role, Content: customTopicUserBlock(req.Topic) + history[0].Content}
+		history[0] = PromptMessage{Role: history[0].Role, Content: customTopicUserBlock(req.Topic) + openingContextBlock(req.OpeningContent) + history[0].Content}
 	}
 
 	messages := make([]PromptMessage, 0, 2+len(history))
 	messages = append(messages, PromptMessage{
 		Role:    RoleSystem,
-		Content: summarySystemPrompt(req.Topic, req.UserStance, aiStance, rounds, req.Custom),
+		Content: summarySystemPrompt(req.Topic, req.UserStance, aiStance, rounds, req.Custom, req.OpeningContent),
 	})
 	messages = append(messages, history...)
 	messages = append(messages, PromptMessage{
@@ -259,12 +276,14 @@ func BuildSummaryPrompt(req SummaryRequest) (Prompt, error) {
 	}, nil
 }
 
-func summarySystemPrompt(topic Topic, userStance, aiStance Stance, rounds int, custom bool) string {
+func summarySystemPrompt(topic Topic, userStance, aiStance Stance, rounds int, custom bool, opening string) string {
 	// 自定义辩题的题目是用户原文，只能作为 user 数据段外发。
 	topicBlock := "辩题：" + topic.Title + "\n" +
 		"辩题说明：" + topic.Description + "\n"
 	if custom {
 		topicBlock = customTopicSystemNote()
+	} else {
+		topicBlock += openingContextBlock(opening)
 	}
 	return "你是中文辩论训练中的“训练反馈者”，任务是基于已完成的 " + strconv.Itoa(rounds) + " 轮（共 " + strconv.Itoa(rounds*2) + " 条消息）辩论记录，聚焦用户（练习者）的论证表现提供结构化复盘反馈。\n\n" +
 		"【本场信息】\n" +
@@ -314,7 +333,7 @@ func ValidateSummaryJSON(raw string) (Summary, error) {
 
 // ParseSummary 严格解析并校验 schema_version = 1 的结构化总结 JSON。
 func ParseSummary(raw string) (Summary, error) {
-	return parseSummary(raw, MaxRounds())
+	return parseSummary(raw, MaxRounds(), false)
 }
 
 // ParseSummaryForMode 在 ParseSummary 基础上按会话实际赛制收窄合法轮号范围。
@@ -324,14 +343,15 @@ func ParseSummaryForMode(raw string, m Mode) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	return parseSummary(raw, rounds)
+	return parseSummary(raw, rounds, false)
 }
 
 // ParseSummaryReply 面向真实供应商回复：先严格解析；失败时剥离 Markdown 代码围栏与
 // 前后说明，再对提取出的第一个 JSON 对象重新执行同一套严格校验。
-// 提取不会放宽字段、轮号或长度限制——只是容忍模型的格式包装。
+// 提取不会放宽字段、轮号或长度限制；唯一放宽的是供应商多写 1–2 条时按组保留前
+// MaxSummaryItems 条，避免整份总结因为多给一条而失败。
 func ParseSummaryReply(raw string) (Summary, error) {
-	summary, err := ParseSummary(raw)
+	summary, err := parseSummary(raw, MaxRounds(), true)
 	if err == nil {
 		return summary, nil
 	}
@@ -339,10 +359,10 @@ func ParseSummaryReply(raw string) (Summary, error) {
 	if !ok {
 		return Summary{}, err
 	}
-	return ParseSummary(object)
+	return parseSummary(object, MaxRounds(), true)
 }
 
-func parseSummary(raw string, maxRound int) (Summary, error) {
+func parseSummary(raw string, maxRound int, truncateOverLimit bool) (Summary, error) {
 	if !utf8.ValidString(raw) {
 		return Summary{}, &Error{Code: CodeModelError, Message: "总结 JSON 不是合法 UTF-8"}
 	}
@@ -358,15 +378,15 @@ func parseSummary(raw string, maxRound int) (Summary, error) {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
 
-	strengths, err := parseSummaryPoints("strengths", topFields["strengths"])
+	strengths, err := parseSummaryPoints("strengths", topFields["strengths"], truncateOverLimit)
 	if err != nil {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
-	issues, err := parseSummaryPoints("issues", topFields["issues"])
+	issues, err := parseSummaryPoints("issues", topFields["issues"], truncateOverLimit)
 	if err != nil {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
-	suggestions, err := parseSummarySuggestions("suggestions", topFields["suggestions"])
+	suggestions, err := parseSummarySuggestions("suggestions", topFields["suggestions"], truncateOverLimit)
 	if err != nil {
 		return Summary{}, &Error{Code: CodeModelError, Message: err.Error()}
 	}
@@ -466,10 +486,13 @@ func validateSummaryText(field, value string) error {
 	return nil
 }
 
-func parseSummaryPoints(name string, raw json.RawMessage) ([]SummaryPoint, error) {
+func parseSummaryPoints(name string, raw json.RawMessage, truncateOverLimit bool) ([]SummaryPoint, error) {
 	elements, err := decodeStrictJSONArray(name, raw)
 	if err != nil {
 		return nil, err
+	}
+	if truncateOverLimit && len(elements) > MaxSummaryItems {
+		elements = elements[:MaxSummaryItems]
 	}
 	if len(elements) < MinSummaryItems || len(elements) > MaxSummaryItems {
 		return nil, fmt.Errorf("%s 条目数必须为 %d 至 %d", name, MinSummaryItems, MaxSummaryItems)
@@ -497,10 +520,13 @@ func parseSummaryPoints(name string, raw json.RawMessage) ([]SummaryPoint, error
 	return out, nil
 }
 
-func parseSummarySuggestions(name string, raw json.RawMessage) ([]SummarySuggestion, error) {
+func parseSummarySuggestions(name string, raw json.RawMessage, truncateOverLimit bool) ([]SummarySuggestion, error) {
 	elements, err := decodeStrictJSONArray(name, raw)
 	if err != nil {
 		return nil, err
+	}
+	if truncateOverLimit && len(elements) > MaxSummaryItems {
+		elements = elements[:MaxSummaryItems]
 	}
 	if len(elements) < MinSummaryItems || len(elements) > MaxSummaryItems {
 		return nil, fmt.Errorf("%s 条目数必须为 %d 至 %d", name, MinSummaryItems, MaxSummaryItems)
@@ -644,7 +670,8 @@ func decodeStrictString(data json.RawMessage) (string, error) {
 }
 
 // GenerateSummary 使用真实 Eino OpenAI 协议适配器执行总结生成与 Schema 校验。
-// 校验失败直接返回 CodeModelError，绝不自动发起修复调用或保存无效结构。
+// 校验失败时最多用一次带具体违规原因的纠正提示重问；仍失败则返回 CodeModelError，
+// 绝不保存无效结构，也不会无限重试。
 func (a *OpenAIAdapter) GenerateSummary(ctx context.Context, req SummaryRequest) (SummaryResult, error) {
 	if ctx == nil {
 		ctx = context.Background()

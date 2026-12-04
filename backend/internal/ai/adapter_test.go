@@ -145,8 +145,9 @@ func TestOpenAIGeneratorSendsExpectedJSONThroughAdapter(t *testing.T) {
 		t.Fatalf("历史用户原文被改写: %v", first["content"])
 	}
 	last := messages[3].(map[string]any)
-	if last["content"] != req.UserContent {
-		t.Fatalf("本轮用户原文被改写: %v", last["content"])
+	lastContent, _ := last["content"].(string)
+	if !strings.HasSuffix(lastContent, req.UserContent) || !strings.Contains(lastContent, "当前是用户第 2 轮") {
+		t.Fatalf("本轮用户原文或轮次前缀被改写: %v", last["content"])
 	}
 	if !strings.Contains(messages[0].(map[string]any)["content"].(string), req.Topic.Title) {
 		t.Fatal("system 消息必须携带受信任的辩题快照")
@@ -666,9 +667,9 @@ func TestOpenAIGeneratorConcurrentRequestsAreIsolated(t *testing.T) {
 		if errs[i] != nil {
 			t.Fatalf("并发会话 %d 不应报错: %v", i, errs[i])
 		}
-		want := "回声:并发发言-" + itoa(i)
-		if results[i].Content != want {
-			t.Fatalf("并发会话 %d 串台：期望 %q，实际 %q", i, want, results[i].Content)
+		want := "并发发言-" + itoa(i)
+		if !strings.HasSuffix(results[i].Content, want) {
+			t.Fatalf("并发会话 %d 串台：期望以 %q 结尾，实际 %q", i, want, results[i].Content)
 		}
 		if !results[i].Usage.TotalTokens.Known || results[i].Usage.TotalTokens.Value != 2 {
 			t.Fatalf("并发会话 %d 用量解析错误: %+v", i, results[i].Usage)

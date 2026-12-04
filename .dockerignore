@@ -32,6 +32,8 @@
 !deploy/nginx/site.conf.template
 !deploy/nginx/proxy.conf
 !deploy/nginx/entrypoint.sh
+!deploy/caddy/
+!deploy/caddy/Caddyfile
 
 **/*_test.go
 **/*.test.ts

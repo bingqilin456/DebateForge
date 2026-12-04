@@ -27,3 +27,5 @@ GRANT SELECT, INSERT, UPDATE ON `siyige_deploy`.`neon_dojo_attempts` TO 'siyige_
 GRANT SELECT, INSERT, UPDATE ON `siyige_deploy`.`neon_profiles` TO 'siyige_deploy_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `siyige_deploy`.`user_model_settings` TO 'siyige_deploy_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `siyige_deploy`.`neon_judge_models` TO 'siyige_deploy_app'@'%';
+GRANT SELECT, INSERT, UPDATE ON `siyige_deploy`.`neon_arena_clashes` TO 'siyige_deploy_app'@'%';
+GRANT SELECT, INSERT ON `siyige_deploy`.`neon_usage_logs` TO 'siyige_deploy_app'@'%';

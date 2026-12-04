@@ -284,18 +284,19 @@ func (s *Service) runReviewGeneration(ctx context.Context, uid uint64, claim Rev
 	// 只接受完赛会话的完整正式消息；历史不完整时按依赖失败处理，不生成半份复盘。
 	if !d.IsTraining() {
 		rounds, err := ai.RoundsFor(ai.Mode(d.Mode))
-		if err != nil || len(claim.Messages) != rounds*2 {
+		if err != nil || (len(claim.Messages) != rounds*2 && len(claim.Messages) != rounds*2-1) {
 			return ReviewStatus{}, 0, dependency(err, false)
 		}
 	}
 	result, genErr := s.generateReview(ctx, ai.ReviewRequest{
-		ForceFake:  practiceForcesFake(ctx, s.generator, uid, d.Practice),
-		UserID:     uid,
-		Mode:       ai.Mode(d.Mode),
-		Topic:      ai.Topic{Title: d.TopicTitleSnapshot, Description: d.TopicDescriptionSnapshot},
-		UserStance: ai.Stance(d.UserStance),
-		Messages:   claim.Messages,
-		Custom:     d.Custom(),
+		ForceFake:      practiceForcesFake(ctx, s.generator, uid, d.Practice),
+		UserID:         uid,
+		Mode:           ai.Mode(d.Mode),
+		Topic:          ai.Topic{Title: d.TopicTitleSnapshot, Description: d.TopicDescriptionSnapshot},
+		UserStance:     ai.Stance(d.UserStance),
+		Messages:       claim.Messages,
+		Custom:         d.Custom(),
+		OpeningContent: d.CompletedOpening(),
 	})
 	if genErr == nil {
 		genErr = s.locateAndValidateReview(ctx, uid, d, claim.Messages, result, &result.ContentJSON)

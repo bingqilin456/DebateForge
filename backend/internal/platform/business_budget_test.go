@@ -14,6 +14,7 @@ func TestRequestBudgetCoversEveryRealModelRoute(t *testing.T) {
 		"/api/v1/debates/:id/turns",
 		"/api/v1/debates/:id/turns/stream",
 		"/api/v1/debates/:id/turns/:turn_id/retry",
+		"/api/v1/debates/:id/opening",
 		"/api/v1/debates/:id/summary",
 		"/api/v1/debates/:id/strategy",
 		"/api/v1/debates/:id/turns/:turn_id/annotations/retry",

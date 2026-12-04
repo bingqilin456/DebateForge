@@ -106,9 +106,28 @@ describe('T08 辩题大厅与三步卡片', () => {
     await vi.waitFor(() => expect(created).toHaveBeenCalledWith(result))
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
     expect(post[0]).toBe('/api/v1/debates')
-    expect(JSON.parse(String(post[1]?.body))).toEqual({ topic_id: '2', user_stance: choice, ai_style: 'logical' })
+    expect(JSON.parse(String(post[1]?.body))).toEqual({ topic_id: '2', user_stance: choice, ai_style: 'logical', pro_speaks_first: true })
     expect(new Headers(post[1]?.headers).get('X-CSRF-Token')).toBe('csrf-test')
     expect(openDebate).not.toHaveBeenCalled()
+  })
+
+  it('默认勾选正方先发言，反方持方给出提示，关闭后按 false 创建', async () => {
+    const result = debate('con')
+    const { host, created } = await mount(async (_url, init) => init?.method === 'POST' ? json(result, 201) : json({ items: topics }))
+    await loaded(host)
+    const label = [...host.querySelectorAll('label')].find(node => node.textContent?.includes('默认正方先发言'))
+    const toggle = label?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+    expect(toggle?.checked).toBe(true)
+    await stance(host, '我持反方')
+    expect(host.textContent).toContain('开场后由 AI 正方一辩先行立论，你再接续反击。')
+    toggle!.click()
+    await nextTick()
+    expect(toggle!.checked).toBe(false)
+    expect(host.textContent).not.toContain('开场后由 AI 正方一辩先行立论，你再接续反击。')
+    await start(host, '2')
+    await vi.waitFor(() => expect(created).toHaveBeenCalledOnce())
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+    expect(JSON.parse(String(post[1]?.body))).toMatchObject({ user_stance: 'con', pro_speaks_first: false })
   })
 
   it('大厅只提供四轮会话入口，并移除题目预览与旧页脚按钮', async () => {

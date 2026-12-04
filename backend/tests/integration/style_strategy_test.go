@@ -465,6 +465,8 @@ func TestT14StrategyDailyQuotaSharedWithTurnsAndReplayExemption(t *testing.T) {
 		moment.Add(11)
 	}
 	expectStrategy(t, f.request(t, "POST", first, map[string]any{}), 200, "failed", 1)
+	// 让后续请求跨过每分钟门禁窗口，确保这里验证的是每日额度而不是频率限制。
+	moment.Add(int64(time.Minute / time.Second))
 	other := strategyPath(f, t)
 	r := f.request(t, "POST", other, map[string]any{})
 	if r.status != 429 || r.errorCode() != "daily_quota_exhausted" || r.header.Get("Retry-After") == "" {

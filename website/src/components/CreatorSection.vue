@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ArrowUpRight, Check, Copy, Github, Mail, MessageCircle } from 'lucide-vue-next'
+import { ArrowUpRight, Check, Copy, Github, Mail } from 'lucide-vue-next'
 import { siteConfig } from '../config/siteConfig'
 
 const copiedKey = ref<string | null>(null)
@@ -99,22 +99,24 @@ async function copyText(key: string, value: string) {
               </span>
             </button>
 
-            <button
-              type="button"
+            <a
+              v-for="account in siteConfig.author.githubAccounts"
+              :key="account.handle"
+              :href="account.url"
+              target="_blank"
+              rel="noopener noreferrer"
               class="c-row"
-              @click="copyText('wechat', siteConfig.author.wechat)"
             >
-              <MessageCircle :size="15" class="c-ico" />
+              <Github :size="15" class="c-ico" />
               <span class="c-meta">
-                <span class="c-k">微信号</span>
-                <strong class="c-v">{{ siteConfig.author.wechat }}</strong>
+                <span class="c-k">{{ account.role }}</span>
+                <strong class="c-v">@{{ account.handle }}</strong>
               </span>
-              <span class="c-act" :class="{ 'is-done': copiedKey === 'wechat' }">
-                <Check v-if="copiedKey === 'wechat'" :size="13" />
-                <Copy v-else :size="13" />
-                <span>{{ copiedKey === 'wechat' ? '已复制' : '复制' }}</span>
+              <span class="c-act">
+                <ArrowUpRight :size="13" />
+                <span>访问</span>
               </span>
-            </button>
+            </a>
 
             <a
               :href="siteConfig.links.github"

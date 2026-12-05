@@ -18,7 +18,18 @@ export const siteConfig = {
     handle: 'bingqilin456',
     role: '软件工程专业 · 全栈与 AI 工程方向',
     email: '3566165112@qq.com',
-    wechat: 'iuu_yy6',
+    githubAccounts: [
+      {
+        role: '创作者 · GitHub',
+        handle: 'bingqilin456',
+        url: 'https://github.com/bingqilin456',
+      },
+      {
+        role: '协作者 · GitHub',
+        handle: 'Ixiuuu',
+        url: 'https://github.com/Ixiuuu',
+      },
+    ],
     storyTitle: '为什么打造「思弈阁」？',
     storyParagraphs: [
       '平时练辩论或准备技术答辩，很难随时找到一位逻辑严密、又愿意逐句挑刺的陪练；而常见大模型对话往往过于迎合提问者，缺少真正的对抗张力。',

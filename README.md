@@ -2,6 +2,8 @@
 
 **思弈阁（DebateForge）** 是基于 Go（Gin + Eino + GORM + MySQL）与 Vue 3（TypeScript + Vite）的 AI 中文辩论训练与逻辑复盘平台。
 
+> **项目官网**：[思弈阁 DebateForge — 让思想在交锋中不断进化](https://bingqilin456.github.io/DebateForge/)
+
 ## 核心功能
 
 1. **辩论竞技场（Arena）**：四轮标准赛制（立论→攻辩→自由交锋→结辩）、SSE 流式交锋、倒计时、实时气势拔河条、AI 队友代打 / 三段论框架 / 分轮预设辩词 / 语音输入，以及右栏三页签（AI 教练五类行内批注与攻防锦囊、交锋图谱、AI 进度与开发者遥测）。

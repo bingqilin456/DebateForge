@@ -420,9 +420,9 @@ body { margin: 0; min-width: 320px; color: var(--app-text); background: var(--ap
 .masthead-actions .showcase-button.is-quiet:hover:not([disabled]) { border-color: var(--df-stone-400); color: var(--df-ink); background: var(--df-surface); }
 .masthead-actions .arco-btn:not([disabled]):hover { filter: brightness(.94); }
 .masthead-actions .arco-btn.is-quiet:not([disabled]):hover { filter: none; }
-main { width: min(880px, calc(100% - 32px)); margin: 28px auto 48px; }
-main.wide-main { width: min(1280px, calc(100% - 32px)); margin-top: 24px; }
-main.guest-main { width: min(440px, calc(100% - 32px)); margin-top: clamp(24px, 8vh, 80px); }
+.page > main { width: min(880px, calc(100% - 32px)); margin: 28px auto 48px; }
+.page > main.wide-main { width: min(1280px, calc(100% - 32px)); margin-top: 24px; }
+.page > main.guest-main { width: min(440px, calc(100% - 32px)); margin-top: clamp(24px, 8vh, 80px); }
 .guest-main .intro { text-align: center; margin-bottom: 22px; }
 .neon-model-dialog {
   max-height: calc(100vh - 24px);
@@ -503,8 +503,8 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visi
   .view-nav .mobile-showcase-button { display: inline-flex; }
   .account-identity > span:last-child, .account-name { display: none; }
   .account-capsule { order: 1; }
-  main { margin: 22px auto; }
-  main.wide-main { width: calc(100% - 24px); margin-top: 16px; }
+  .page > main { margin: 22px auto; }
+  .page > main.wide-main { width: calc(100% - 24px); margin-top: 16px; }
   .card { padding: 18px 15px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

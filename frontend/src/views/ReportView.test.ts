@@ -152,6 +152,92 @@ describe('ReportView', () => {
     expect(host.querySelector('[data-report-inspector]')?.textContent).not.toContain('等待一条可分析的原文')
   })
 
+  it('支持上一条/下一条、快捷索引条、键盘方向键及按类别筛选快速定位批注', async () => {
+    const first: ReportAnnotation = {
+      id: 'ann-1',
+      message_id: '11',
+      category: 'strength',
+      label: '我方亮点',
+      quote: '保留',
+      start_cp: 3,
+      end_cp: 5,
+      reason: '第一条亮点诊断。',
+      improvement: '保持并展开例证。',
+    }
+    const second: ReportAnnotation = {
+      id: 'ann-2',
+      message_id: '11',
+      category: 'fallacy',
+      label: '我方漏洞',
+      quote: '原文',
+      start_cp: 5,
+      end_cp: 7,
+      reason: '第二条漏洞诊断。',
+      improvement: '补齐因果前提。',
+    }
+    const third: ReportAnnotation = {
+      id: 'ann-3',
+      message_id: '12',
+      category: 'ai_threat',
+      label: '敌方杀招',
+      quote: 'AI 回复',
+      start_cp: 0,
+      end_cp: 5,
+      reason: '第三条敌方杀招诊断。',
+      improvement: '正面拆解对方判准。',
+    }
+    const { host } = mount({
+      detail: detail({ status: 'not_started', attempt_version: null }),
+      annotations: { '11': [first, second], '12': [third] },
+    })
+    await nextTick()
+
+    const inspector = host.querySelector<HTMLElement>('[data-report-inspector]')!
+    const counter = () => host.querySelector('[data-inspector-counter]')?.textContent?.trim()
+    const prev = () => host.querySelector<HTMLButtonElement>('[data-inspector-prev]')!
+    const next = () => host.querySelector<HTMLButtonElement>('[data-inspector-next]')!
+
+    expect(counter()).toBe('1 / 3')
+    expect(host.querySelector('[data-report-filter="all"]')?.textContent).toContain('3')
+    expect(host.querySelector('[data-report-filter="ai_threat"]')?.textContent).toContain('1')
+    expect(host.querySelector('[data-annotation-id="ann-1"]')?.classList.contains('is-selected')).toBe(true)
+
+    next().click()
+    await nextTick()
+    expect(counter()).toBe('2 / 3')
+    expect(inspector.textContent).toContain('第二条漏洞诊断。')
+    expect(host.querySelector('[data-annotation-id="ann-2"]')?.classList.contains('is-selected')).toBe(true)
+
+    host.querySelector<HTMLButtonElement>('[data-inspector-jump="ann-3"]')!.click()
+    await nextTick()
+    expect(counter()).toBe('3 / 3')
+    expect(inspector.textContent).toContain('第三条敌方杀招诊断。')
+    expect(inspector.textContent).toContain('第 1 轮 · AI 回复')
+    expect(host.querySelector('[data-annotation-id="ann-3"]')?.hasAttribute('data-located-mark')).toBe(true)
+
+    // 末条按下一条循环回到第 1 条
+    next().click()
+    await nextTick()
+    expect(counter()).toBe('1 / 3')
+    expect(inspector.textContent).toContain('第一条亮点诊断。')
+
+    // 键盘左方向键循环切到末条，右方向键再切回第 1 条
+    inspector.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await nextTick()
+    expect(counter()).toBe('3 / 3')
+    inspector.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await nextTick()
+    expect(counter()).toBe('1 / 3')
+
+    // 切换到单条分类后，计数器按筛选范围收敛且禁用切换按钮
+    host.querySelector<HTMLButtonElement>('[data-report-filter="fallacy"]')!.click()
+    await nextTick()
+    expect(counter()).toBe('1 / 1')
+    expect(inspector.textContent).toContain('第二条漏洞诊断。')
+    expect(prev().disabled).toBe(true)
+    expect(next().disabled).toBe(true)
+  })
+
   it('保留失败状态并转发总结重试事件', () => {
     const retry = vi.fn()
     const { host } = mount({

@@ -38,7 +38,7 @@
 .momentum-empty span:first-child { background: linear-gradient(to right, var(--df-pro), var(--df-red-400)); }
 .momentum-empty span:last-child { background: linear-gradient(to left, var(--df-con), var(--df-blue-400)); }
 .arena-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 0; margin-top: 14px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-sm); overflow: hidden; transition: grid-template-columns .22s ease; }
-.arena-main { display: flex; flex-direction: column; min-height: max(var(--df-arena-stage-min), calc(100vh - 255px)); border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: hidden; }
+.arena-main { display: flex; flex-direction: column; width: 100%; margin: 0; min-height: max(var(--df-arena-stage-min), calc(100vh - 255px)); border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: hidden; }
 .arena-statusbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 20px; border-bottom: 1px solid var(--df-stone-100); background: color-mix(in srgb, var(--df-inset-bg) 55%, transparent); }
 .arena-statusbar > div:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--df-stone-600); font-size: 12px; line-height: 16px; }
 .arena-statusbar > div:first-child > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -206,7 +206,8 @@
   .arena-grid { width: 100%; height: clamp(560px, calc(100vh - 228px), 780px); min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
   .arena-grid:not(.is-drawer-open) { grid-template-columns: minmax(0, 1fr) 56px; }
   .arena-grid.is-drawer-open { grid-template-columns: minmax(0, 1fr) 396px; }
-  .arena-main { grid-column: auto; width: 100%; height: 100%; min-height: 0; max-width: none; margin-inline: 0; overflow: hidden; }
+  .arena-main { grid-column: auto; width: 100%; height: 100%; min-height: 0; max-width: none; margin: 0; overflow: hidden; }
+  .arena-main .feed-wrap { flex: 1 1 0%; min-height: 0; }
   .arena-main .speech-feed { flex: 1 1 0%; min-height: 0; max-height: none; overflow-y: auto; }
   .arena-statusbar { flex-wrap: nowrap; }
   /* 桌面端右侧已有一体化竖向停靠栏与抽屉头部“收起”，隐藏状态条里重复的开关按钮。 */

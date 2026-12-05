@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 type IconName =
   | 'activity' | 'arrow-down' | 'arrow-right' | 'award' | 'book-open' | 'branch' | 'bug' | 'check'
-  | 'chevron-down' | 'compass' | 'cpu' | 'crown' | 'download' | 'eye' | 'file-bar-chart-2' | 'gavel'
+  | 'chevron-down' | 'chevron-left' | 'chevron-right' | 'compass' | 'cpu' | 'crown' | 'download' | 'eye' | 'file-bar-chart-2' | 'gavel'
   | 'globe' | 'highlighter' | 'history' | 'layout-template' | 'library' | 'lightbulb' | 'menu' | 'mic'
   | 'microscope' | 'pause' | 'pencil' | 'play' | 'plus' | 'plus-circle' | 'refresh-cw' | 'rotate-ccw' | 'scale'
   | 'scan-text' | 'send' | 'shuffle' | 'sparkles' | 'swords' | 'terminal' | 'timer' | 'trophy'
@@ -86,6 +86,8 @@ const size = computed(() => `${props.size}px`)
     <template v-else-if="name === 'highlighter'"><path d="m9 11 8-8 4 4-8 8-4-4Z" /><path d="m4 20 4.5-1 8-8M3 21h18" /></template>
     <template v-else-if="name === 'lightbulb'"><path d="M9 18h6M10 22h4" /><path d="M8.2 14.5A6 6 0 1 1 15.8 14.5c-.7.7-1.2 1.5-1.5 2.5h-4.6c-.3-1-.8-1.8-1.5-2.5Z" /></template>
     <template v-else-if="name === 'chevron-down'"><polyline points="6 9 12 15 18 9" /></template>
+    <template v-else-if="name === 'chevron-left'"><polyline points="15 18 9 12 15 6" /></template>
+    <template v-else-if="name === 'chevron-right'"><polyline points="9 18 15 12 9 6" /></template>
     <template v-else><path d="M14 3 4 13l7 7 10-10-7-7Z" /><path d="m4 13-2 2 7 7 2-2" /></template>
   </svg>
 </template>

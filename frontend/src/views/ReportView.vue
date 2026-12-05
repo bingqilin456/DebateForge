@@ -81,8 +81,24 @@ const restrictJuryDemo = computed(() => props.detail?.turns.some(turn =>
 const selectedAnnotation = ref<ReportAnnotation | null>(null)
 const locatedAnnotationId = ref<string | null>(null)
 const messageElements = new Map<string, HTMLElement>()
+const jumpButtonElements = new Map<string, HTMLElement>()
 const transcriptList = ref<HTMLElement | null>(null)
+const inspectorStrip = ref<HTMLElement | null>(null)
 type ReportFilter = 'all' | ReportAnnotation['category']
+interface ReportAnnotationEntry {
+  annotation: ReportAnnotation
+  messageId: string
+  roundNo: number
+  role: 'user' | 'assistant'
+}
+const reportFilters: ReadonlyArray<readonly [ReportFilter, string]> = [
+  ['all', '全部'],
+  ['strength', '我方亮点'],
+  ['fallacy', '我方漏洞'],
+  ['evidence', '论据补强'],
+  ['ai_weakness', '敌方破绽'],
+  ['ai_threat', '敌方杀招'],
+]
 const activeFilter = ref<ReportFilter>('all')
 const filteredTranscript = computed(() => transcript.value.map(message => ({
   ...message,
@@ -95,9 +111,31 @@ const score = computed(() => activeVerdict.value?.score)
 const radar = computed(() => dimensions.map((title, index) => ({ title, score: score.value?.user[index] ?? 0 })))
 const radarOpponent = computed(() => score.value?.assistant ?? [0, 0, 0, 0, 0])
 const canWrite = computed(() => props.detail?.debate.status === 'completed' && !isPreview.value && Boolean(props.client))
-const visibleAnnotations = computed(() => filteredTranscript.value
-  .flatMap(message => message.annotations)
-  .filter(annotation => activeFilter.value === 'all' || annotation.category === activeFilter.value))
+const allAnnotationEntries = computed<ReportAnnotationEntry[]>(() => filteredTranscript.value.flatMap(message =>
+  message.annotations.map(annotation => ({
+    annotation,
+    messageId: annotation.message_id || message.id,
+    roundNo: message.roundNo,
+    role: message.role === 'user' ? 'user' : 'assistant',
+  })),
+))
+const filterCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = { all: allAnnotationEntries.value.length }
+  for (const entry of allAnnotationEntries.value) {
+    counts[entry.annotation.category] = (counts[entry.annotation.category] ?? 0) + 1
+  }
+  return counts
+})
+const visibleEntries = computed(() => allAnnotationEntries.value
+  .filter(entry => activeFilter.value === 'all' || entry.annotation.category === activeFilter.value))
+const visibleAnnotations = computed(() => visibleEntries.value.map(entry => entry.annotation))
+const selectedIndex = computed(() => {
+  const id = selectedAnnotation.value?.id
+  if (!id) return -1
+  return visibleEntries.value.findIndex(entry => entry.annotation.id === id)
+})
+const selectedEntry = computed<ReportAnnotationEntry | null>(() =>
+  selectedIndex.value >= 0 ? (visibleEntries.value[selectedIndex.value] ?? null) : null)
 const eloText = computed(() => {
   const delta = activeVerdict.value?.elo_delta
   if (typeof delta === 'number') return `${delta > 0 ? '+' : ''}${delta} ELO`
@@ -158,16 +196,56 @@ function roundTitle(roundNo: number) {
   return '四辩结辩'
 }
 
-function selectAnnotation(annotation: ReportAnnotation) {
+function selectAnnotation(annotation: ReportAnnotation, options: { locate?: boolean } = {}) {
   selectedAnnotation.value = annotation
   locatedAnnotationId.value = null
+  void scrollJumpChipIntoView(annotation.id)
+  if (options.locate) void locateSelectedAnnotation({ focusMark: false })
 }
 
 function selectFilter(filter: ReportFilter) {
   activeFilter.value = filter
   const available = visibleAnnotations.value
-  if (selectedAnnotation.value && !available.some(annotation => annotation.id === selectedAnnotation.value?.id)) {
+  if (!selectedAnnotation.value || !available.some(annotation => annotation.id === selectedAnnotation.value?.id)) {
     selectedAnnotation.value = available[0] ?? null
+  }
+  if (selectedAnnotation.value) {
+    void scrollJumpChipIntoView(selectedAnnotation.value.id)
+    void locateSelectedAnnotation({ focusMark: false })
+  }
+}
+
+function stepAnnotation(delta: -1 | 1) {
+  const entries = visibleEntries.value
+  if (entries.length <= 1) return
+  const current = selectedIndex.value >= 0 ? selectedIndex.value : 0
+  const next = (current + delta + entries.length) % entries.length
+  const target = entries[next]
+  if (!target) return
+  selectAnnotation(target.annotation, { locate: true })
+}
+
+function handleInspectorKeydown(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const target = event.target as HTMLElement | null
+  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    stepAnnotation(-1)
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    stepAnnotation(1)
+  }
+}
+
+function annotationShortLabel(annotation: ReportAnnotation) {
+  switch (annotation.category) {
+    case 'strength': return '亮点'
+    case 'fallacy': return '漏洞'
+    case 'evidence': return '论据'
+    case 'ai_weakness': return '破绽'
+    case 'ai_threat': return '杀招'
+    default: return annotation.label.slice(0, 2) || '批注'
   }
 }
 
@@ -187,16 +265,34 @@ function registerMessage(messageId: string, element: Element | null) {
   else messageElements.delete(messageId)
 }
 
-async function locateSelectedAnnotation() {
-  const annotation = selectedAnnotation.value
-  if (!annotation?.message_id) return
+function registerJumpButton(annotationId: string, element: Element | null) {
+  if (element) jumpButtonElements.set(annotationId, element as HTMLElement)
+  else jumpButtonElements.delete(annotationId)
+}
+
+async function scrollJumpChipIntoView(annotationId: string) {
   await nextTick()
-  const message = messageElements.get(annotation.message_id)
+  const strip = inspectorStrip.value
+  const chip = jumpButtonElements.get(annotationId)
+  if (!strip || !chip) return
+  const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2
+  const maxLeft = Math.max(0, strip.scrollWidth - strip.clientWidth)
+  const left = Math.min(maxLeft, Math.max(0, targetLeft))
+  if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: 'smooth' })
+  else strip.scrollLeft = left
+}
+
+async function locateSelectedAnnotation(options: { focusMark?: boolean } = {}) {
+  const annotation = selectedAnnotation.value
+  const messageId = annotation?.message_id || selectedEntry.value?.messageId
+  if (!annotation || !messageId) return
+  await nextTick()
+  const message = messageElements.get(messageId)
   if (!message) return
   const mark = Array.from(message.querySelectorAll<HTMLElement>('[data-annotation-id]'))
     .find(element => element.dataset.annotationId === annotation.id) ?? null
   scrollMarkIntoCenter(transcriptList.value, mark, message)
-  mark?.focus({ preventScroll: true })
+  if (options.focusMark !== false) mark?.focus({ preventScroll: true })
   locatedAnnotationId.value = annotation.id
   window.setTimeout(() => {
     if (locatedAnnotationId.value === annotation.id) locatedAnnotationId.value = null
@@ -231,6 +327,7 @@ watch(
 
 onUnmounted(() => {
   messageElements.clear()
+  jumpButtonElements.clear()
 })
 </script>
 
@@ -330,13 +427,16 @@ onUnmounted(() => {
           <h3 id="transcript-heading"><ArenaIcon name="scan-text" :size="16" />四轮全文行内批注复盘</h3>
           <div class="filter-list" aria-label="批注筛选">
             <button
-              v-for="filter in ([['all', '全部'], ['strength', '我方亮点'], ['fallacy', '我方漏洞'], ['evidence', '论据补强'], ['ai_weakness', '敌方破绽'], ['ai_threat', '敌方杀招']] as const)"
+              v-for="filter in reportFilters"
               :key="filter[0]"
               type="button"
-              :class="['filter-button', { active: activeFilter === filter[0] }]"
+              :class="['filter-button', { active: activeFilter === filter[0], 'is-empty': filter[0] !== 'all' && !(filterCounts[filter[0]] ?? 0) }]"
               :data-report-filter="filter[0]"
               @click="selectFilter(filter[0])"
-            >{{ filter[1] }}</button>
+            >
+              <span>{{ filter[1] }}</span>
+              <span v-if="allAnnotationEntries.length > 0" class="filter-count">{{ filterCounts[filter[0]] ?? 0 }}</span>
+            </button>
           </div>
         </div>
         <div v-if="annotationError" class="transcript-status error" role="alert">
@@ -366,7 +466,7 @@ onUnmounted(() => {
                   <ArenaIcon name="pencil" :size="12" />修订并重评
                 </button>
               </header>
-              <p><ReportAnnotationText :content="message.content" :items="activeFilter === 'all' ? message.annotations : message.annotations.filter(annotation => annotation.category === activeFilter)" @select="selectAnnotation" /></p>
+              <p><ReportAnnotationText :content="message.content" :items="activeFilter === 'all' ? message.annotations : message.annotations.filter(annotation => annotation.category === activeFilter)" :selected-id="selectedAnnotation?.id ?? null" @select="annotation => selectAnnotation(annotation)" /></p>
             </article>
           </template>
           <p v-else class="empty-state" role="status">{{ detail ? '当前会话还没有可供复盘的正式发言。' : '读取会话后显示正式发言。' }}</p>
@@ -377,25 +477,72 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <aside class="report-card inspector-card" aria-labelledby="inspector-heading" data-report-inspector>
+      <aside class="report-card inspector-card" aria-labelledby="inspector-heading" data-report-inspector @keydown="handleInspectorKeydown">
         <div class="inspector-heading">
           <h3 id="inspector-heading"><ArenaIcon name="microscope" :size="16" />逐句诊断与大师改写</h3>
-          <span>点击左侧高亮句查看</span>
+          <div v-if="visibleEntries.length > 0" class="inspector-nav" data-inspector-nav role="group" aria-label="切换批注">
+            <button
+              type="button"
+              class="inspector-nav-btn"
+              data-inspector-prev
+              :disabled="visibleEntries.length <= 1"
+              aria-label="上一条批注"
+              title="上一条批注（←）"
+              @click="stepAnnotation(-1)"
+            >
+              <ArenaIcon name="chevron-left" :size="14" />
+              <span>上一条</span>
+            </button>
+            <span class="inspector-counter" data-inspector-counter aria-live="polite">
+              {{ selectedIndex >= 0 ? selectedIndex + 1 : 1 }} / {{ visibleEntries.length }}
+            </span>
+            <button
+              type="button"
+              class="inspector-nav-btn"
+              data-inspector-next
+              :disabled="visibleEntries.length <= 1"
+              aria-label="下一条批注"
+              title="下一条批注（→）"
+              @click="stepAnnotation(1)"
+            >
+              <span>下一条</span>
+              <ArenaIcon name="chevron-right" :size="14" />
+            </button>
+          </div>
+          <span v-else>点击左侧高亮句查看</span>
+        </div>
+        <div v-if="visibleEntries.length > 0" ref="inspectorStrip" class="inspector-strip" data-inspector-strip role="navigation" aria-label="批注快速定位条">
+          <button
+            v-for="(entry, index) in visibleEntries"
+            :key="entry.annotation.id"
+            :ref="element => registerJumpButton(entry.annotation.id, element as Element | null)"
+            type="button"
+            :class="['inspector-chip', annotationBadgeClass(entry.annotation.category), { 'is-active': selectedAnnotation?.id === entry.annotation.id }]"
+            :data-inspector-jump="entry.annotation.id"
+            :aria-current="selectedAnnotation?.id === entry.annotation.id ? 'true' : undefined"
+            :title="`第 ${entry.roundNo} 轮 · ${entry.annotation.label}：${entry.annotation.quote.trim()}`"
+            @click="selectAnnotation(entry.annotation, { locate: true })"
+          >
+            <i class="chip-dot" aria-hidden="true"></i>
+            <span class="chip-round">R{{ entry.roundNo }}</span>
+            <span class="chip-label">{{ annotationShortLabel(entry.annotation) }}</span>
+            <span class="sr-only">（第 {{ index + 1 }} 条）</span>
+          </button>
         </div>
         <div v-if="selectedAnnotation" class="inspector-detail" role="status">
           <div class="inspector-meta">
             <span :class="['inspector-label', annotationBadgeClass(selectedAnnotation.category)]">[{{ selectedAnnotation.label }}]</span>
-            <span>当前选中原文</span>
+            <span>{{ selectedEntry ? `第 ${selectedEntry.roundNo} 轮 · ${selectedEntry.role === 'user' ? '你的发言' : 'AI 回复'}` : '当前选中原文' }}</span>
           </div>
           <div class="inspect-block quote-box">
             <div class="quote-heading">
               <span class="block-kicker">原文定位</span>
-              <button v-if="selectedAnnotation.message_id" type="button" class="quote-locate-link" data-inspector-locate @click="locateSelectedAnnotation">
+              <button v-if="selectedAnnotation.message_id || selectedEntry?.messageId" type="button" class="quote-locate-link" data-inspector-locate @click="locateSelectedAnnotation()">
                 定位原文 ↗
               </button>
             </div>
             <blockquote>
-              <button v-if="selectedAnnotation.message_id" type="button" @click="locateSelectedAnnotation">
+              <button v-if="selectedAnnotation.message_id || selectedEntry?.messageId" type="button" @click="locateSelectedAnnotation()">
                 <SafeMarkdown :content="`“${selectedAnnotation.quote.trim()}”`" inline />
               </button>
               <template v-else>“{{ selectedAnnotation.quote.trim() }}”</template>
@@ -504,9 +651,11 @@ onUnmounted(() => {
 .transcript-card { display: grid; gap: 12px; }
 .transcript-heading { justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--df-stone-100); }
 .filter-list { justify-content: flex-end; gap: 6px; }
-.filter-button { min-height: 30px; padding: 6px 11px; border: 1px solid transparent; border-radius: var(--df-radius-lg); color: var(--df-stone-600); background: var(--df-stone-100); font-size: 12px; font-weight: 500; transition: background-color .15s, color .15s, border-color .15s; }
+.filter-button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 6px 11px; border: 1px solid transparent; border-radius: var(--df-radius-lg); color: var(--df-stone-600); background: var(--df-stone-100); font-size: 12px; font-weight: 500; transition: background-color .15s, color .15s, border-color .15s, opacity .15s; }
 .filter-button:hover { color: var(--df-ink); background: var(--df-stone-200); }
+.filter-button.is-empty:not(.active) { opacity: .62; }
 .filter-button.active { color: var(--df-surface); background: var(--df-ink); }
+.filter-count { padding: 1px 5px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); font: 600 10px/1.3 var(--df-font-mono); font-variant-numeric: tabular-nums; }
 .transcript-list { display: grid; gap: 14px; max-height: 540px; padding: 4px 4px 0 0; overflow-y: auto; }
 .transcript-list::-webkit-scrollbar { width: 6px; }
 .transcript-list::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
@@ -528,8 +677,30 @@ onUnmounted(() => {
 .transcript-status button { margin-left: 6px; border: 0; color: inherit; background: transparent; font-weight: 600; text-decoration: underline; }
 
 .inspector-card { display: flex; flex-direction: column; align-self: stretch; }
-.inspector-heading { justify-content: space-between; }
+.inspector-heading { justify-content: space-between; gap: 8px 10px; }
 .inspector-heading h3 .arena-icon { color: var(--df-gold); }
+.inspector-nav { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: var(--df-inset-bg); }
+.inspector-nav-btn { display: inline-flex; align-items: center; gap: 2px; min-height: 26px; padding: 3px 8px; border: 0; border-radius: 8px; color: var(--df-stone-700); background: transparent; font: 600 12px/1 var(--df-font-body); white-space: nowrap; transition: background-color .15s, color .15s; }
+.inspector-nav-btn:hover:not(:disabled) { color: var(--df-ink); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
+.inspector-nav-btn:disabled { opacity: .4; cursor: not-allowed; }
+.inspector-counter { min-width: 40px; padding: 0 4px; color: var(--df-stone-500); font: 700 11px/1 var(--df-font-mono); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.inspector-strip { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 2px 2px 6px; overflow-x: auto; border-bottom: 1px solid var(--df-stone-100); scrollbar-width: thin; }
+.inspector-strip::-webkit-scrollbar { height: 4px; }
+.inspector-strip::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
+.inspector-chip { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 28px; padding: 4px 9px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-600); background: var(--df-surface); font: 500 11.5px/1 var(--df-font-body); white-space: nowrap; transition: border-color .15s, background-color .15s, color .15s, box-shadow .15s; }
+.inspector-chip:hover { color: var(--df-ink); border-color: var(--df-stone-300); background: var(--df-stone-50); }
+.inspector-chip .chip-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--df-jade); }
+.inspector-chip.badge-fallacy .chip-dot { background: var(--df-pro); }
+.inspector-chip.badge-evidence .chip-dot { background: var(--df-gold); }
+.inspector-chip.badge-weakness .chip-dot { background: var(--df-violet-600); }
+.inspector-chip.badge-threat .chip-dot { background: var(--df-con); }
+.inspector-chip .chip-round { color: var(--df-stone-400); font: 700 10.5px/1 var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.inspector-chip.is-active { border-color: var(--df-teal-200); color: var(--df-jade); background: var(--df-jade-light); font-weight: 700; box-shadow: var(--df-shadow-sm); }
+.inspector-chip.is-active.badge-fallacy { border-color: var(--df-red-200); color: var(--df-pro); background: var(--df-pro-light); }
+.inspector-chip.is-active.badge-evidence { border-color: var(--df-amber-200); color: var(--df-amber-900); background: var(--df-gold-light); }
+.inspector-chip.is-active.badge-weakness { border-color: var(--df-violet-200); color: var(--df-violet-700); background: var(--df-violet-50); }
+.inspector-chip.is-active.badge-threat { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
+.inspector-chip.is-active .chip-round { color: inherit; opacity: .82; }
 .inspector-placeholder { display: grid; flex: 1 1 auto; align-content: center; justify-items: center; gap: 8px; margin-top: 14px; padding: 28px 14px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); text-align: center; }
 .inspector-placeholder .arena-icon { color: var(--df-stone-300); }
 .inspector-placeholder strong { color: var(--df-stone-700); font-size: 13px; }
@@ -585,6 +756,9 @@ onUnmounted(() => {
 :global(:root[data-theme='dark']) .filter-button.active {
   border-color: #5a534d;
   color: var(--df-ink);
+  background: #2c2925;
+}
+:global(:root[data-theme='dark']) .inspector-nav-btn:hover:not(:disabled) {
   background: #2c2925;
 }
 </style>

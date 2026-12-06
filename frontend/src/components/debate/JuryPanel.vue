@@ -36,9 +36,12 @@ const name = ref('')
 const role = ref('')
 const publish = ref(false)
 const confirmPublish = ref<string>()
+const confirmDelete = ref<string>()
 const busy = ref(false)
 const notice = ref('')
 const customOpen = ref(false)
+const nameCount = computed(() => [...name.value].length)
+const roleCount = computed(() => [...role.value].length)
 const modelOpen = ref<string | null>(null)
 const expandedSeats = ref<Record<string, boolean>>({})
 const judgePage = ref(1)
@@ -215,7 +218,16 @@ function isSelected(judgeId: string) {
 
 function openCustomJudge() {
   notice.value = ''
+  confirmPublish.value = undefined
+  confirmDelete.value = undefined
   customOpen.value = true
+}
+
+function closeCustomJudge() {
+  if (busy.value) return
+  confirmPublish.value = undefined
+  confirmDelete.value = undefined
+  customOpen.value = false
 }
 
 function createJudge() {
@@ -241,6 +253,23 @@ function changeVisibility(judge: Judge, visible: boolean) {
     const saved = await api.value!.visibility(judge, visible)
     judges.value = judges.value.map(item => item.id === saved.id ? saved : item)
     confirmPublish.value = undefined
+    confirmDelete.value = undefined
+  })
+}
+
+function requestDeleteJudge(judge: Judge) {
+  confirmPublish.value = undefined
+  confirmDelete.value = judge.id
+}
+
+function deleteJudge(judge: Judge) {
+  if (!api.value) return
+  return work(async () => {
+    await api.value!.remove(judge)
+    judges.value = judges.value.filter(item => item.id !== judge.id)
+    choices.value = choices.value.filter(choice => choice.judge_id !== judge.id)
+    if (confirmPublish.value === judge.id) confirmPublish.value = undefined
+    confirmDelete.value = undefined
   })
 }
 
@@ -522,26 +551,46 @@ onBeforeUnmount(() => { active = false })
       :render-to-body="false"
       :footer="false"
       :closable="!busy"
+      :mask-closable="!busy"
+      :esc-to-close="!busy"
       align-center
-      width="min(560px, calc(100vw - 24px))"
+      width="min(580px, calc(100vw - 24px))"
       modal-class="neon-judge-modal"
-      @cancel="customOpen = false"
+      @cancel="closeCustomJudge"
     >
       <template #title>
-        <span class="modal-title"><ArenaIcon name="scale" :size="17" />自定义 AI 裁判风格</span>
+        <div class="judge-modal-header">
+          <span class="judge-modal-badge" aria-hidden="true"><ArenaIcon name="scale" :size="17" /></span>
+          <div class="judge-modal-title-text">
+            <span class="modal-title">自定义 AI 裁判风格</span>
+            <span class="modal-subtitle">定制评判侧重与扣分偏好，可随时调整公开状态或删除。</span>
+          </div>
+        </div>
       </template>
       <div class="judge-form" data-judge-modal>
-        <label>
-          <span>裁判名称</span>
+        <label class="judge-field">
+          <span class="judge-field-head">
+            <span>裁判名称 <span class="required-dot" aria-hidden="true">*</span></span>
+            <span class="char-counter" :class="{ 'is-over': nameCount > 40 }">{{ nameCount }} / 40</span>
+          </span>
           <input v-model="name" maxlength="40" placeholder="例如：严苛逻辑学家 / 温和引导导师" />
         </label>
-        <label>
-          <span>评判侧重与打分风格</span>
+        <label class="judge-field">
+          <span class="judge-field-head">
+            <span>评判侧重与打分风格 <span class="required-dot" aria-hidden="true">*</span></span>
+            <span class="char-counter" :class="{ 'is-over': roleCount > 300 }">{{ roleCount }} / 300</span>
+          </span>
           <textarea v-model="role" maxlength="300" rows="4" placeholder="例如：对滑坡谬误与偷换概念零容忍，优先把票投给前提界定更清晰、反驳更直接的一方。" />
         </label>
-        <div class="visibility-block">
-          <div>
-            <strong>裁判库可见性</strong>
+        <div class="visibility-block" :class="{ 'is-public': publish }">
+          <div class="visibility-copy">
+            <div class="visibility-title-line">
+              <ArenaIcon :name="publish ? 'globe' : 'lock'" :size="14" />
+              <strong>裁判库可见性</strong>
+              <span class="judge-status-pill" :class="publish ? 'is-public' : 'is-private'">
+                {{ publish ? '公开到裁判库' : '仅自己可见' }}
+              </span>
+            </div>
             <p>默认只对自己可见；公开后其他用户也能在裁判池中选用。</p>
           </div>
           <div class="segmented" role="group" aria-label="裁判库可见性">
@@ -550,29 +599,50 @@ onBeforeUnmount(() => { active = false })
           </div>
         </div>
 
-        <section v-if="ownedCustomJudges.length" class="custom-manage" aria-label="我的自定义裁判">
-          <h4>我的自定义裁判</h4>
+        <p v-if="notice" class="judge-modal-notice" role="alert">{{ notice }}</p>
+        <div class="judge-modal-actions">
+          <button type="button" class="judge-cancel" :disabled="busy" @click="closeCustomJudge">取消</button>
+          <button type="button" class="judge-save" :disabled="busy || !name.trim() || !role.trim()" @click="createJudge">
+            <ArenaIcon name="plus-circle" :size="14" />{{ busy ? '正在保存…' : '加入裁判团' }}
+          </button>
+        </div>
+
+        <section v-if="ownedCustomJudges.length" class="custom-manage" aria-label="我的自定义裁判" data-custom-judge-manage>
+          <div class="custom-manage-head">
+            <h4>我的自定义裁判</h4>
+            <span>{{ ownedCustomJudges.length }} 位</span>
+          </div>
           <div class="manage-list">
-            <div v-for="judge in ownedCustomJudges" :key="judge.id" class="manage-row">
-              <div><strong>{{ judge.name }}</strong><span>{{ judge.public ? '已公开' : '仅自己可见' }}</span></div>
-              <template v-if="judge.public">
-                <Button size="mini" :disabled="busy" @click="changeVisibility(judge, false)">撤回公开</Button>
-              </template>
-              <template v-else-if="confirmPublish === judge.id">
-                <Button size="mini" type="primary" :disabled="busy" @click="changeVisibility(judge, true)">确认公开裁判</Button>
-                <Button size="mini" @click="confirmPublish = undefined">取消公开</Button>
-              </template>
-              <Button v-else size="mini" :disabled="busy" @click="confirmPublish = judge.id">公开裁判</Button>
+            <div v-for="judge in ownedCustomJudges" :key="judge.id" class="manage-row" :data-custom-judge-row="judge.id">
+              <div class="manage-row-info">
+                <div class="manage-row-title">
+                  <strong :title="judge.name">{{ judge.name }}</strong>
+                  <span class="judge-status-pill" :class="judge.public ? 'is-public' : 'is-private'">
+                    {{ judge.public ? '已公开' : '仅自己可见' }}
+                  </span>
+                </div>
+                <p class="manage-row-role">{{ judge.role }}</p>
+              </div>
+              <div class="manage-row-actions">
+                <template v-if="confirmDelete === judge.id">
+                  <button type="button" class="manage-btn is-danger-solid" :data-confirm-delete-judge="judge.id" :disabled="busy" @click="deleteJudge(judge)">确认删除</button>
+                  <button type="button" class="manage-btn" :disabled="busy" @click="confirmDelete = undefined">取消</button>
+                </template>
+                <template v-else-if="confirmPublish === judge.id">
+                  <Button size="mini" type="primary" :disabled="busy" @click="changeVisibility(judge, true)">确认公开裁判</Button>
+                  <Button size="mini" @click="confirmPublish = undefined">取消公开</Button>
+                </template>
+                <template v-else>
+                  <Button v-if="judge.public" size="mini" :disabled="busy" @click="changeVisibility(judge, false)">撤回公开</Button>
+                  <Button v-else size="mini" :disabled="busy" @click="confirmDelete = undefined; confirmPublish = judge.id">公开裁判</Button>
+                  <button type="button" class="manage-btn is-danger" :data-delete-judge="judge.id" :disabled="busy" @click="requestDeleteJudge(judge)">
+                    <ArenaIcon name="trash-2" :size="11" />删除
+                  </button>
+                </template>
+              </div>
             </div>
           </div>
         </section>
-        <p v-if="notice" class="judge-modal-notice" role="alert">{{ notice }}</p>
-        <div class="judge-modal-actions">
-          <button type="button" class="judge-cancel" :disabled="busy" @click="customOpen = false">取消</button>
-          <button type="button" class="judge-save" :disabled="busy || !name.trim() || !role.trim()" @click="createJudge">
-            <ArenaIcon name="plus-circle" :size="13" />{{ busy ? '正在保存…' : '加入裁判团' }}
-          </button>
-        </div>
       </div>
     </Modal>
   </section>
@@ -708,32 +778,62 @@ onBeforeUnmount(() => { active = false })
 .seat-reason.failed { color: var(--df-pro); }
 .seat-retry { display: inline-flex; align-items: center; justify-content: center; gap: 5px; align-self: flex-start; padding: 7px 11px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-surface); font-size: 12px; font-weight: 600; }
 .seat-empty { display: grid; justify-items: center; gap: 8px; padding: 20px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); font-size: 12px; }
-.modal-title { display: inline-flex; align-items: center; gap: 7px; color: var(--df-ink); font: 700 18px/1.4 var(--df-font-serif); }
-.modal-title .arena-icon { color: var(--df-pro); }
+.judge-modal-header { display: flex; align-items: center; gap: 11px; text-align: left; }
+.judge-modal-badge { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--df-amber-200); border-radius: 10px; color: var(--df-amber-800); background: var(--df-gold-light); flex: none; }
+.judge-modal-title-text { display: grid; gap: 2px; min-width: 0; }
+.modal-title { display: inline-flex; align-items: center; gap: 7px; color: var(--df-ink); font: 700 17px/1.3 var(--df-font-serif); }
+.modal-subtitle { color: var(--df-stone-500); font: 400 12px/1.4 var(--df-font-body); }
 .judge-form { display: grid; gap: 14px; }
-.judge-form > label { display: grid; gap: 6px; color: var(--df-stone-700); font-size: 13px; font-weight: 600; }
-.judge-form input, .judge-form textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--df-stone-300); border-radius: 11px; color: var(--df-ink); background: var(--df-surface); font: 400 13px/1.6 var(--df-font-body); outline: 0; }
-.judge-form textarea { resize: vertical; }
-.judge-form input:focus, .judge-form textarea:focus { border-color: var(--df-pro); box-shadow: 0 0 0 2px rgb(201 59 43 / .16); }
-.visibility-block { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); }
-.visibility-block strong { color: var(--df-ink); font-size: 13px; }
-.visibility-block p { margin: 3px 0 0; color: var(--df-stone-500); font-size: 12px; line-height: 1.55; }
-.segmented { display: flex; padding: 3px; border: 1px solid var(--df-stone-200); border-radius: 9px; background: var(--df-surface); }
-.segmented button { padding: 6px 10px; border: 0; border-radius: 7px; color: var(--df-stone-600); background: transparent; font-size: 12px; font-weight: 600; }
+.judge-field { display: grid; gap: 6px; color: var(--df-stone-700); font-size: 12.5px; font-weight: 650; }
+.judge-field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.required-dot { color: var(--df-pro); }
+.char-counter { color: var(--df-stone-400); font: 500 11px/1 var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.char-counter.is-over { color: var(--df-pro); font-weight: 700; }
+.judge-form input, .judge-form textarea { width: 100%; min-height: 40px; padding: 9px 12px; border: 1px solid var(--df-stone-200); border-radius: 11px; color: var(--df-ink); background: var(--df-inset-bg); font: 400 13.5px/1.55 var(--df-font-body); outline: 0; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.judge-form input::placeholder, .judge-form textarea::placeholder { color: var(--df-stone-400); font-size: 12.5px; }
+.judge-form input:hover, .judge-form textarea:hover { border-color: var(--df-stone-300); }
+.judge-form textarea { resize: vertical; min-height: 92px; }
+.judge-form input:focus, .judge-form textarea:focus { border-color: var(--df-pro); background: var(--df-surface); box-shadow: 0 0 0 3px rgb(201 59 43 / .12); }
+.visibility-block { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 14px; border: 1px solid var(--df-inset-border); border-radius: 12px; background: var(--df-inset-bg); transition: border-color .15s, background-color .15s; }
+.visibility-block.is-public { border-color: color-mix(in srgb, var(--df-jade) 32%, transparent); background: color-mix(in srgb, var(--df-jade-light) 55%, var(--df-inset-bg)); }
+.visibility-copy { display: grid; gap: 3px; min-width: 0; flex: 1 1 220px; }
+.visibility-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.visibility-title-line .arena-icon { color: var(--df-stone-500); }
+.visibility-block.is-public .visibility-title-line .arena-icon { color: var(--df-jade); }
+.visibility-block strong { color: var(--df-ink); font-size: 12.5px; }
+.visibility-block p { margin: 0; color: var(--df-stone-500); font-size: 11.5px; line-height: 1.5; }
+.judge-status-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 1.45; }
+.judge-status-pill.is-public { color: var(--df-jade); background: var(--df-jade-light); }
+.judge-status-pill.is-private { color: var(--df-stone-500); background: var(--df-stone-100); }
+.segmented { display: flex; padding: 3px; border: 1px solid var(--df-stone-200); border-radius: 10px; background: var(--df-surface); flex: none; }
+.segmented button { padding: 6px 11px; border: 0; border-radius: 7px; color: var(--df-stone-600); background: transparent; font-size: 12px; font-weight: 600; cursor: pointer; transition: color .15s, background-color .15s; }
 .segmented button.active { color: var(--df-surface); background: var(--df-ink); }
-.custom-manage { display: grid; gap: 8px; padding-top: 4px; }
-.custom-manage h4 { margin: 0; color: var(--df-ink); font-size: 13px; }
-.manage-list { display: grid; gap: 6px; }
-.manage-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding: 8px 10px; border: 1px solid var(--df-stone-200); border-radius: 9px; }
-.manage-row > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; }
-.manage-row strong { color: var(--df-ink); font-size: 13px; }
-.manage-row span { color: var(--df-stone-500); font-size: 11px; }
-.judge-modal-notice { margin: 0; color: var(--df-pro); font-size: 12px; }
-.judge-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
-.judge-cancel, .judge-save { min-height: 34px; padding: 7px 13px; border-radius: 10px; font-size: 12px; font-weight: 600; }
-.judge-cancel { border: 1px solid var(--df-stone-200); color: var(--df-stone-600); background: var(--df-surface); }
-.judge-save { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--df-amber-700); color: var(--df-surface); background: var(--df-gold); }
-.judge-save:disabled { opacity: .55; }
+.custom-manage { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--df-inset-border); }
+.custom-manage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.custom-manage-head h4 { margin: 0; color: var(--df-ink); font-size: 12.5px; font-weight: 700; }
+.custom-manage-head span { color: var(--df-stone-400); font-size: 11px; font-variant-numeric: tabular-nums; }
+.manage-list { display: grid; gap: 6px; max-height: 196px; overflow-y: auto; padding-right: 2px; }
+.manage-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; padding: 9px 11px; border: 1px solid var(--df-inset-border); border-radius: 10px; background: var(--df-inset-bg); }
+.manage-row-info { display: grid; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.manage-row-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.manage-row-title strong { color: var(--df-ink); font-size: 12.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-row-role { margin: 0; color: var(--df-stone-500); font-size: 11px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-row-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; flex: none; }
+.manage-btn { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 24px; padding: 3px 8px; border: 1px solid var(--df-stone-200); border-radius: 7px; color: var(--df-stone-700); background: var(--df-surface); font: 600 11px/1 var(--df-font-body); cursor: pointer; transition: color .15s, background-color .15s, border-color .15s; }
+.manage-btn:hover:not(:disabled) { border-color: var(--df-stone-300); color: var(--df-ink); background: var(--df-stone-50); }
+.manage-btn.is-danger { border-color: color-mix(in srgb, var(--df-red-200) 80%, transparent); color: var(--df-pro); }
+.manage-btn.is-danger:hover:not(:disabled) { border-color: var(--df-pro); background: var(--df-pro-light); }
+.manage-btn.is-danger-solid { border-color: var(--df-pro); color: #fff; background: var(--df-pro); }
+.manage-btn.is-danger-solid:hover:not(:disabled) { background: var(--df-red-700); }
+.manage-btn:disabled { opacity: .5; cursor: not-allowed; }
+.judge-modal-notice { margin: 0; padding: 9px 12px; border: 1px solid var(--df-red-200); border-radius: 10px; color: var(--df-pro); background: var(--df-pro-light); font-size: 12px; line-height: 1.55; }
+.judge-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
+.judge-cancel, .judge-save { min-height: 38px; padding: 8px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer; transition: color .15s, background-color .15s, border-color .15s; }
+.judge-cancel { border: 1px solid var(--df-stone-200); color: var(--df-stone-700); background: var(--df-surface); }
+.judge-cancel:hover:not(:disabled) { border-color: var(--df-stone-300); color: var(--df-ink); background: var(--df-inset-bg); }
+.judge-save { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--df-amber-700); color: #fff; background: var(--df-gold); box-shadow: 0 1px 2px rgba(180, 138, 62, .25); }
+.judge-save:hover:not(:disabled) { background: var(--df-amber-700); }
+.judge-save:disabled { opacity: .5; cursor: not-allowed; }
 
 @media (min-width: 640px) and (max-width: 1023px) {
   .seat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -768,10 +868,30 @@ onBeforeUnmount(() => { active = false })
   color: var(--df-ink);
   background: #2c2925;
 }
+:global(:root[data-theme='dark']) .judge-save {
+  border-color: #c79a49;
+  color: #fff;
+  background: #9f752b;
+}
+:global(:root[data-theme='dark']) .judge-save:hover:not(:disabled) {
+  border-color: #d6aa59;
+  background: #b28434;
+}
+:global(:root[data-theme='dark']) .manage-btn.is-danger-solid {
+  border-color: var(--app-pro);
+  color: #fff;
+  background: var(--app-pro);
+}
+:global(:root[data-theme='dark']) .manage-btn.is-danger-solid:hover:not(:disabled) {
+  border-color: #b43e2f;
+  background: #b43e2f;
+}
 </style>
 
 <style>
-.neon-judge-modal { border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-2xl); box-shadow: var(--df-shadow-xl); }
-.neon-judge-modal .arco-modal-header { border-bottom: 1px solid var(--df-stone-100); }
-.neon-judge-modal .arco-modal-content { padding: 18px 20px 20px; }
+.neon-judge-modal { border: 1px solid var(--df-card-border); border-radius: var(--df-radius-2xl); background: var(--df-surface); box-shadow: var(--df-shadow-xl); overflow: hidden; }
+.neon-judge-modal .arco-modal-header { height: auto; padding: 18px 22px 14px; border-bottom: 1px solid var(--df-inset-border); align-items: flex-start; }
+.neon-judge-modal .arco-modal-title { text-align: left; justify-content: flex-start; }
+.neon-judge-modal .arco-modal-close-btn { margin-top: 2px; }
+.neon-judge-modal .arco-modal-body { padding: 18px 22px 22px; max-height: min(76vh, 680px); overflow-y: auto; }
 </style>

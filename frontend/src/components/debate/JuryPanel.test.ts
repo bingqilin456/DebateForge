@@ -123,3 +123,58 @@ it('已评阅席位卡突出双方均分与五维标签，并支持摘要优先�
   await nextTick()
   expect(host.querySelector('[data-seat-full-reason]')).toBeNull()
 })
+
+it('支持在自定义裁判弹窗中二次确认删除本人裁判，并同步移出已选席位', async () => {
+  const customJudge = { id: '42', name: '严格逻辑官', role: '盯紧前提与偷换概念', public: false, owned: true, official: false }
+  const req = vi.fn(async (path: string, options?: { method?: string }) => {
+    if (path === '/api/v1/judges' && (!options?.method || options.method === 'GET')) {
+      return {
+        items: [
+          { id: 'preset-1', name: '逻辑主审', role: '主评', public: true, owned: false, official: true },
+          customJudge,
+        ],
+      }
+    }
+    if (path === '/api/v1/judges/models') {
+      return { items: [{ id: 'demo', alias: '演示裁判', source: 'local' }] }
+    }
+    if (path === '/api/v1/judges/42/remove' && options?.method === 'POST') {
+      return { ok: true }
+    }
+    if (path.endsWith('/verdict')) return { status: 'not_started', seats: [] }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const host = mount({ client: { request: req, requestStream: vi.fn() } as unknown as ApiClient })
+
+  // 先选中自定义裁判进席位
+  const customChip = await vi.waitFor(() => {
+    const chips = [...host.querySelectorAll<HTMLButtonElement>('[data-judge-chip]')]
+    const target = chips.find(btn => btn.textContent?.includes('严格逻辑官'))
+    expect(target).toBeDefined()
+    return target!
+  })
+  customChip.click()
+  await nextTick()
+  expect(host.querySelectorAll('[data-jury-seat]')).toHaveLength(1)
+
+  // 打开自定义裁判弹窗并二次确认删除
+  const openBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('自定义 AI 裁判风格'))!
+  openBtn.click()
+  await nextTick()
+
+  const deleteBtn = await vi.waitFor(() => {
+    const btn = host.querySelector<HTMLButtonElement>('[data-delete-judge="42"]')
+    expect(btn).not.toBeNull()
+    return btn!
+  })
+  deleteBtn.click()
+  await nextTick()
+  expect(req.mock.calls.some(([path]) => path === '/api/v1/judges/42/remove')).toBe(false)
+
+  host.querySelector<HTMLButtonElement>('[data-confirm-delete-judge="42"]')!.click()
+  await vi.waitFor(() => expect(req.mock.calls.some(([path]) => path === '/api/v1/judges/42/remove')).toBe(true))
+  await nextTick()
+
+  expect(host.querySelector('[data-custom-judge-row="42"]')).toBeNull()
+  expect(host.querySelectorAll('[data-jury-seat]')).toHaveLength(0)
+})

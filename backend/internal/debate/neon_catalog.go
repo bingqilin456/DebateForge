@@ -130,13 +130,15 @@ func (h *Handler) registerNeonCatalogRoutes(group *gin.RouterGroup, a *auth.Hand
 		path       string
 		save       gin.HandlerFunc
 		visibility gin.HandlerFunc
+		remove     gin.HandlerFunc
 	}{
-		{"/topics", h.saveNeonTopic, h.neonTopicVisibility},
-		{"/opponents", h.saveNeonOpponent, h.neonOpponentVisibility},
+		{"/topics", h.saveNeonTopic, h.neonTopicVisibility, h.removeNeonTopic},
+		{"/opponents", h.saveNeonOpponent, h.neonOpponentVisibility, h.removeNeonOpponent},
 	} {
 		catalog.POST(target.path, a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), target.save)
 		catalog.POST(target.path+"/:id", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), target.save)
 		catalog.POST(target.path+"/:id/visibility", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), target.visibility)
+		catalog.POST(target.path+"/:id/remove", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), target.remove)
 	}
 }
 
@@ -262,6 +264,24 @@ func (s *Service) changeNeonCatalog(ctx context.Context, uid, id uint64, row any
 	})
 }
 
+func (s *Service) removeNeonCatalog(ctx context.Context, uid, id uint64, row any) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	repo, ok := s.store.(*Repository)
+	if !ok || repo.db == nil {
+		return dependency(nil, false)
+	}
+	return repo.transaction(ctx, false, func(tx *gorm.DB) error {
+		if err := readNeonCatalogEntry(tx, uid, id, true, row); err != nil {
+			return err
+		}
+		if err := tx.Delete(row).Error; err != nil {
+			return dependency(err, false)
+		}
+		return nil
+	})
+}
+
 func readNeonCatalogID(c *gin.Context) (uint64, bool) {
 	if c.Param("id") == "" {
 		return 0, true
@@ -353,4 +373,26 @@ func (h *Handler) changeNeonVisibility(c *gin.Context, row any) {
 		return
 	}
 	writeData(c, 200, gin.H{"public": *body.Public})
+}
+
+func (h *Handler) removeNeonTopic(c *gin.Context) {
+	h.deleteNeonCatalog(c, &neonTopicRow{})
+}
+
+func (h *Handler) removeNeonOpponent(c *gin.Context) {
+	h.deleteNeonCatalog(c, &neonOpponentRow{})
+}
+
+func (h *Handler) deleteNeonCatalog(c *gin.Context, row any) {
+	id, err := ParseID(c.Param("id"))
+	if err != nil {
+		serviceError(c, ErrNotFound)
+		return
+	}
+	current, _ := auth.CurrentUserFrom(c)
+	if err := h.service.removeNeonCatalog(c.Request.Context(), current.User.ID, id, row); err != nil {
+		serviceError(c, err)
+		return
+	}
+	writeData(c, 200, gin.H{"ok": true})
 }

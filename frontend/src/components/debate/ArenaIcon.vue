@@ -8,7 +8,7 @@ type IconName =
   | 'microscope' | 'pause' | 'pencil' | 'play' | 'plus' | 'plus-circle' | 'refresh-cw' | 'rotate-ccw' | 'scale'
   | 'scan-text' | 'send' | 'shuffle' | 'sparkles' | 'swords' | 'terminal' | 'timer' | 'trophy'
   | 'user' | 'user-circle-2' | 'user-plus' | 'users' | 'volume-2' | 'volume-x' | 'wand-2' | 'wifi' | 'x' | 'zap'
-  | 'bot' | 'shield-alert'
+  | 'bot' | 'shield-alert' | 'trash-2' | 'lock'
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number; strokeWidth?: number }>(), {
   size: 16,
@@ -88,6 +88,8 @@ const size = computed(() => `${props.size}px`)
     <template v-else-if="name === 'chevron-down'"><polyline points="6 9 12 15 18 9" /></template>
     <template v-else-if="name === 'chevron-left'"><polyline points="15 18 9 12 15 6" /></template>
     <template v-else-if="name === 'chevron-right'"><polyline points="9 18 15 12 9 6" /></template>
+    <template v-else-if="name === 'trash-2'"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></template>
+    <template v-else-if="name === 'lock'"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></template>
     <template v-else><path d="M14 3 4 13l7 7 10-10-7-7Z" /><path d="m4 13-2 2 7 7 2-2" /></template>
   </svg>
 </template>

@@ -41,6 +41,12 @@ export function createNeonCatalogApi(client: ApiClient) {
       validate: (value): value is { public: boolean } => isRecord(value) && value.public === isPublic,
     })
   }
+  function remove(path: string, id: string) {
+    return client.request(`${path}/${encodeURIComponent(id)}/remove`, {
+      method: 'POST', body: {}, expectedStatus: 200,
+      validate: (value): value is { ok: true } => isRecord(value) && value.ok === true,
+    })
+  }
   return {
     topics: () => client.request(topics, { expectedStatus: 200, validate: listOf(isNeonTopic) }),
     opponents: () => client.request(opponents, { expectedStatus: 200, validate: listOf(isNeonOpponent) }),
@@ -52,5 +58,7 @@ export function createNeonCatalogApi(client: ApiClient) {
     }),
     topicVisibility: (id: string, visible: boolean) => visibility(topics, id, visible),
     opponentVisibility: (id: string, visible: boolean) => visibility(opponents, id, visible),
+    removeTopic: (id: string) => remove(topics, id),
+    removeOpponent: (id: string) => remove(opponents, id),
   }
 }

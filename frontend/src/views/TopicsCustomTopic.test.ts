@@ -97,3 +97,48 @@ it('公开失败保留已创建的目录项，再试时只更新可见性', asyn
     '/api/v1/neon-catalog/topics/1/visibility',
   ])
 })
+
+it('支持在自定义辩题与辩手弹窗内二次确认删除本人条目', async () => {
+  request.mockImplementation(async () => response({ ok: true }, 200))
+  const removedTopic = vi.fn()
+  const removedOpponent = vi.fn()
+  const opponent = {
+    id: '2', name: '逻辑猎手', tag: '归谬', difficulty: 'varsity' as const,
+    persona: '盯紧前提', heat: 0, public: false, owned: true, official: false,
+  }
+  host = document.createElement('div')
+  document.body.append(host)
+  app = createApp(() => h(NeonCatalogEditor, {
+    editorKind: 'opponents',
+    client: createApiClient({ getCsrfToken: () => 'test-csrf' }),
+    disabled: false,
+    showManagement: true,
+    topics: [{ ...topic, category: 'technology' }],
+    opponents: [opponent],
+    'onTopic-removed': removedTopic,
+    'onOpponent-removed': removedOpponent,
+  }))
+  app.mount(host)
+
+  const deleteOpponentBtn = await vi.waitFor(() => {
+    const el = document.querySelector<HTMLButtonElement>('[data-modal-delete-opponent="2"]')
+    expect(el).not.toBeNull()
+    return el!
+  })
+  deleteOpponentBtn.click()
+  await nextTick()
+  expect(request).not.toHaveBeenCalled()
+
+  const confirmOpponentBtn = document.querySelector<HTMLButtonElement>('[data-modal-confirm-delete-opponent="2"]')!
+  confirmOpponentBtn.click()
+  await vi.waitFor(() => expect(removedOpponent).toHaveBeenCalledWith('2'))
+  expect(request.mock.calls[0]?.[0]).toBe('/api/v1/neon-catalog/opponents/2/remove')
+
+  // 同样验证底部管理区删除自定义辩题
+  const deleteTopicBtn = host.querySelector<HTMLButtonElement>('[data-delete-topic="1"]')!
+  deleteTopicBtn.click()
+  await nextTick()
+  host.querySelector<HTMLButtonElement>('[data-confirm-delete-topic="1"]')!.click()
+  await vi.waitFor(() => expect(removedTopic).toHaveBeenCalledWith('1'))
+  expect(request.mock.calls[1]?.[0]).toBe('/api/v1/neon-catalog/topics/1/remove')
+})

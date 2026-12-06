@@ -67,6 +67,10 @@ export function createJuryApi(client: ApiClient, debateId: string) {
     visibility: (judge: Judge, visible: boolean) => client.request(`${catalog}/${encodeURIComponent(judge.id)}/visibility`, {
       method: 'POST', body: { public: visible }, expectedStatus: 200, validate: isJudge,
     }),
+    remove: (judge: Judge) => client.request(`${catalog}/${encodeURIComponent(judge.id)}/remove`, {
+      method: 'POST', body: {}, expectedStatus: 200,
+      validate: (value): value is { ok: true } => isRecord(value) && value.ok === true,
+    }),
     verdict: () => client.request(path, { expectedStatus: 200, validate: isVerdict }),
     judge: (seats: SeatChoice[]) => client.request(path, {
       method: 'POST', body: { seats }, expectedStatus: [200, 201, 202], timeoutMs: GENERATION_TIMEOUT_MS, validate: isVerdict,

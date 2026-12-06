@@ -273,3 +273,123 @@ func TestNeonSameTopicPublicReportsHaveDistinctLinks(t *testing.T) {
 		t.Fatal("republishing revived the revoked link")
 	}
 }
+
+func TestNeonCustomResourceRemovalAndIsolation(t *testing.T) {
+	f := newDebateFixture(t, ai.NewFake())
+	guestName := f.randomUsername(t)
+	if reply, _ := f.register(t, guestName, integrationPassword); reply.status != 201 {
+		t.Fatalf("register guest: %d", reply.status)
+	}
+	reply, guestCookie, guestCSRF := f.login(t, guestName, integrationPassword)
+	if reply.status != 200 {
+		t.Fatalf("login guest: %d", reply.status)
+	}
+	guest := func(method, path string, body map[string]any) apiResult {
+		var raw string
+		if body != nil {
+			data, _ := json.Marshal(body)
+			raw = string(data)
+		}
+		return f.do(t, method, path, raw, integrationOrigin, guestCSRF, guestCookie)
+	}
+	createID := func(path string, payload map[string]any) string {
+		res := f.request(t, "POST", path, payload)
+		var id string
+		if res.status != 201 || json.Unmarshal(res.data()["id"], &id) != nil || id == "" {
+			t.Fatalf("create %s: %d %s", path, res.status, res.errorCode())
+		}
+		return id
+	}
+	topicID := createID("/api/v1/neon-catalog/topics", map[string]any{
+		"title": "待删除的自定义辩题", "background": "用于验证删除与快照留存", "category": "society",
+	})
+	opponentID := createID("/api/v1/neon-catalog/opponents", map[string]any{
+		"name": "待删除辩手", "tag": "追问", "difficulty": "varsity", "persona": "专盯隐含前提。",
+	})
+	judgeID := createID("/api/v1/judges", map[string]any{
+		"name": "待删除裁判", "role": "重逻辑严密性与反驳回应。",
+	})
+	for _, path := range []string{
+		"/api/v1/neon-catalog/topics/" + topicID + "/visibility",
+		"/api/v1/neon-catalog/opponents/" + opponentID + "/visibility",
+		"/api/v1/judges/" + judgeID + "/visibility",
+	} {
+		if res := f.request(t, "POST", path, map[string]bool{"public": true}); res.status != 200 {
+			t.Fatalf("publish %s: %d %s", path, res.status, res.errorCode())
+		}
+	}
+	// 先由其他用户使用公开自定义辩题与辩手开局，验证删除后历史快照不受影响。
+	match := map[string]any{"neon_topic_id": topicID, "neon_opponent_id": opponentID, "user_stance": "pro"}
+	createdMatch := guest("POST", "/api/v1/debates", match)
+	var playedID string
+	if createdMatch.status != 201 || json.Unmarshal(createdMatch.data()["id"], &playedID) != nil {
+		t.Fatalf("guest create debate: %d %s", createdMatch.status, createdMatch.errorCode())
+	}
+	// 跨账号删除全部返回 404，且不影响所有者的资源。
+	for _, path := range []string{
+		"/api/v1/neon-catalog/topics/" + topicID + "/remove",
+		"/api/v1/neon-catalog/opponents/" + opponentID + "/remove",
+		"/api/v1/judges/" + judgeID + "/remove",
+	} {
+		if res := guest("POST", path, map[string]any{}); res.status != 404 {
+			t.Fatalf("guest remove %s: want 404, got %d", path, res.status)
+		}
+	}
+	// 官方内置项与非法 ID 不可删除，一律返回 404。
+	for _, path := range []string{
+		"/api/v1/neon-catalog/topics/official-topic/remove",
+		"/api/v1/neon-catalog/opponents/logical/remove",
+		"/api/v1/judges/preset-logic/remove",
+	} {
+		if res := f.request(t, "POST", path, map[string]any{}); res.status != 404 {
+			t.Fatalf("remove official %s: want 404, got %d", path, res.status)
+		}
+	}
+	// 所有者本人删除成功；重复删除返回 404。
+	for _, path := range []string{
+		"/api/v1/neon-catalog/topics/" + topicID + "/remove",
+		"/api/v1/neon-catalog/opponents/" + opponentID + "/remove",
+		"/api/v1/judges/" + judgeID + "/remove",
+	} {
+		if res := f.request(t, "POST", path, map[string]any{}); res.status != 200 || string(res.data()["ok"]) != "true" {
+			t.Fatalf("owner remove %s: %d %s", path, res.status, res.errorCode())
+		}
+		if res := f.request(t, "POST", path, map[string]any{}); res.status != 404 {
+			t.Fatalf("repeat remove %s: want 404, got %d", path, res.status)
+		}
+	}
+	hasCustom := func(path, id string) bool {
+		res := f.request(t, "GET", path, nil)
+		var items []struct {
+			ID       string
+			Official bool
+		}
+		if res.status != 200 || json.Unmarshal(res.data()["items"], &items) != nil {
+			t.Fatalf("list %s: %d %s", path, res.status, res.errorCode())
+		}
+		for _, item := range items {
+			if item.ID == id && !item.Official {
+				return true
+			}
+		}
+		return false
+	}
+	if hasCustom("/api/v1/neon-catalog/topics", topicID) ||
+		hasCustom("/api/v1/neon-catalog/opponents", opponentID) ||
+		hasCustom("/api/v1/judges", judgeID) {
+		t.Fatal("deleted custom items still appear in catalog")
+	}
+	if res := guest("POST", "/api/v1/debates", match); res.status != 404 {
+		t.Fatalf("debate with deleted catalog items: want 404, got %d", res.status)
+	}
+	// 历史对局仍可读且标题/辩手名快照保持完整。
+	history := guest("GET", "/api/v1/debates/"+playedID, nil)
+	var snapshot struct {
+		Topic        struct{ Title string }
+		OpponentName string `json:"opponent_name"`
+	}
+	if history.status != 200 || json.Unmarshal(history.data()["debate"], &snapshot) != nil ||
+		snapshot.Topic.Title != "待删除的自定义辩题" || snapshot.OpponentName != "待删除辩手" {
+		t.Fatalf("historical snapshot corrupted after deletion: %d %+v", history.status, snapshot)
+	}
+}

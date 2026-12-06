@@ -214,6 +214,22 @@ function useCreatedOpponent(opponent: NeonOpponent) {
   void loadCatalog()
 }
 
+function handleTopicRemoved(removedId: string) {
+  if (catalogTopics.value) {
+    catalogTopics.value = catalogTopics.value.filter(item => item.official || item.id !== removedId)
+  }
+  if (selectedTopicId.value === `custom-${removedId}`) {
+    selectedTopicId.value = ''
+  }
+}
+
+function handleOpponentRemoved(removedId: string) {
+  opponents.value = opponents.value.filter(item => item.official || item.id !== removedId)
+  if (opponentId.value === removedId) {
+    opponentChoice.value = DEFAULT_AI_STYLE
+  }
+}
+
 function personaText(opponent: OpponentCard) {
   return opponent.item?.persona || styleDescriptions[opponent.value as AIStyle] || ''
 }
@@ -487,7 +503,8 @@ onUnmounted(() => { disposed = true; version++ })
     <NeonCatalogEditor v-if="authenticated && (catalogTopics || editorKind)" :key="currentAuth.state.user?.id"
       v-model:editor-kind="editorKind" :client="currentAuth.client" :topics="catalogTopics ?? []" :opponents="opponents"
       :show-management="!!catalogTopics" :disabled="formDisabled || catalogLoading" @changed="loadCatalog"
-      @topic-created="useCreatedTopic" @opponent-created="useCreatedOpponent" />
+      @topic-created="useCreatedTopic" @opponent-created="useCreatedOpponent"
+      @topic-removed="handleTopicRemoved" @opponent-removed="handleOpponentRemoved" />
   </section>
 </template>
 

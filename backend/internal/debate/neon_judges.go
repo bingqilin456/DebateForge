@@ -90,6 +90,7 @@ func (h *Handler) registerNeonJudgeRoutes(group *gin.RouterGroup, a *auth.Handle
 	})
 	catalog.POST("", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.createNeonJudge)
 	catalog.POST("/:id/visibility", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.setNeonJudgeVisibility)
+	catalog.POST("/:id/remove", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.removeNeonJudge)
 	catalog.POST("/models", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.addNeonJudgeModel)
 	catalog.POST("/models/:id/test", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.testNeonJudgeModel)
 	catalog.POST("/models/:id/remove", a.RequireOrigin(), a.RequireAuth(), a.RequireCSRF(), h.removeNeonJudgeModel)
@@ -179,6 +180,37 @@ func (h *Handler) setNeonJudgeVisibility(c *gin.Context) {
 	}
 	row.Public = *in.Public
 	writeData(c, 200, row.dto(current.User.ID))
+}
+
+func (s *Service) removeNeonJudge(ctx context.Context, uid, id uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	db, err := s.neonDB(ctx)
+	if err != nil {
+		return err
+	}
+	result := db.Where("id = ? AND user_id = ?", id, uid).Delete(&neonJudgeRow{})
+	if result.Error != nil {
+		return dependency(result.Error, false)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (h *Handler) removeNeonJudge(c *gin.Context) {
+	id, err := ParseID(c.Param("id"))
+	if err != nil {
+		serviceError(c, ErrNotFound)
+		return
+	}
+	current, _ := auth.CurrentUserFrom(c)
+	if err = h.service.removeNeonJudge(c.Request.Context(), current.User.ID, id); err != nil {
+		serviceError(c, err)
+		return
+	}
+	writeData(c, 200, gin.H{"ok": true})
 }
 
 type neonJudgeModelRow struct {

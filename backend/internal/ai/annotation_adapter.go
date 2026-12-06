@@ -18,7 +18,7 @@ func (a *OpenAIAdapter) GenerateAnnotations(ctx context.Context, req AnnotationR
 	if err = a.config.Window.ValidateSummaryPrompt(input.Prompt); err != nil {
 		return AnnotationResult{}, err
 	}
-	reply, err := a.generateStructuredReply(ctx, input.Prompt)
+	reply, err := a.generateStructuredReplyWithMaxTokens(ctx, input.Prompt, 1536)
 	if err != nil {
 		a.logAnnotationCall(ctx, reply.Metadata, err, reply.Usage)
 		return AnnotationResult{}, err

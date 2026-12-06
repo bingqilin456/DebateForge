@@ -39,6 +39,12 @@ func TestNeonUsagePricingAndSceneCatalog(t *testing.T) {
 	if entry.InputTokens != 1_000 || entry.OutputTokens != 500 || entry.EstimatedCostCNY != 0.0035 {
 		t.Fatalf("用量账本计算错误: %+v", entry)
 	}
+	totalOnly := newNeonUsageLog(7, neonSceneDebate, "deepseek", "deepseek-chat", ai.Usage{
+		TotalTokens: ai.KnownCount(900),
+	}, now)
+	if totalOnly.InputTokens != 900 || totalOnly.OutputTokens != 0 || totalOnly.EstimatedCostCNY != 0.0018 {
+		t.Fatalf("total_tokens-only 用量必须保守落入输入侧: %+v", totalOnly)
+	}
 	if !entry.CreatedAt.Equal(now) || entry.CreatedAt.Location() != time.UTC {
 		t.Fatalf("账本时间必须转为 UTC: %v", entry.CreatedAt)
 	}

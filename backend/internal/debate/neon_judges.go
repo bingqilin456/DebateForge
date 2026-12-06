@@ -267,7 +267,7 @@ func (s *Service) neonJudgeModel(ctx context.Context, uid uint64, id, system, da
 	if err != nil {
 		return ai.Result{}, err
 	}
-	result, err := adapter.GenerateArenaAssist(ctx, uid, system, data)
+	result, err := adapter.GenerateArenaAssistWithMaxTokens(ctx, uid, system, data, 1024)
 	p.recordUsage(ctx, uid, neonSceneVerdict, row.Provider, row.Model, result.Usage, err)
 	if err == nil && strings.HasPrefix(id, "current-") {
 		_ = p.mark(ctx, personalModelRow{UserID: uid, Ciphertext: row.Ciphertext}, "used")

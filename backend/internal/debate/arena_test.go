@@ -1,9 +1,11 @@
 package debate
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -121,6 +123,46 @@ func TestArenaClashOutputValidation(t *testing.T) {
 		if _, ok := parseArenaClashOutput(raw); ok {
 			t.Fatalf("invalid clash accepted: %s", raw)
 		}
+	}
+}
+
+func TestArenaClashSingleflightDeduplicatesConcurrentCalls(t *testing.T) {
+	service := NewService(nil, nil, NewGate(nil))
+	const workers = 16
+	started := make(chan struct{})
+	release := make(chan struct{})
+	entered := make(chan struct{}, workers)
+	var calls int
+	var mu sync.Mutex
+	results := make(chan arenaClashCallResult, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			entered <- struct{}{}
+			results <- service.withArenaClashSingleflight(context.Background(), 7, 2, func() arenaClashCallResult {
+				mu.Lock()
+				calls++
+				mu.Unlock()
+				close(started)
+				<-release
+				return arenaClashCallResult{Clash: arenaClash{RoundNo: 2, Title: "焦点"}, Valid: true}
+			})
+		}()
+	}
+	for i := 0; i < workers; i++ {
+		<-entered
+	}
+	<-started
+	close(release)
+	for i := 0; i < workers; i++ {
+		result := <-results
+		if result.Err != nil || !result.Valid || result.Clash.Title != "焦点" {
+			t.Fatalf("singleflight 结果异常: %+v", result)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("并发交锋生成应只执行一次模型调用，实际 %d", calls)
 	}
 }
 

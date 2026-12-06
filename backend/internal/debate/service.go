@@ -33,6 +33,8 @@ type Service struct {
 	reviewEnabled      bool
 	trainingIssues     *IssueCardService
 	trainingRepractice *Repractice
+	arenaClashMu       sync.Mutex
+	arenaClashCalls    map[arenaClashKey]*arenaClashCall
 }
 
 // ServiceOption 是服务构造选项，用于在不改动既有调用点的前提下装配可选依赖。

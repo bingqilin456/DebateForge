@@ -138,6 +138,53 @@ func TestBuildAnnotationInputStructure(t *testing.T) {
 	}
 }
 
+func TestBuildAnnotationInputKeepsSystemStaticAndMovesDynamicFieldsToTrigger(t *testing.T) {
+	firstReq := annotationReq()
+	first := annotationInputFor(t, firstReq)
+
+	secondReq := annotationReq()
+	secondReq.TriggerRoundNo = 3
+	secondReq.Messages = []AnnotationMessage{
+		{MessageID: "11", TurnNo: 1, Role: RoleUser, Content: "第一轮用户发言。"},
+		{MessageID: "12", TurnNo: 1, Role: RoleAssistant, Content: "第一轮回复。"},
+		{MessageID: "21", TurnNo: 2, Role: RoleUser, Content: "第二轮用户发言。"},
+		{MessageID: "22", TurnNo: 2, Role: RoleAssistant, Content: "第二轮回复。"},
+		AnnotationMessage{MessageID: "31", TurnNo: 3, Role: RoleUser, Content: "第三轮用户发言。", Trigger: true},
+		AnnotationMessage{MessageID: "32", TurnNo: 3, Role: RoleAssistant, Content: "第三轮回复。", Trigger: true},
+	}
+	second := annotationInputFor(t, secondReq)
+
+	if first.Prompt.Messages[0].Content != second.Prompt.Messages[0].Content {
+		t.Fatal("跨轮批注 system prompt 必须保持一致")
+	}
+	trigger := second.Prompt.Messages[len(second.Prompt.Messages)-1].Content
+	for _, want := range []string{"第 3 轮", "6 条已提交消息", "2 个可引用片段"} {
+		if !strings.Contains(trigger, want) {
+			t.Fatalf("动态批注字段未进入最后 user 指令 %q: %s", want, trigger)
+		}
+	}
+}
+
+func TestOpenAIAnnotationUsesSceneOutputCap(t *testing.T) {
+	transport := newScriptedTransport(func(*http.Request, int) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, chatCompletionJSON(`{"items":[]}`, "stop", `{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}`)), nil
+	})
+	cfg := testConfig(transport)
+	cfg.MaxOutputTokens = 2048
+	cfg.Window.MaxOutputTokens = 2048
+	generator, err := NewOpenAIGenerator(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generator.(*OpenAIAdapter).GenerateAnnotations(context.Background(), annotationReq()); err != nil {
+		t.Fatal(err)
+	}
+	payload := decodeBody(t, transport.record(t, 0).Body)
+	if got := int(payload["max_tokens"].(float64)); got != 1536 {
+		t.Fatalf("行内批注输出上限应为 1536，实际 %d", got)
+	}
+}
+
 func TestAnnotationPromptCoachesCurrentPractitioner(t *testing.T) {
 	for _, tc := range []struct {
 		user     Stance

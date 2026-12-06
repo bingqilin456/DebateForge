@@ -66,6 +66,10 @@ func (a *OpenAIAdapter) GenerateStrategy(ctx context.Context, req StrategyReques
 }
 
 func (a *OpenAIAdapter) generateStructuredReply(ctx context.Context, prompt Prompt) (Result, error) {
+	return a.generateStructuredReplyWithMaxTokens(ctx, prompt, 0)
+}
+
+func (a *OpenAIAdapter) generateStructuredReplyWithMaxTokens(ctx context.Context, prompt Prompt, requestedMaxTokens int) (Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -84,7 +88,7 @@ func (a *OpenAIAdapter) generateStructuredReply(ctx context.Context, prompt Prom
 	callCtx = context.WithValue(callCtx, observationContextKey{}, &observation)
 	started := time.Now()
 	message, err := a.chatModel.Generate(callCtx, messages,
-		model.WithMaxTokens(a.config.MaxOutputTokens),
+		model.WithMaxTokens(a.effectiveMaxOutputTokens(requestedMaxTokens)),
 		adapteropenai.WithExtraFields(map[string]any{"thinking": map[string]any{"type": "disabled"}}),
 	)
 	latency := time.Since(started)

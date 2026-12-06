@@ -100,12 +100,22 @@ func (a *OpenAIAdapter) Generate(ctx context.Context, req Request) (Result, erro
 
 // GenerateArenaAssist 使用相同的有界传输与回复校验。辩题与发言仅进入 user 数据。
 func (a *OpenAIAdapter) GenerateArenaAssist(ctx context.Context, userID uint64, system, data string) (Result, error) {
-	return a.generatePrompt(ctx, Request{UserID: userID}, Prompt{Version: "neon-arena-v1", Messages: []PromptMessage{
+	return a.GenerateArenaAssistWithMaxTokens(ctx, userID, system, data, 0)
+}
+
+// GenerateArenaAssistWithMaxTokens 为短结构化场景提供独立的输出预算。
+// requestedMaxTokens 为 0 时沿用适配器默认上限，传入更大的值也不会突破默认配置。
+func (a *OpenAIAdapter) GenerateArenaAssistWithMaxTokens(ctx context.Context, userID uint64, system, data string, requestedMaxTokens int) (Result, error) {
+	return a.generatePromptWithMaxTokens(ctx, Request{UserID: userID}, Prompt{Version: "neon-arena-v1", Messages: []PromptMessage{
 		{Role: RoleSystem, Content: system}, {Role: RoleUser, Content: data},
-	}})
+	}}, requestedMaxTokens)
 }
 
 func (a *OpenAIAdapter) generatePrompt(ctx context.Context, req Request, prompt Prompt) (Result, error) {
+	return a.generatePromptWithMaxTokens(ctx, req, prompt, 0)
+}
+
+func (a *OpenAIAdapter) generatePromptWithMaxTokens(ctx context.Context, req Request, prompt Prompt, requestedMaxTokens int) (Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -133,7 +143,7 @@ func (a *OpenAIAdapter) generatePrompt(ctx context.Context, req Request, prompt 
 	callCtx = context.WithValue(callCtx, observationContextKey{}, &observation)
 	started := time.Now()
 	message, err := a.chatModel.Generate(callCtx, messages,
-		model.WithMaxTokens(a.config.MaxOutputTokens),
+		model.WithMaxTokens(a.effectiveMaxOutputTokens(requestedMaxTokens)),
 		// DeepSeek 默认开启思考模式；必须显式关闭，否则 45 秒与输出预算会被思考耗尽。
 		adapteropenai.WithExtraFields(map[string]any{"thinking": map[string]any{"type": "disabled"}}),
 	)
@@ -189,6 +199,13 @@ func (a *OpenAIAdapter) generatePrompt(ctx context.Context, req Request, prompt 
 	result := Result{Content: content, Usage: usage, Metadata: metadata}
 	a.log(ctx, req, nil, latency, usage)
 	return result, nil
+}
+
+func (a *OpenAIAdapter) effectiveMaxOutputTokens(requested int) int {
+	if requested <= 0 || requested >= a.config.MaxOutputTokens {
+		return a.config.MaxOutputTokens
+	}
+	return requested
 }
 
 // classifyReply 把“HTTP 成功但回复不可用”的情况转为受控错误，绝不返回截断内容。

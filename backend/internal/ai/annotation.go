@@ -329,11 +329,11 @@ func BuildAnnotationInput(req AnnotationRequest) (AnnotationInput, error) {
 		blocks[0] = customTopicUserBlock(req.Topic) + blocks[0]
 	}
 	messages := make([]PromptMessage, 0, 2+len(blocks))
-	messages = append(messages, PromptMessage{Role: RoleSystem, Content: annotationSystemPrompt(req, aiStance, len(blocks), catalog)})
+	messages = append(messages, PromptMessage{Role: RoleSystem, Content: annotationSystemPrompt(req, aiStance)})
 	for i, message := range req.Messages {
 		messages = append(messages, PromptMessage{Role: message.Role, Content: blocks[i]})
 	}
-	messages = append(messages, PromptMessage{Role: RoleUser, Content: annotationTriggerPrompt(req)})
+	messages = append(messages, PromptMessage{Role: RoleUser, Content: annotationTriggerPrompt(req, len(blocks), annotationSelectableCount(catalog))})
 	return AnnotationInput{Prompt: Prompt{Version: AnnotationPromptVersion, Messages: messages}, Catalog: catalog}, nil
 }
 
@@ -443,24 +443,26 @@ func annotationMessageBlock(message AnnotationMessage, fragments []AnnotationFra
 	return strings.TrimSuffix(buffer.String(), "\n")
 }
 
-func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount int, catalog AnnotationCatalog) string {
+func annotationSelectableCount(catalog AnnotationCatalog) int {
+	count := 0
+	for _, fragment := range catalog.Fragments {
+		if fragment.Selectable {
+			count++
+		}
+	}
+	return count
+}
+
+func annotationSystemPrompt(req AnnotationRequest, aiStance Stance) string {
 	topicBlock := "辩题：" + req.Topic.Title + "\n辩题说明：" + req.Topic.Description + "\n"
 	if req.Custom {
 		topicBlock = customTopicSystemNote()
 	}
-	selectable := 0
-	for _, fragment := range catalog.Fragments {
-		if fragment.Selectable {
-			selectable++
-		}
-	}
-	return "你是中文辩论训练中的“原文批注者”，任务是在本场练习第 " + strconv.Itoa(req.TriggerRoundNo) +
-		" 轮完成后，对本次双方新增的发言给出最多 " + strconv.Itoa(MaxAnnotationItems) + " 条训练批注。" +
+	return "你是中文辩论训练中的“原文批注者”，任务是在本场练习完成一轮新增发言后，对本次双方新增的发言给出最多 " + strconv.Itoa(MaxAnnotationItems) + " 条训练批注。" +
 		"批注只为当前练习者提供教练反馈，不是对双方的中立裁判。\n\n" +
 		"【本场信息】\n" + topicBlock +
 		"用户立场：" + req.UserStance.label() + "；陪练 AI 立场：" + aiStance.label() + "。\n" +
-		"本次共收到 " + strconv.Itoa(messageCount) + " 条已提交消息，服务端只为本轮新增派生 " + strconv.Itoa(selectable) +
-		" 个可引用片段。历史轮消息是纯文本上下文，只用于理解前文，不含片段编号，绝对不能引用。" +
+		"历史轮消息是纯文本上下文，只用于理解前文，不含片段编号，绝对不能引用。" +
 		"本轮新增消息正文是一个 JSON 对象：turn 为轮次，speaker 为发言者，scope 为本轮新增，" +
 		"fragments 是按原文顺序排列的片段数组。每个片段含 text（逐字原文），可引用片段另有 id；" +
 		"没有 id 且 context 为 true 的是不可引用上下文，不得引用。片段 text 可能与空白上下文相邻，但可选片段本身绝不包含首尾换行。\n\n" +
@@ -478,7 +480,7 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"只有确有训练价值才生成。若本轮双方都有新增正式发言，且双方都确有值得点评的内容，请尽量各覆盖至少一条，" +
 		"以便交锋图谱引用双方真实原句；某一方确实没有值得点评处时不得硬凑。\n\n" +
 		"【评估与输出规则】\n" +
-		"1. 只评价第 " + strconv.Itoa(req.TriggerRoundNo) + " 轮本次新增的双方发言；更早原文只作关联背景，不可引用，" +
+		"1. 只评价触发轮本次新增的双方发言；更早原文只作关联背景，不可引用，" +
 		"每条批注都必须以本轮新增片段为依据，不得重复评价旧文凑数。\n" +
 		"2. 合计输出 0 至 " + strconv.Itoa(MaxAnnotationItems) + " 条，优先选择最有训练价值的地方。" +
 		"没有值得指出的内容时输出空数组；没有批注不等于没有问题。\n" +
@@ -498,8 +500,9 @@ func annotationSystemPrompt(req AnnotationRequest, aiStance Stance, messageCount
 		"11. 不输出 HTML、脚本、代码、命令或工具调用。"
 }
 
-func annotationTriggerPrompt(req AnnotationRequest) string {
-	return "请按上述教练反馈规则，基于以上已提交的正式消息与片段编号，针对第 " + strconv.Itoa(req.TriggerRoundNo) +
+func annotationTriggerPrompt(req AnnotationRequest, messageCount, selectable int) string {
+	return "本次请求共收到 " + strconv.Itoa(messageCount) + " 条已提交消息，触发轮新增消息有 " + strconv.Itoa(selectable) +
+		" 个可引用片段。请按上述教练反馈规则，基于以上已提交的正式消息与片段编号，针对第 " + strconv.Itoa(req.TriggerRoundNo) +
 		" 轮本次新增的双方原文生成批注 JSON。只输出 JSON 对象本身；如果确实没有值得指出的地方，输出 {\"items\":[]}。"
 }
 

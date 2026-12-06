@@ -1,6 +1,7 @@
 package debate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -241,6 +242,35 @@ func TestNeonVerdictPromptUsesBlindChineseSideLabels(t *testing.T) {
 	conOut, err := parseNeonJudgeOutputForStance(blindJSON, "con")
 	if err != nil || conOut.User[0] != 79 || conOut.Assistant[0] != 88 {
 		t.Fatalf("con stance mapping failed: %+v err=%v", conOut, err)
+	}
+}
+
+func TestNeonVerdictPromptSharesTranscriptPrefixAcrossSeats(t *testing.T) {
+	detail := Detail{
+		Debate: Debate{TopicTitleSnapshot: "题目", UserStance: "pro"},
+		Turns: []Turn{{RoundNo: 1, Messages: []Message{
+			{Role: "user", Content: "正方发言。"},
+			{Role: "assistant", Content: "反方发言。"},
+		}}},
+	}
+	first, err := json.Marshal(neonVerdictPromptDataFor(detail, "逻辑严密性"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := json.Marshal(neonVerdictPromptDataFor(detail, "证据充分度"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := []byte(`,"judge_focus":`)
+	firstAt, secondAt := bytes.Index(first, marker), bytes.Index(second, marker)
+	if firstAt < 0 || secondAt < 0 || firstAt != secondAt {
+		t.Fatalf("judge_focus 应位于相同 transcript 前缀之后: %s / %s", first, second)
+	}
+	if string(first[:firstAt]) != string(second[:secondAt]) {
+		t.Fatalf("不同席位的共享前缀不一致: %s / %s", first, second)
+	}
+	if string(first[firstAt:]) == string(second[secondAt:]) {
+		t.Fatal("席位关注点差异必须保留在共享前缀之后")
 	}
 }
 

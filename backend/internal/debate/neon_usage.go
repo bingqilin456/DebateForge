@@ -166,12 +166,17 @@ func neonUsageForCall(usage ai.Usage, callErr error) (ai.Usage, bool) {
 	return ai.Usage{}, false
 }
 
-// newNeonUsageLog 把一次调用的用量快照编码为账本行；tokens 未知按 0 记账，
-// 该行仍用于统计“调用次数”，不会伪造成已知 token。
+// newNeonUsageLog 把一次调用的用量快照编码为账本行；单项未知按 0 记账。
+// 供应商只返回 total_tokens 时，将总量保守记入输入侧，避免整行丢失。
 func newNeonUsageLog(userID uint64, scene, provider, model string, usage ai.Usage, now time.Time) neonUsageLog {
 	inputTokens := neonUsageKnownTokens(usage.PromptTokens)
 	cacheHitTokens := neonUsageKnownTokens(usage.PromptCacheHitTokens)
 	outputTokens := neonUsageKnownTokens(usage.CompletionTokens)
+	// 少数供应商只返回 total_tokens。保守地把总量记入输入侧，避免
+	// 账本把真实调用记录成全 0，同时不伪造 completion token。
+	if inputTokens == 0 && outputTokens == 0 && usage.TotalTokens.Known && usage.TotalTokens.Value > 0 {
+		inputTokens = usage.TotalTokens.Value
+	}
 	return neonUsageLog{
 		UserID: userID, Provider: provider, Model: model, Scene: scene,
 		InputTokens: inputTokens, OutputTokens: outputTokens,

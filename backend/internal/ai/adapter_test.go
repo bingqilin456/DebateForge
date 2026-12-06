@@ -154,6 +154,26 @@ func TestOpenAIGeneratorSendsExpectedJSONThroughAdapter(t *testing.T) {
 	}
 }
 
+func TestOpenAIAdapterUsesArenaOutputCap(t *testing.T) {
+	transport := newScriptedTransport(func(*http.Request, int) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, chatCompletionJSON("焦点", "stop", `{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}`)), nil
+	})
+	cfg := testConfig(transport)
+	cfg.MaxOutputTokens = 2048
+	cfg.Window.MaxOutputTokens = 2048
+	generator, err := NewOpenAIGenerator(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generator.(*OpenAIAdapter).GenerateArenaAssistWithMaxTokens(context.Background(), 7, "系统", "数据", 768); err != nil {
+		t.Fatal(err)
+	}
+	payload := decodeBody(t, transport.record(t, 0).Body)
+	if got := int(payload["max_tokens"].(float64)); got != 768 {
+		t.Fatalf("交锋焦点输出上限应为 768，实际 %d", got)
+	}
+}
+
 // 该用例捕获：把 SDK 的 int 默认 0 当成供应商真实返回的 0，伪装成已知用量。
 func TestOpenAIGeneratorReportsMissingUsageAsUnknown(t *testing.T) {
 	transport := newScriptedTransport(func(req *http.Request, attempt int) (*http.Response, error) {

@@ -405,9 +405,9 @@ type neonVerdictTranscriptEntry struct {
 // 避免评审模型因“练习者 vs AI”身份提示或同类长文风格产生系统性偏向。
 type neonVerdictPromptData struct {
 	Topic      string                       `json:"topic"`
-	JudgeFocus string                       `json:"judge_focus"`
 	Opening    string                       `json:"opening,omitempty"`
 	Transcript []neonVerdictTranscriptEntry `json:"transcript"`
+	JudgeFocus string                       `json:"judge_focus"`
 }
 
 func neonVerdictSides(stance string) (userSide, aiSide string) {

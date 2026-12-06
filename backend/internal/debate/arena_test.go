@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestArenaProjectsOnlyCommittedPairs(t *testing.T) {
@@ -131,27 +132,40 @@ func TestArenaClashSingleflightDeduplicatesConcurrentCalls(t *testing.T) {
 	const workers = 16
 	started := make(chan struct{})
 	release := make(chan struct{})
-	entered := make(chan struct{}, workers)
+	var startedOnce sync.Once
 	var calls int
 	var mu sync.Mutex
 	results := make(chan arenaClashCallResult, workers)
 	for i := 0; i < workers; i++ {
 		go func() {
-			entered <- struct{}{}
 			results <- service.withArenaClashSingleflight(context.Background(), 7, 2, func() arenaClashCallResult {
 				mu.Lock()
 				calls++
 				mu.Unlock()
-				close(started)
+				startedOnce.Do(func() { close(started) })
 				<-release
 				return arenaClashCallResult{Clash: arenaClash{RoundNo: 2, Title: "焦点"}, Valid: true}
 			})
 		}()
 	}
-	for i := 0; i < workers; i++ {
-		<-entered
-	}
 	<-started
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		service.arenaClashMu.Lock()
+		call := service.arenaClashCalls[arenaClashKey{DebateID: 7, RoundNo: 2}]
+		waiters := 0
+		if call != nil {
+			waiters = call.waiters
+		}
+		service.arenaClashMu.Unlock()
+		if waiters == workers-1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待全部并发协程进入 singleflight 超时: waiters=%d/%d", waiters, workers-1)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	close(release)
 	for i := 0; i < workers; i++ {
 		result := <-results

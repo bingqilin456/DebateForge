@@ -294,8 +294,9 @@ type arenaClashCallResult struct {
 }
 
 type arenaClashCall struct {
-	done   chan struct{}
-	result arenaClashCallResult
+	done    chan struct{}
+	result  arenaClashCallResult
+	waiters int
 }
 
 // withArenaClashSingleflight 只合并同一场同一轮的在途生成，不阻塞其它轮次。
@@ -310,6 +311,7 @@ func (s *Service) withArenaClashSingleflight(ctx context.Context, debateID uint6
 		s.arenaClashCalls = make(map[arenaClashKey]*arenaClashCall)
 	}
 	if call, ok := s.arenaClashCalls[key]; ok {
+		call.waiters++
 		s.arenaClashMu.Unlock()
 		select {
 		case <-call.done:

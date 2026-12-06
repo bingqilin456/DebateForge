@@ -260,6 +260,17 @@ function annotationBadgeClass(category: ReportAnnotation['category']) {
   }
 }
 
+function annotationChipToneClass(category: ReportAnnotation['category']) {
+  switch (category) {
+    case 'strength': return 'tone-strength'
+    case 'fallacy': return 'tone-fallacy'
+    case 'evidence': return 'tone-evidence'
+    case 'ai_weakness': return 'tone-weakness'
+    case 'ai_threat': return 'tone-threat'
+    default: return 'tone-fallacy'
+  }
+}
+
 function registerMessage(messageId: string, element: Element | null) {
   if (element) messageElements.set(messageId, element as HTMLElement)
   else messageElements.delete(messageId)
@@ -275,7 +286,10 @@ async function scrollJumpChipIntoView(annotationId: string) {
   const strip = inspectorStrip.value
   const chip = jumpButtonElements.get(annotationId)
   if (!strip || !chip) return
-  const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2
+  const stripRect = strip.getBoundingClientRect()
+  const chipRect = chip.getBoundingClientRect()
+  const chipOffsetInStrip = strip.scrollLeft + (chipRect.left - stripRect.left)
+  const targetLeft = chipOffsetInStrip - (strip.clientWidth - chipRect.width) / 2
   const maxLeft = Math.max(0, strip.scrollWidth - strip.clientWidth)
   const left = Math.min(maxLeft, Math.max(0, targetLeft))
   if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: 'smooth' })
@@ -517,7 +531,7 @@ onUnmounted(() => {
             :key="entry.annotation.id"
             :ref="element => registerJumpButton(entry.annotation.id, element as Element | null)"
             type="button"
-            :class="['inspector-chip', annotationBadgeClass(entry.annotation.category), { 'is-active': selectedAnnotation?.id === entry.annotation.id }]"
+            :class="['inspector-chip', annotationChipToneClass(entry.annotation.category), { 'is-active': selectedAnnotation?.id === entry.annotation.id }]"
             :data-inspector-jump="entry.annotation.id"
             :aria-current="selectedAnnotation?.id === entry.annotation.id ? 'true' : undefined"
             :title="`第 ${entry.roundNo} 轮 · ${entry.annotation.label}：${entry.annotation.quote.trim()}`"
@@ -684,23 +698,24 @@ onUnmounted(() => {
 .inspector-nav-btn:hover:not(:disabled) { color: var(--df-ink); background: var(--df-surface); box-shadow: var(--df-shadow-sm); }
 .inspector-nav-btn:disabled { opacity: .4; cursor: not-allowed; }
 .inspector-counter { min-width: 40px; padding: 0 4px; color: var(--df-stone-500); font: 700 11px/1 var(--df-font-mono); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.inspector-strip { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 2px 2px 6px; overflow-x: auto; border-bottom: 1px solid var(--df-stone-100); scrollbar-width: thin; }
+.inspector-strip { position: relative; display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 4px 2px 8px; overflow-x: auto; border-bottom: 1px solid var(--df-stone-100); scrollbar-width: thin; }
 .inspector-strip::-webkit-scrollbar { height: 4px; }
 .inspector-strip::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--df-scroll-thumb); }
-.inspector-chip { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 28px; padding: 4px 9px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-600); background: var(--df-surface); font: 500 11.5px/1 var(--df-font-body); white-space: nowrap; transition: border-color .15s, background-color .15s, color .15s, box-shadow .15s; }
-.inspector-chip:hover { color: var(--df-ink); border-color: var(--df-stone-300); background: var(--df-stone-50); }
+.inspector-chip { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 28px; padding: 4px 10px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-500); background: var(--df-inset-bg); font: 500 11.5px/1 var(--df-font-body); white-space: nowrap; transition: border-color .15s, background-color .15s, color .15s, box-shadow .15s, transform .15s; }
+.inspector-chip:hover:not(.is-active) { color: var(--df-ink); border-color: var(--df-stone-300); background: var(--df-surface); }
 .inspector-chip .chip-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--df-jade); }
-.inspector-chip.badge-fallacy .chip-dot { background: var(--df-pro); }
-.inspector-chip.badge-evidence .chip-dot { background: var(--df-gold); }
-.inspector-chip.badge-weakness .chip-dot { background: var(--df-violet-600); }
-.inspector-chip.badge-threat .chip-dot { background: var(--df-con); }
+.inspector-chip.tone-fallacy .chip-dot { background: var(--df-pro); }
+.inspector-chip.tone-evidence .chip-dot { background: var(--df-gold); }
+.inspector-chip.tone-weakness .chip-dot { background: var(--df-violet-600); }
+.inspector-chip.tone-threat .chip-dot { background: var(--df-con); }
 .inspector-chip .chip-round { color: var(--df-stone-400); font: 700 10.5px/1 var(--df-font-mono); font-variant-numeric: tabular-nums; }
-.inspector-chip.is-active { border-color: var(--df-teal-200); color: var(--df-jade); background: var(--df-jade-light); font-weight: 700; box-shadow: var(--df-shadow-sm); }
-.inspector-chip.is-active.badge-fallacy { border-color: var(--df-red-200); color: var(--df-pro); background: var(--df-pro-light); }
-.inspector-chip.is-active.badge-evidence { border-color: var(--df-amber-200); color: var(--df-amber-900); background: var(--df-gold-light); }
-.inspector-chip.is-active.badge-weakness { border-color: var(--df-violet-200); color: var(--df-violet-700); background: var(--df-violet-50); }
-.inspector-chip.is-active.badge-threat { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
-.inspector-chip.is-active .chip-round { color: inherit; opacity: .82; }
+.inspector-chip.is-active { border-color: var(--df-jade); color: #ffffff; background: var(--df-jade); font-weight: 700; box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-jade) 32%, transparent); }
+.inspector-chip.is-active.tone-fallacy { border-color: var(--df-pro); background: var(--df-pro); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-pro) 32%, transparent); }
+.inspector-chip.is-active.tone-evidence { border-color: var(--df-gold); background: var(--df-gold); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-gold) 34%, transparent); }
+.inspector-chip.is-active.tone-weakness { border-color: var(--df-violet-600); background: var(--df-violet-600); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-violet-600) 32%, transparent); }
+.inspector-chip.is-active.tone-threat { border-color: var(--df-con); background: var(--df-con); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-con) 32%, transparent); }
+.inspector-chip.is-active .chip-dot { background: currentColor; }
+.inspector-chip.is-active .chip-round { color: inherit; opacity: .9; }
 .inspector-placeholder { display: grid; flex: 1 1 auto; align-content: center; justify-items: center; gap: 8px; margin-top: 14px; padding: 28px 14px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); text-align: center; }
 .inspector-placeholder .arena-icon { color: var(--df-stone-300); }
 .inspector-placeholder strong { color: var(--df-stone-700); font-size: 13px; }
@@ -760,5 +775,8 @@ onUnmounted(() => {
 }
 :global(:root[data-theme='dark']) .inspector-nav-btn:hover:not(:disabled) {
   background: #2c2925;
+}
+:global(:root[data-theme='dark']) .inspector-chip.is-active {
+  color: #18181b;
 }
 </style>

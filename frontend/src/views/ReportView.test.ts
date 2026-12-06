@@ -238,6 +238,50 @@ describe('ReportView', () => {
     expect(next().disabled).toBe(true)
   })
 
+  it('长批注索引条按容器相对坐标居中跟踪当前项，未选中胶囊不串用 badge 彩色背景', async () => {
+    const items: ReportAnnotation[] = [
+      { id: 'ann-1', message_id: '11', category: 'strength', label: '我方亮点', quote: '保留', start_cp: 3, end_cp: 5, reason: 'r1', improvement: 'i1' },
+      { id: 'ann-2', message_id: '11', category: 'fallacy', label: '我方漏洞', quote: '原文', start_cp: 5, end_cp: 7, reason: 'r2', improvement: 'i2' },
+      { id: 'ann-3', message_id: '12', category: 'ai_threat', label: '敌方杀招', quote: 'AI 回复', start_cp: 0, end_cp: 5, reason: 'r3', improvement: 'i3' },
+    ]
+    const { host } = mount({
+      detail: detail({ status: 'not_started', attempt_version: null }),
+      annotations: { '11': [items[0]!, items[1]!], '12': [items[2]!] },
+    })
+    await nextTick()
+
+    const strip = host.querySelector<HTMLElement>('[data-inspector-strip]')!
+    const chip2 = host.querySelector<HTMLElement>('[data-inspector-jump="ann-2"]')!
+    const chip3 = host.querySelector<HTMLElement>('[data-inspector-jump="ann-3"]')!
+
+    // 未选中胶囊仅使用 tone-* 类，避免被 .badge-* 涂满彩色底色
+    expect(chip2.classList.contains('tone-fallacy')).toBe(true)
+    expect(chip2.classList.contains('badge-fallacy')).toBe(false)
+    expect(chip2.classList.contains('is-active')).toBe(false)
+    expect(chip3.classList.contains('badge-threat')).toBe(false)
+
+    // 模拟右栏位于页面 x=720px、索引条宽 300px、总内容宽 900px；chip2 在条内 x=210px、宽 80px
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: 300 })
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: 900 })
+    strip.scrollLeft = 0
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue({
+      left: 720, right: 1020, top: 0, bottom: 36, width: 300, height: 36, x: 720, y: 0, toJSON: () => ({}),
+    })
+    vi.spyOn(chip2, 'getBoundingClientRect').mockReturnValue({
+      left: 930, right: 1010, top: 0, bottom: 28, width: 80, height: 28, x: 930, y: 0, toJSON: () => ({}),
+    })
+    const scrollTo = vi.fn()
+    strip.scrollTo = scrollTo
+
+    host.querySelector<HTMLButtonElement>('[data-inspector-next]')!.click()
+    await nextTick()
+    await nextTick()
+
+    // 目标应居中在 210 - (300 - 80)/2 = 100，绝不能因右栏 x=720 被错算后滑到尽头 600
+    expect(chip2.classList.contains('is-active')).toBe(true)
+    expect(scrollTo).toHaveBeenCalledWith({ left: 100, behavior: 'smooth' })
+  })
+
   it('保留失败状态并转发总结重试事件', () => {
     const retry = vi.fn()
     const { host } = mount({

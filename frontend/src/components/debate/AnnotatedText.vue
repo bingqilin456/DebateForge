@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AnnotationItem } from '../../types/api'
-import { ANNOTATION_STYLES, annotationEntryKey, buildAnnotationView, type AnnotatedSegment } from '../../debate/annotations'
+import { ANNOTATION_STYLES, annotationEntryKey, buildAnnotationView, splitMarkedText, type AnnotatedSegment } from '../../debate/annotations'
 import SafeMarkdown from '../SafeMarkdown.vue'
 
 /**
@@ -49,15 +49,11 @@ function entryKeys(segment: AnnotatedSegment) {
 }
 
 /**
- * 首尾独立换行不进入标记背景，避免上一段末尾出现小色块。
+ * 首尾及跨段换行与空行不进入标记背景，避免段落边界或空行出现空白小色块。
  * 只拆分展示文本，不修改原文与锚点坐标。
  */
-function markerTextParts(segment: AnnotatedSegment) {
-  const text = segment.text
-  const lead = /^\n+/.exec(text)?.[0] ?? ''
-  const rest = text.slice(lead.length)
-  const trail = /\n+$/.exec(rest)?.[0] ?? ''
-  return { lead, core: rest.slice(0, rest.length - trail.length), trail }
+function markerChunks(segment: AnnotatedSegment) {
+  return splitMarkedText(segment.text)
 }
 
 function select(segment: AnnotatedSegment, event: Event) {
@@ -70,22 +66,24 @@ function select(segment: AnnotatedSegment, event: Event) {
 <template>
   <span class="annotated-text" :data-annotation-markers="showMarkers ? 'on' : 'off'">
     <template v-for="segment in view.segments" :key="segment.key">
-      <template v-if="showMarkers && segment.items.length && markerTextParts(segment).core">
-        <span v-if="markerTextParts(segment).lead"><SafeMarkdown :content="markerTextParts(segment).lead" inline /></span>
-        <span
-          role="button" tabindex="0"
-          class="marker"
-          :class="classes(segment)"
-          :aria-label="entryLabel(segment)"
-          :aria-pressed="Boolean(selectedKey && entryKeys(segment).includes(selectedKey))"
-          :data-annotation-markers-entry="segment.key"
-          :data-annotation-keys="entryKeys(segment).join('\u0001')"
-          @click="select(segment, $event)"
-          @keydown.enter.prevent="select(segment, $event)"
-          @keydown.space.prevent
-          @keyup.space.prevent="select(segment, $event)"
-        ><SafeMarkdown :content="markerTextParts(segment).core" inline /></span>
-        <span v-if="markerTextParts(segment).trail"><SafeMarkdown :content="markerTextParts(segment).trail" inline /></span>
+      <template v-if="showMarkers && segment.items.length">
+        <template v-for="(chunk, chunkIndex) in markerChunks(segment)" :key="`${segment.key}-${chunkIndex}`">
+          <span
+            v-if="chunk.marked"
+            role="button" tabindex="0"
+            class="marker"
+            :class="classes(segment)"
+            :aria-label="entryLabel(segment)"
+            :aria-pressed="Boolean(selectedKey && entryKeys(segment).includes(selectedKey))"
+            :data-annotation-markers-entry="segment.key"
+            :data-annotation-keys="entryKeys(segment).join('\u0001')"
+            @click="select(segment, $event)"
+            @keydown.enter.prevent="select(segment, $event)"
+            @keydown.space.prevent
+            @keyup.space.prevent="select(segment, $event)"
+          ><SafeMarkdown :content="chunk.text" inline /></span>
+          <span v-else><SafeMarkdown :content="chunk.text" inline /></span>
+        </template>
       </template>
       <span v-else><SafeMarkdown :content="segment.text" inline /></span>
     </template>

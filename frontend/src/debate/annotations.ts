@@ -298,3 +298,35 @@ export function batchStatus(batch: AnnotationBatch): BatchDisplayStatus {
 export function shouldShowMarkers(showInProgress: boolean): boolean {
   return showInProgress
 }
+
+export interface MarkedTextChunk {
+  text: string
+  marked: boolean
+}
+
+/**
+ * 按换行符与跨段空行拆分带批注文本：
+ * - 非空白正文保留高亮标记；
+ * - 首尾与段间的换行符（含同行相邻空格/制表符及纯空白段）以普通文本渲染，
+ *   避免首尾或段落之间的空行出现空白高亮竖条；
+ * - 原文逐字符完整保留，不改动保存的锚点坐标。
+ */
+export function splitMarkedText(text: string): MarkedTextChunk[] {
+  const chunks: MarkedTextChunk[] = []
+  const newlineRun = /(?:[ \t]*\r?\n[ \t]*)+/g
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = newlineRun.exec(text)) !== null) {
+    if (match.index > last) {
+      const part = text.slice(last, match.index)
+      chunks.push({ text: part, marked: part.trim().length > 0 })
+    }
+    chunks.push({ text: match[0], marked: false })
+    last = match.index + match[0].length
+  }
+  if (last < text.length) {
+    const part = text.slice(last)
+    chunks.push({ text: part, marked: part.trim().length > 0 })
+  }
+  return chunks
+}

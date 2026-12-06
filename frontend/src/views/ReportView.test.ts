@@ -282,6 +282,31 @@ describe('ReportView', () => {
     expect(scrollTo).toHaveBeenCalledWith({ left: 100, behavior: 'smooth' })
   })
 
+  it('复盘跨段批注拆分中间空行，不给换行符加高亮框', async () => {
+    const quote = '只能靠断言。\n\n第三，对方全程在替别人做决定。'
+    const game = detail({ status: 'not_started', attempt_version: null })
+    game.turns[0]!.messages[0]!.content = `前文。${quote}后文。`
+    const crossParagraph: ReportAnnotation = {
+      id: 'ann-cross',
+      message_id: '11',
+      category: 'ai_weakness',
+      label: '敌方破绽',
+      quote,
+      start_cp: 3,
+      end_cp: 3 + [...quote].length,
+      reason: '跨段诊断。',
+      improvement: '逐点拆解。',
+    }
+    const { host } = mount({ detail: game, annotations: { '11': [crossParagraph] } })
+    await nextTick()
+
+    const marks = [...host.querySelectorAll<HTMLElement>('.annotation-mark[data-annotation-id="ann-cross"]')]
+    expect(marks.map(node => node.textContent)).toEqual(['只能靠断言。', '第三，对方全程在替别人做决定。'])
+    expect(marks.every(node => !node.textContent?.includes('\n'))).toBe(true)
+    expect(marks.every(node => node.classList.contains('is-selected'))).toBe(true)
+    expect(host.querySelector('[data-message-id="11"] p')?.textContent).toBe(`前文。${quote}后文。`)
+  })
+
   it('保留失败状态并转发总结重试事件', () => {
     const retry = vi.fn()
     const { host } = mount({

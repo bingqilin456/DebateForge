@@ -204,6 +204,16 @@ describe('标记渲染', () => {
     expect(host.textContent).toContain('甲乙\n丙丁\n')
   })
 
+  it('跨段批注中间的换行符与空行不进入标记背景', async () => {
+    const quote = '只能靠断言。\n\n第三，对方全程在替别人做决定。'
+    const content = `前文。${quote}后文。`
+    const { host } = await mountText(content, [item({ anchor: anchor({ quote, start_cp: 3, end_cp: 3 + [...quote].length }) })])
+    const entries = [...host.querySelectorAll<HTMLElement>('[data-annotation-markers-entry]')]
+    expect(entries.map(node => node.textContent)).toEqual(['只能靠断言。', '第三，对方全程在替别人做决定。'])
+    expect(entries.every(node => !node.textContent?.includes('\n'))).toBe(true)
+    expect(host.textContent).toContain(content)
+  })
+
   it('缺少 Intl.Segmenter 时只有整条原文可标，内部区间降级待核对', async () => {
     const original = (Intl as unknown as { Segmenter?: unknown }).Segmenter
     try {

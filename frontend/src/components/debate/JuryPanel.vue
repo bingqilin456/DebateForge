@@ -4,6 +4,7 @@ import { Button, Modal } from '@arco-design/web-vue'
 import { ApiError, type ApiClient } from '../../api/client'
 import { createJuryApi, type Judge, type JuryModel, type SeatChoice, type Verdict } from '../../api/jury'
 import { formatDebateCopy } from '../../utils/debateCopy'
+import { parseJudgeCommentary } from '../../utils/jurySummary'
 import ArenaIcon from './ArenaIcon.vue'
 
 const props = defineProps<{
@@ -20,6 +21,13 @@ const props = defineProps<{
 const emit = defineEmits<{ settled: []; verdict: [value: Verdict] }>()
 const api = computed(() => props.client && props.debateId ? createJuryApi(props.client, props.debateId) : null)
 const outcomes = { win: '我方胜出', loss: 'AI 胜出', draw: '平局' }
+const seatDimensions = [
+  { short: '逻辑', full: '逻辑严密性' },
+  { short: '论据', full: '论据充分度' },
+  { short: '反击', full: '临场反击力' },
+  { short: '价值', full: '价值升华' },
+  { short: '表达', full: '表达感染力' },
+] as const
 const judges = ref<Judge[]>([])
 const models = ref<JuryModel[]>([])
 const choices = ref<SeatChoice[]>([])
@@ -32,6 +40,7 @@ const busy = ref(false)
 const notice = ref('')
 const customOpen = ref(false)
 const modelOpen = ref<string | null>(null)
+const expandedSeats = ref<Record<string, boolean>>({})
 const judgePage = ref(1)
 const JUDGES_PER_PAGE = 6
 let active = true
@@ -67,6 +76,12 @@ const seatCards = computed(() => {
   if (verdict.value.seats.length) {
     return verdict.value.seats.map(seat => {
       const judge = judges.value.find(item => item.id === seat.judge_id)
+      const reason = formatDebateCopy(seat.reason ?? '', props.userStance ?? 'pro')
+      const userAvg = seat.user?.length ? average(seat.user) : null
+      const assistantAvg = seat.assistant?.length ? average(seat.assistant) : null
+      const outcome: 'win' | 'loss' | 'draw' | null = userAvg !== null && assistantAvg !== null
+        ? (total(seat.user!) > total(seat.assistant!) ? 'win' : total(seat.user!) < total(seat.assistant!) ? 'loss' : 'draw')
+        : null
       return {
         key: seat.id,
         seat,
@@ -77,10 +92,15 @@ const seatCards = computed(() => {
         publicJudge: judge?.public ?? true,
         modelAlias: seat.model_alias,
         modelId: seat.model_id,
+        sourceType: seat.source === 'ai' ? 'ai' as const : 'local' as const,
         status: seat.status,
-        reason: formatDebateCopy(seat.reason ?? '', props.userStance ?? 'pro'),
+        reason,
+        commentary: parseJudgeCommentary(reason),
         user: seat.user,
         assistant: seat.assistant,
+        userAvg,
+        assistantAvg,
+        outcome,
       }
     })
   }
@@ -97,16 +117,53 @@ const seatCards = computed(() => {
       publicJudge: judge?.public ?? true,
       modelAlias: model?.alias ?? (choice.model_id === 'demo' ? '演示裁判' : '个人模型'),
       modelId: choice.model_id,
+      sourceType: model?.source ?? (choice.model_id === 'demo' ? 'local' as const : 'ai' as const),
       status: 'pending',
       reason: '',
+      commentary: parseJudgeCommentary(''),
       user: undefined,
       assistant: undefined,
+      userAvg: null,
+      assistantAvg: null,
+      outcome: null,
     }
   })
 })
 
 function total(points: number[]) {
   return points.reduce((sum, value) => sum + value, 0)
+}
+
+function average(points: number[]) {
+  return points.length ? total(points) / points.length : 0
+}
+
+function formatAvg(value: number) {
+  return value.toFixed(1)
+}
+
+function formatDiff(userAvg: number, assistantAvg: number) {
+  const diff = Number((userAvg - assistantAvg).toFixed(1))
+  if (diff > 0) return `我方 +${diff.toFixed(1)}`
+  if (diff < 0) return `AI +${Math.abs(diff).toFixed(1)}`
+  return '持平'
+}
+
+function seatOutcomeLabel(outcome: 'win' | 'loss' | 'draw') {
+  if (outcome === 'win') return '判我方胜'
+  if (outcome === 'loss') return '判 AI 胜'
+  return '判平局'
+}
+
+function isExpanded(key: string) {
+  return Boolean(expandedSeats.value[key])
+}
+
+function toggleExpand(key: string) {
+  expandedSeats.value = {
+    ...expandedSeats.value,
+    [key]: !expandedSeats.value[key],
+  }
 }
 
 async function work(action: () => Promise<void>) {
@@ -345,21 +402,29 @@ onBeforeUnmount(() => { active = false })
 
     <div class="seat-grid">
       <article v-for="card in seatCards" :key="card.key" class="seat-card" :class="`is-${card.status}`" data-jury-seat>
-        <header>
-          <div>
-            <strong :title="card.judgeName">{{ card.judgeName }}</strong>
-            <span class="seat-meta" :title="card.judgeRole || (card.official ? '官方评审视角' : '自定义评审视角')">{{ card.judgeRole || (card.official ? '官方评审视角' : '自定义评审视角') }}</span>
+        <header class="seat-card-head">
+          <div class="seat-identity">
+            <div class="seat-title-line">
+              <strong :title="card.judgeName">{{ card.judgeName }}</strong>
+              <span class="seat-origin-pill">{{ card.official ? '官方' : card.publicJudge ? '公开' : '私密' }}</span>
+            </div>
+            <span class="seat-meta" :title="card.judgeRole || (card.official ? '官方评审视角' : '自定义评审视角')">
+              {{ card.judgeRole || (card.official ? '官方评审视角' : '自定义评审视角') }}
+            </span>
           </div>
           <span class="seat-state">{{ statusLabel(card.status) }}</span>
         </header>
-        <div class="seat-source">
-          <span>{{ card.official ? '官方' : card.publicJudge ? '公开' : '私密' }}</span>
-          <span>{{ card.seat?.source === 'ai' ? '个人模型' : '演示评分' }}</span>
-        </div>
+
         <div v-if="canEdit && card.seat === undefined" class="model-picker" :class="{ open: modelOpen === card.judgeId }" @focusout="closeModelMenu" @keydown.esc="modelOpen = null">
           <button type="button" class="model-trigger" :data-jury-model-trigger="card.judgeId" :disabled="busy" @click="modelOpen = modelOpen === card.judgeId ? null : card.judgeId">
-            <span>{{ card.modelAlias }}</span>
-            <ArenaIcon name="chevron-down" :size="14" />
+            <span class="model-trigger-name">
+              <ArenaIcon name="cpu" :size="13" />
+              <span>{{ card.modelAlias }}</span>
+            </span>
+            <span class="model-trigger-right">
+              <small>{{ card.sourceType === 'ai' ? '个人模型' : '演示评分' }}</small>
+              <ArenaIcon name="chevron-down" :size="14" />
+            </span>
           </button>
           <div v-if="modelOpen === card.judgeId" class="model-menu" role="listbox" aria-label="选择模型">
             <button v-for="model in availableModels" :key="model.id" type="button" role="option" :aria-selected="model.id === card.modelId" :class="{ active: model.id === card.modelId }" @click="chooseModel(card.judgeId, model.id)">
@@ -368,15 +433,80 @@ onBeforeUnmount(() => { active = false })
             </button>
           </div>
         </div>
-        <div v-else class="model-static">{{ card.modelAlias }}</div>
+        <div v-else class="seat-model-bar" data-seat-model-bar>
+          <span class="seat-model-info">
+            <ArenaIcon name="cpu" :size="12" />
+            <strong :title="card.modelAlias">{{ card.modelAlias }}</strong>
+            <span class="seat-model-source">{{ card.sourceType === 'ai' ? '个人模型' : '演示评分' }}</span>
+          </span>
+          <span v-if="card.outcome" class="seat-outcome-pill" :class="`is-${card.outcome}`" data-seat-outcome>
+            {{ seatOutcomeLabel(card.outcome) }}
+          </span>
+        </div>
 
-        <div v-if="card.user && card.assistant" class="seat-score">
-          <div><small>我方</small><strong>{{ card.user.map(value => Math.round(value)).join(' · ') }}</strong></div>
-          <div><small>AI 对手</small><strong>{{ card.assistant.map(value => Math.round(value)).join(' · ') }}</strong></div>
+        <div v-if="card.user && card.assistant && card.userAvg !== null && card.assistantAvg !== null" class="seat-scoreboard" data-seat-scoreboard>
+          <div class="score-averages">
+            <div class="avg-side is-user" :class="{ 'is-leading': card.outcome === 'win' }">
+              <small>我方均分</small>
+              <strong data-seat-user-avg>{{ formatAvg(card.userAvg) }}</strong>
+            </div>
+            <div class="avg-center">
+              <span class="avg-vs">VS</span>
+              <span class="avg-diff" :class="card.outcome ? `is-${card.outcome}` : ''">{{ formatDiff(card.userAvg, card.assistantAvg) }}</span>
+            </div>
+            <div class="avg-side is-assistant" :class="{ 'is-leading': card.outcome === 'loss' }">
+              <small>AI 均分</small>
+              <strong data-seat-assistant-avg>{{ formatAvg(card.assistantAvg) }}</strong>
+            </div>
+          </div>
+          <div class="score-dimensions" aria-label="五维分项评分">
+            <div
+              v-for="(dim, idx) in seatDimensions"
+              :key="dim.short"
+              class="dim-cell"
+              :title="`${dim.full}：我方 ${Math.round(card.user[idx] ?? 0)} / AI ${Math.round(card.assistant[idx] ?? 0)}`"
+            >
+              <span class="dim-name">{{ dim.short }}</span>
+              <span class="dim-user" :class="{ 'is-higher': (card.user[idx] ?? 0) > (card.assistant[idx] ?? 0) }">{{ Math.round(card.user[idx] ?? 0) }}</span>
+              <span class="dim-ai" :class="{ 'is-higher': (card.assistant[idx] ?? 0) > (card.user[idx] ?? 0) }">{{ Math.round(card.assistant[idx] ?? 0) }}</span>
+            </div>
+          </div>
+          <div class="score-legend">
+            <span>五维分项：</span>
+            <i class="legend-dot is-user" aria-hidden="true"></i><span>上排 我方</span>
+            <i class="legend-dot is-ai" aria-hidden="true"></i><span>下排 AI</span>
+          </div>
         </div>
         <p v-else-if="card.status === 'failed'" class="seat-reason failed">此席未完成，其他评委结果仍可查看。</p>
-        <p v-else class="seat-reason">{{ card.status === 'pending' ? '等待调用后显示五维评分与评语' : '评阅完成后显示五维评分与评语' }}</p>
-        <p v-if="card.reason" class="seat-reason">{{ card.reason }}</p>
+        <p v-else class="seat-reason seat-reason-empty">{{ card.status === 'pending' ? '等待调用后显示五维评分与评语' : '评阅完成后显示五维评分与评语' }}</p>
+
+        <div v-if="card.reason" class="seat-commentary" data-seat-commentary>
+          <div v-if="card.commentary.verdict" class="verdict-callout" :class="card.outcome ? `is-${card.outcome}` : ''" data-seat-verdict>
+            <span class="callout-kicker">最终判断</span>
+            <p>{{ card.commentary.verdict }}</p>
+          </div>
+          <ul v-if="card.commentary.highlights.length && !isExpanded(card.key)" class="commentary-highlights" data-seat-highlights>
+            <li v-for="item in card.commentary.highlights" :key="item.key" class="highlight-item" :class="`tone-${item.key}`">
+              <span class="highlight-tag">{{ item.label }}</span>
+              <p>{{ item.text }}</p>
+            </li>
+          </ul>
+          <div v-if="isExpanded(card.key)" class="seat-full-reason" data-seat-full-reason>
+            <span class="full-reason-kicker">完整评审正文</span>
+            <p>{{ card.commentary.fullText }}</p>
+          </div>
+          <button
+            v-if="card.commentary.hasDetail"
+            type="button"
+            class="seat-expand-btn"
+            data-seat-toggle-detail
+            :aria-expanded="isExpanded(card.key)"
+            @click="toggleExpand(card.key)"
+          >
+            <span>{{ isExpanded(card.key) ? '收起完整评语' : '展开完整评语' }}</span>
+            <ArenaIcon name="chevron-down" :size="13" :class="{ 'is-rotated': isExpanded(card.key) }" />
+          </button>
+        </div>
         <button v-if="card.seat && card.status === 'failed' && !readOnly" type="button" class="seat-retry" :disabled="busy" @click="retry(card.seat.id)">
           <ArenaIcon name="rotate-ccw" :size="13" />重试此席
         </button>
@@ -485,34 +615,98 @@ onBeforeUnmount(() => { active = false })
 .judge-pagination button.active { border-color: var(--df-ink); color: var(--df-surface); background: var(--df-ink); box-shadow: var(--df-shadow-sm); }
 .judge-pagination button:disabled { cursor: not-allowed; opacity: .4; }
 .pool-empty { padding-top: 6px; color: var(--df-stone-400); font-size: 12px; }
-.seat-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.seat-card { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-surface); }
+.seat-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 12px; }
+.seat-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-surface); }
 .seat-card.is-failed { border-color: var(--df-red-200); background: color-mix(in srgb, var(--df-pro-light) 60%, transparent); }
-.seat-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-height: 82px; }
-.seat-card header div { display: grid; gap: 3px; min-width: 0; }
-.seat-card header strong { display: block; color: var(--df-ink); font-size: 13px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.seat-meta { display: -webkit-box; min-height: calc(1.55em * 3); overflow: hidden; color: var(--df-stone-500); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.seat-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.seat-identity { display: grid; gap: 3px; min-width: 0; }
+.seat-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.seat-title-line strong { display: block; color: var(--df-ink); font-size: 14px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seat-origin-pill { flex: none; padding: 1px 6px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-500); background: var(--df-inset-bg); font-size: 10.5px; font-weight: 600; line-height: 1.45; }
+.seat-meta { display: -webkit-box; overflow: hidden; color: var(--df-stone-500); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .seat-state { flex: none; padding: 2px 8px; border-radius: var(--df-radius-pill); color: var(--df-stone-600); background: var(--df-stone-100); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .seat-card.is-completed .seat-state { color: var(--df-jade); background: var(--df-jade-light); }
 .seat-card.is-failed .seat-state { color: var(--df-pro); background: var(--df-pro-light); }
-.seat-source { display: flex; flex-wrap: wrap; gap: 6px; color: var(--df-stone-500); font-size: 11px; line-height: 1.5; }
-.seat-source span { padding: 2px 8px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-md); background: var(--df-stone-50); }
+
 .model-picker { position: relative; }
-.model-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 8px 11px; border: 1px solid var(--df-stone-300); border-radius: var(--df-radius-lg); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; }
+.model-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid var(--df-stone-300); border-radius: var(--df-radius-lg); color: var(--df-stone-700); background: var(--df-surface); font-size: 12px; }
 .model-trigger:hover { border-color: var(--df-pro); }
+.model-trigger-name, .model-trigger-right { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.model-trigger-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.model-trigger-right small { color: var(--df-stone-400); font-size: 11px; white-space: nowrap; }
 .model-picker.open .model-trigger { border-color: var(--df-pro); box-shadow: 0 0 0 2px rgb(201 59 43 / .12); }
-.model-static { display: flex; align-items: center; min-height: 36px; padding: 8px 11px; border-radius: var(--df-radius-lg); color: var(--df-stone-600); background: var(--df-stone-50); font-size: 12px; }
 .model-menu { position: absolute; top: calc(100% + 5px); right: 0; left: 0; z-index: 12; display: grid; padding: 5px; border: 1px solid var(--df-stone-200); border-radius: var(--df-inset-radius); background: var(--df-surface); box-shadow: var(--df-shadow-lg); }
 .model-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 0; border-radius: 7px; color: var(--df-stone-700); background: transparent; text-align: left; font-size: 12px; }
 .model-menu button:hover, .model-menu button.active { color: var(--df-ink); background: var(--df-stone-100); }
 .model-menu small { color: var(--df-stone-400); font-size: 11px; }
-.seat-score { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.seat-score div { padding: 9px 10px; border-radius: var(--df-inset-radius); background: var(--df-inset-bg); }
-.seat-score small { display: block; color: var(--df-stone-500); font-size: 11px; }
-.seat-score strong { display: block; margin-top: 3px; color: var(--df-ink); font: 700 12px/1.55 var(--df-font-mono); font-variant-numeric: tabular-nums; }
-.seat-reason { margin: 0; color: var(--df-stone-600); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+
+.seat-model-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--df-stone-200); border-radius: var(--df-radius-lg); background: var(--df-inset-bg); font-size: 11.5px; }
+.seat-model-info { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--df-stone-600); }
+.seat-model-info .arena-icon { color: var(--df-stone-400); flex: none; }
+.seat-model-info strong { color: var(--df-ink); font-family: var(--df-font-mono); font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-model-source { flex: none; padding-left: 6px; border-left: 1px solid var(--df-stone-200); color: var(--df-stone-500); font-size: 11px; white-space: nowrap; }
+.seat-outcome-pill { flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+.seat-outcome-pill.is-win { color: var(--df-pro); background: var(--df-pro-light); }
+.seat-outcome-pill.is-loss { color: var(--df-con); background: var(--df-con-light); }
+.seat-outcome-pill.is-draw { color: var(--df-stone-600); background: var(--df-stone-100); }
+
+.seat-scoreboard { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--df-inset-border); border-radius: var(--df-inset-radius); background: var(--df-inset-bg); }
+.score-averages { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; }
+.avg-side { display: grid; gap: 2px; }
+.avg-side.is-assistant { text-align: right; }
+.avg-side small { color: var(--df-stone-500); font-size: 11px; font-weight: 500; }
+.avg-side strong { color: var(--df-ink); font: 700 22px/1.1 var(--df-font-serif); font-variant-numeric: tabular-nums; }
+.avg-side.is-user.is-leading strong { color: var(--df-pro); }
+.avg-side.is-assistant.is-leading strong { color: var(--df-con); }
+.avg-center { display: grid; justify-items: center; gap: 3px; }
+.avg-vs { color: var(--df-stone-400); font: 700 10px/1 var(--df-font-mono); letter-spacing: .06em; }
+.avg-diff { padding: 2px 7px; border-radius: 999px; color: var(--df-stone-600); background: var(--df-surface); border: 1px solid var(--df-stone-200); font: 600 10.5px/1.3 var(--df-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.avg-diff.is-win { border-color: var(--df-red-200); color: var(--df-pro); background: var(--df-pro-light); }
+.avg-diff.is-loss { border-color: var(--df-blue-200); color: var(--df-con); background: var(--df-con-light); }
+
+.score-dimensions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding-top: 8px; border-top: 1px solid var(--df-stone-200); }
+.dim-cell { display: grid; justify-items: center; gap: 2px; padding: 5px 2px; border-radius: 7px; background: var(--df-surface); border: 1px solid color-mix(in srgb, var(--df-stone-200) 75%, transparent); }
+.dim-name { color: var(--df-stone-500); font-size: 10.5px; line-height: 1.2; }
+.dim-user, .dim-ai { font: 600 11.5px/1.25 var(--df-font-mono); font-variant-numeric: tabular-nums; }
+.dim-user { color: var(--df-stone-700); }
+.dim-user.is-higher { color: var(--df-pro); font-weight: 700; }
+.dim-ai { color: var(--df-stone-400); }
+.dim-ai.is-higher { color: var(--df-con); font-weight: 700; }
+.score-legend { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: var(--df-stone-400); font-size: 10.5px; line-height: 1.2; }
+.legend-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.legend-dot.is-user { background: var(--df-pro); }
+.legend-dot.is-ai { background: var(--df-con); }
+
+.seat-commentary { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; }
+.verdict-callout { display: grid; gap: 4px; padding: 9px 11px; border: 1px solid var(--df-stone-200); border-left: 3px solid var(--df-stone-500); border-radius: 9px; background: var(--df-inset-bg); }
+.verdict-callout.is-win { border-color: color-mix(in srgb, var(--df-red-200) 80%, transparent); border-left-color: var(--df-pro); background: color-mix(in srgb, var(--df-pro-light) 70%, transparent); }
+.verdict-callout.is-loss { border-color: color-mix(in srgb, var(--df-blue-200) 80%, transparent); border-left-color: var(--df-con); background: color-mix(in srgb, var(--df-con-light) 70%, transparent); }
+.callout-kicker { color: var(--df-stone-500); font-size: 10.5px; font-weight: 700; letter-spacing: .04em; }
+.verdict-callout.is-win .callout-kicker { color: var(--df-pro); }
+.verdict-callout.is-loss .callout-kicker { color: var(--df-con); }
+.verdict-callout p { margin: 0; color: var(--df-ink); font-size: 12.5px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+
+.commentary-highlights { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.highlight-item { display: grid; gap: 3px; padding: 7px 9px; border: 1px solid var(--df-stone-100); border-radius: 8px; background: color-mix(in srgb, var(--df-inset-bg) 70%, transparent); }
+.highlight-tag { display: inline-flex; justify-self: start; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; line-height: 1.4; }
+.highlight-item.tone-pro .highlight-tag { color: var(--df-pro); background: var(--df-pro-light); }
+.highlight-item.tone-con .highlight-tag { color: var(--df-con); background: var(--df-con-light); }
+.highlight-item.tone-clash .highlight-tag { color: var(--df-amber-900); background: var(--df-gold-light); }
+.highlight-item p { margin: 0; color: var(--df-stone-600); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+
+.seat-full-reason { display: grid; gap: 4px; padding: 9px 11px; border: 1px solid var(--df-stone-200); border-radius: 9px; background: var(--df-inset-bg); }
+.full-reason-kicker { color: var(--df-stone-500); font-size: 10.5px; font-weight: 700; }
+.seat-full-reason p { margin: 0; color: var(--df-stone-600); font-size: 12.5px; line-height: 1.72; overflow-wrap: anywhere; }
+
+.seat-expand-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: flex-start; margin-top: auto; padding: 4px 9px; border: 1px solid var(--df-stone-200); border-radius: 999px; color: var(--df-stone-600); background: var(--df-surface); font: 600 11.5px/1.3 var(--df-font-body); transition: color .15s, border-color .15s, background-color .15s; }
+.seat-expand-btn:hover { border-color: var(--df-stone-300); color: var(--df-ink); background: var(--df-stone-50); }
+.seat-expand-btn .arena-icon { transition: transform .18s ease; }
+.seat-expand-btn .arena-icon.is-rotated { transform: rotate(180deg); }
+
+.seat-reason { margin: 0; color: var(--df-stone-600); font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.seat-reason-empty { color: var(--df-stone-400); }
 .seat-reason.failed { color: var(--df-pro); }
-.seat-retry { display: inline-flex; align-items: center; justify-content: center; gap: 5px; justify-self: start; padding: 7px 11px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-surface); font-size: 12px; font-weight: 600; }
+.seat-retry { display: inline-flex; align-items: center; justify-content: center; gap: 5px; align-self: flex-start; padding: 7px 11px; border: 1px solid var(--df-red-200); border-radius: var(--df-radius-lg); color: var(--df-pro); background: var(--df-surface); font-size: 12px; font-weight: 600; }
 .seat-empty { display: grid; justify-items: center; gap: 8px; padding: 20px; border: 1px dashed var(--df-stone-200); border-radius: var(--df-radius-xl); color: var(--df-stone-400); font-size: 12px; }
 .modal-title { display: inline-flex; align-items: center; gap: 7px; color: var(--df-ink); font: 700 18px/1.4 var(--df-font-serif); }
 .modal-title .arena-icon { color: var(--df-pro); }
@@ -541,7 +735,10 @@ onBeforeUnmount(() => { active = false })
 .judge-save { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--df-amber-700); color: var(--df-surface); background: var(--df-gold); }
 .judge-save:disabled { opacity: .55; }
 
-@media (min-width: 768px) {
+@media (min-width: 640px) and (max-width: 1023px) {
+  .seat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
   .seat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 767px) {

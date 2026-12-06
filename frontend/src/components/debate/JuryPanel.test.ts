@@ -72,3 +72,54 @@ it('仅当本局含 fake 演示回复时限制裁判模型为本地演示', asyn
   expect(options.some(text => text.includes('个人模型'))).toBe(false)
   expect(options.some(text => text.includes('演示裁判'))).toBe(true)
 })
+
+it('已评阅席位卡突出双方均分与五维标签，并支持摘要优先与完整评语展开收起', async () => {
+  const fullReason = '正方立论清晰，抓住多早算早的核心前提持续追打。反方守住门槛效应有一定说服力，但回避可操作边界。双方论据均以经验举例为主，核心争点集中在试错成本与机会成本。综合判正方略优。'
+  const host = mount({
+    readOnly: true,
+    previewVerdict: {
+      status: 'completed',
+      seats: [{
+        id: 'seat-1',
+        judge_id: 'preset-1',
+        judge_name: '逻辑主审',
+        model_id: '7',
+        model_alias: 'deepseek',
+        status: 'completed',
+        source: 'ai',
+        user: [84, 80, 82, 72, 78],
+        assistant: [82, 78, 88, 80, 76],
+        reason: fullReason,
+      }],
+    },
+  })
+  await nextTick()
+
+  expect(host.querySelector('[data-seat-model-bar]')?.textContent).toContain('deepseek')
+  expect(host.querySelector('[data-seat-model-bar]')?.textContent).toContain('个人模型')
+  expect(host.querySelector('[data-seat-outcome]')?.textContent?.trim()).toBe('判 AI 胜')
+  expect(host.querySelector('[data-seat-user-avg]')?.textContent?.trim()).toBe('79.2')
+  expect(host.querySelector('[data-seat-assistant-avg]')?.textContent?.trim()).toBe('80.8')
+
+  const board = host.querySelector('[data-seat-scoreboard]')?.textContent ?? ''
+  for (const dim of ['逻辑', '论据', '反击', '价值', '表达']) {
+    expect(board).toContain(dim)
+  }
+  expect(board).toContain('AI +1.6')
+
+  expect(host.querySelector('[data-seat-verdict]')?.textContent).toContain('综合判正方略优。')
+  expect(host.querySelector('[data-seat-highlights]')?.textContent).toContain('正方要点')
+  expect(host.querySelector('[data-seat-highlights]')?.textContent).toContain('反方要点')
+  expect(host.querySelector('[data-seat-full-reason]')).toBeNull()
+
+  const toggle = host.querySelector<HTMLButtonElement>('[data-seat-toggle-detail]')!
+  expect(toggle.textContent).toContain('展开完整评语')
+  toggle.click()
+  await nextTick()
+  expect(host.querySelector('[data-seat-full-reason]')?.textContent).toContain(fullReason)
+  expect(toggle.textContent).toContain('收起完整评语')
+
+  toggle.click()
+  await nextTick()
+  expect(host.querySelector('[data-seat-full-reason]')).toBeNull()
+})

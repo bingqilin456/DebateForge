@@ -10,6 +10,7 @@ import ArenaIcon from './ArenaIcon.vue'
 import SafeMarkdown from '../SafeMarkdown.vue'
 import { formatDebateCopy } from '../../utils/debateCopy'
 import { scrollMarkIntoCenter } from '../../utils/scrollToMark'
+import { splitMarkedText } from '../../debate/annotations'
 
 const props = defineProps<{ shareId: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -141,7 +142,9 @@ function speechSegments(content: string, round: number, speaker: 'user' | 'assis
   for (const entry of notes) {
     if (entry.range.start < cursor) continue
     if (entry.range.start > cursor) segments.push({ text: points.slice(cursor, entry.range.start).join('') })
-    segments.push({ text: points.slice(entry.range.start, entry.range.end).join(''), note: entry.note })
+    for (const chunk of splitMarkedText(points.slice(entry.range.start, entry.range.end).join(''))) {
+      segments.push(chunk.marked ? { text: chunk.text, note: entry.note } : { text: chunk.text })
+    }
     cursor = entry.range.end
   }
   if (cursor < points.length) segments.push({ text: points.slice(cursor).join('') })
